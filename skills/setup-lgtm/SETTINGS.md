@@ -21,7 +21,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `models` | the models of every agent role that names none |
 | `pipeline.<step>` | the roles that work at the step, as a list; the steps are `design`, `design-review`, `development`, `review`, `qa`. an empty list skips the step |
 | `roles.<name>` | what a role is, under any name. Built in: `architect`, `lead`, `security-assessment`, `developer`, `reviewer-task`, `reviewer-tests`, `security-check`, `architect-check`, `writer`, `qa` |
-| `roles.<name>.file` | the role's instructions: a path in the repository, or a file of the `lgtm` skill |
+| `roles.<name>.file` | the role's instructions: an absolute or `~` path, a path in the repository, or a file of the `lgtm` skill. `lgtm task` prints it as an absolute path |
 | `roles.<name>.assignment` | what tells this role apart from others sharing its file: a reviewer's pass, security's assessment or check |
 | `roles.<name>.models` | the role is a child agent of the orchestrator's harness; each entry is a model as the harness names it, one run on each. Without it the role takes the top-level `models` |
 | `roles.<name>.command` | the role is a command — a review tool, another harness's CLI — and its output is the role's answer. `{brief}`, `{task}`, `{design}`, `{diff}` are file paths, `{worktree}` the task's working tree, `{target}` the target branch |

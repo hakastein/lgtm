@@ -1,4 +1,4 @@
-Role: <the role's `file`: a path in the repository, or in this directory>
+Role: <the role's `file` as `lgtm task` prints it>
 Model: <one of the role's `models` — launch the agent on it>
 Assignment: <the role's `assignment`, and what this launch is for>
 Task: <the ID in the tracker, or the path of the task file> — read it yourself, with all its comments

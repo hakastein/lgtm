@@ -57,7 +57,7 @@ pipeline:
 	assert.Equal(t, []string{
 		"roles.developer: skill tdd is in no skill directory",
 		"roles.idle has nothing to work from: give it a file, an assignment or skills",
-		"roles.qa: file docs/qa.md is neither in the repository nor in lgtm of a skill directory",
+		"roles.qa: file docs/qa.md is not found: an absolute or ~ path, a path in the repository, or a file of lgtm in a skill directory",
 		"roles.reviewer-task: command no-such-program is not on PATH",
 		"skill-dirs: /no/such/dir is not a directory",
 	}, s.Preflight(repo))
@@ -70,4 +70,30 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, s.Preflight(repo), "skill-dirs is empty: role files and skills cannot be found")
+}
+
+func TestRoleFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
+	configDir, repo := dirs(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	skills := t.TempDir()
+	write(t, filepath.Join(home, "roles", "personal.md"), "role")
+	write(t, filepath.Join(repo, "docs", "team.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "qa.md"), "role")
+	write(t, filepath.Join(repo, settings.FileName), "models: [a]\nskill-dirs: ["+skills+"]\n")
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+
+	for file, want := range map[string]string{
+		"~/roles/personal.md":                       filepath.Join(home, "roles", "personal.md"),
+		filepath.Join(home, "roles", "personal.md"): filepath.Join(home, "roles", "personal.md"),
+		"docs/team.md":                              filepath.Join(repo, "docs", "team.md"),
+		"qa.md":                                     filepath.Join(skills, "lgtm", "qa.md"),
+	} {
+		path, ok := s.RoleFile(repo, file)
+		assert.True(t, ok, file)
+		assert.Equal(t, want, path, file)
+	}
+	_, ok := s.RoleFile(repo, "~/roles/missing.md")
+	assert.False(t, ok)
 }

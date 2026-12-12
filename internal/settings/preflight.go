@@ -18,28 +18,17 @@ func (s *Settings) Preflight(repo string) []string {
 	var failures []string
 	add := func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }
 
-	dirs := make([]string, 0, len(s.SkillDirs))
-	for _, dir := range s.SkillDirs {
-		dir = ExpandHome(dir)
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(repo, dir)
-		}
+	for _, dir := range s.skillDirs(repo) {
 		if !isDir(dir) {
 			add("skill-dirs: %s is not a directory", dir)
-			continue
 		}
-		dirs = append(dirs, dir)
 	}
 	if len(s.SkillDirs) == 0 {
 		add("skill-dirs is empty: role files and skills cannot be found")
 	}
 	inSkillDirs := func(rel string) bool {
-		for _, dir := range dirs {
-			if isFile(filepath.Join(dir, rel)) {
-				return true
-			}
-		}
-		return false
+		_, ok := s.inSkillDirs(repo, rel)
+		return ok
 	}
 
 	for name, role := range s.Roles {
@@ -49,8 +38,8 @@ func (s *Settings) Preflight(repo string) []string {
 				add("roles.%s: command %s is not on PATH", name, program)
 			}
 		}
-		if role.File != "" && !isFile(filepath.Join(repo, role.File)) && !inSkillDirs(filepath.Join(pipelineSkill, role.File)) {
-			add("roles.%s: file %s is neither in the repository nor in %s of a skill directory", name, role.File, pipelineSkill)
+		if _, ok := s.RoleFile(repo, role.File); role.File != "" && !ok {
+			add("roles.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", name, role.File, pipelineSkill)
 		}
 		if role.File == "" && role.Command == "" && role.Assignment == "" && len(role.Skills) == 0 {
 			add("roles.%s has nothing to work from: give it a file, an assignment or skills", name)
@@ -73,6 +62,40 @@ func (s *Settings) Preflight(repo string) []string {
 	}
 	sort.Strings(failures)
 	return failures
+}
+
+func (s *Settings) RoleFile(repo, file string) (string, bool) {
+	if path := ExpandHome(file); filepath.IsAbs(path) {
+		return path, isFile(path)
+	}
+	if path := filepath.Join(repo, file); isFile(path) {
+		return path, true
+	}
+	if path, ok := s.inSkillDirs(repo, filepath.Join(pipelineSkill, file)); ok {
+		return path, true
+	}
+	return file, false
+}
+
+func (s *Settings) skillDirs(repo string) []string {
+	dirs := make([]string, 0, len(s.SkillDirs))
+	for _, dir := range s.SkillDirs {
+		dir = ExpandHome(dir)
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(repo, dir)
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
+func (s *Settings) inSkillDirs(repo, rel string) (string, bool) {
+	for _, dir := range s.skillDirs(repo) {
+		if path := filepath.Join(dir, rel); isFile(path) {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 func ExpandHome(path string) string {

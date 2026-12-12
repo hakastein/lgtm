@@ -10,7 +10,7 @@ import (
 	"github.com/hakastein/lgtm/internal/settings"
 )
 
-func TestGapsIsEmptyWhenEverythingIsInPlace(t *testing.T) {
+func TestPreflightIsEmptyWhenEverythingIsInPlace(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
 	for _, file := range []string{"architect.md", "lead.md", "security.md", "developer.md", "reviewer.md", "writer.md", "qa.md"} {
@@ -31,10 +31,10 @@ pipeline:
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
-	assert.Empty(t, s.Gaps(repo))
+	assert.Empty(t, s.Preflight(repo))
 }
 
-func TestGapsNamesEverythingMissing(t *testing.T) {
+func TestPreflightNamesEverythingMissing(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
 	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
@@ -60,14 +60,14 @@ pipeline:
 		"roles.qa: file docs/qa.md is neither in the repository nor in lgtm of a skill directory",
 		"roles.reviewer-task: command no-such-program is not on PATH",
 		"skill-dirs: /no/such/dir is not a directory",
-	}, s.Gaps(repo))
+	}, s.Preflight(repo))
 }
 
-func TestGapsAsksForSkillDirs(t *testing.T) {
+func TestPreflightAsksForSkillDirs(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), "models: [a]\n")
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
-	assert.Contains(t, s.Gaps(repo), "skill-dirs is empty: role files and skills cannot be found")
+	assert.Contains(t, s.Preflight(repo), "skill-dirs is empty: role files and skills cannot be found")
 }

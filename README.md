@@ -21,7 +21,7 @@ task ────▶ design ──▶ design-review ──▶ approval ──▶
 
 - **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a list in your settings.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
-- **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds the gap before the first task.
+- **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
 - **The step lives outside the context.** `lgtm` keeps where every task stands, so context compaction loses nothing.
 - **You see what a run cost.** Hooks in your harnesses name every session; `lgtm report` reads their journals and adds up time, tokens with cache, and cost at API prices by task, role and model, next to the time each task waited for you.

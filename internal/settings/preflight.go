@@ -12,11 +12,11 @@ import (
 // pipelineSkill is the skill whose directory holds the built-in role files.
 const pipelineSkill = "lgtm"
 
-// Gaps lists what the pipeline needs to start and does not find: role files,
+// Preflight lists the requirements of the pipeline that are not met: role files,
 // skills and the programs of command roles. Tool checks are run separately.
-func (s *Settings) Gaps(repo string) []string {
-	var gaps []string
-	add := func(format string, args ...any) { gaps = append(gaps, fmt.Sprintf(format, args...)) }
+func (s *Settings) Preflight(repo string) []string {
+	var failures []string
+	add := func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }
 
 	dirs := make([]string, 0, len(s.SkillDirs))
 	for _, dir := range s.SkillDirs {
@@ -71,8 +71,8 @@ func (s *Settings) Gaps(repo string) []string {
 			add("tools.%s: skill %s is in no skill directory", name, tool.Skill)
 		}
 	}
-	sort.Strings(gaps)
-	return gaps
+	sort.Strings(failures)
+	return failures
 }
 
 func ExpandHome(path string) string {

@@ -365,7 +365,7 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Check that the pipeline can start: role files, skills, commands, tools; exit 1 on a gap",
+		Short: "Check that the pipeline can start: role files, skills, commands, tools; exit 1 on a failed check",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, err := repoRoot()
@@ -377,9 +377,9 @@ func checkCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			gaps := s.Gaps(root)
-			for _, gap := range gaps {
-				fmt.Fprintf(out, "GAP   %s\n", gap)
+			failures := s.Preflight(root)
+			for _, failure := range failures {
+				fmt.Fprintf(out, "FAIL  %s\n", failure)
 			}
 			for _, name := range s.ToolNames() {
 				output, err := exec.Command("sh", "-c", s.Tools[name].Check).CombinedOutput()
@@ -387,12 +387,12 @@ func checkCmd() *cobra.Command {
 					fmt.Fprintf(out, "ok    tools.%s\n", name)
 					continue
 				}
-				gaps = append(gaps, name)
-				fmt.Fprintf(out, "GAP   tools.%s: %s: %v\n%s", name, s.Tools[name].Check, err, output)
+				failures = append(failures, name)
+				fmt.Fprintf(out, "FAIL  tools.%s: %s: %v\n%s", name, s.Tools[name].Check, err, output)
 			}
 			if catalog, err := usage.Catalog(s); err != nil {
-				gaps = append(gaps, "prices")
-				fmt.Fprintf(out, "GAP   prices: %s: %v\n", s.Prices, err)
+				failures = append(failures, "prices")
+				fmt.Fprintf(out, "FAIL  prices: %s: %v\n", s.Prices, err)
 			} else {
 				fmt.Fprintf(out, "ok    prices: %d models from %s\n", len(catalog), s.Prices)
 			}
@@ -410,12 +410,12 @@ func checkCmd() *cobra.Command {
 			}
 			for _, h := range hooks {
 				fmt.Fprintf(out, "%s\n", h.Line)
-				if h.Gap {
-					gaps = append(gaps, h.Line)
+				if h.Failed {
+					failures = append(failures, h.Line)
 				}
 			}
-			if len(gaps) > 0 {
-				return fmt.Errorf("the pipeline cannot start: %d gaps", len(gaps))
+			if len(failures) > 0 {
+				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
 			}
 			fmt.Fprintf(out, "ok    %d roles, their files, skills and commands\n", len(s.Roles))
 			return nil

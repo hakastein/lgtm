@@ -3,8 +3,9 @@
 | Decision | Principle | Basis |
 |---|---|---|
 | The settings set the pipeline, the roles, their models and tools | The pipeline runs on what the owner has: one subscription, several, or a single harness | author's requirement |
-| `lgtm check` verifies role files, skills, commands and tools before the start; a gap stops the run | An agent left without its tool or skill does the work "the way it can" and reports success | author's experience |
+| `lgtm check` verifies role files, skills, commands and tools before the start; a failed check stops the run | An agent left without its tool or skill does the work "the way it can" and reports success | author's experience |
 | The orchestrator assigns, accepts and lands; roles write the code | The orchestrator's context is spent on the queue and the owner's decisions | author's experience |
+| Setup tells the owner what it will read and write before it reads anything, and shows every file and hook before it writes | Setup looks through the owner's machine and changes their harnesses; the owner sees each move and can steer it or cut the search short | author's requirement |
 | A tool or skill is mandatory only where agents skip it until forced | A tool agents reach for whenever they need it costs a check and a line of settings and changes nothing | author's requirement |
 | A model does each step from the skill's text; the order of steps is code | Development cannot be laid out in advance as controlled stages: roles need to read logs, other people's code, neighbouring directories | author's experience; [superpowers measurement](https://github.com/prime-radiant-inc/superpowers-evals/blob/e64684cd1fa270c464ac797747e45bbe8d127e8b/docs/experiments/2026-06-10-sdd-cost-experiments.md#L118-L134): a Sonnet orchestrator passed every gate in two runs of two |
 | The model is named explicitly in every agent launch | Advice in prose does not hold the model choice | [superpowers measurement](https://github.com/prime-radiant-inc/superpowers-evals/blob/e64684cd1fa270c464ac797747e45bbe8d127e8b/docs/experiments/2026-06-10-sdd-cost-experiments.md#L23): 26 launches of 26, against drift from the third task on |
@@ -23,7 +24,7 @@
 | `CANNOT` is a legitimate answer from any role | A role that cannot refuse produces the appearance of a result | author's requirement |
 | Hooks only name a session and its journal; time, tokens and subagents come from the journal | Hook events carry no usage, and harnesses differ in their events: Antigravity has no event for an arriving prompt | [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Antigravity hooks](https://antigravity.google/docs/hooks.md) |
 | Journals are read when a hook fires, at `lgtm advance` and at `lgtm report`, from where the last reading stopped; each request is priced when read | Prices are those of the day the tokens were spent; a line is read once | author's requirement |
-| Prices come only from the LiteLLM list `prices` names; a list that does not load leaves the journals unread and is a gap in `lgtm check` | No built-in prices and no silent fallback | author's requirement |
+| Prices come only from the LiteLLM list `prices` names; a list that does not load leaves the journals unread and fails `lgtm check` | No built-in prices and no silent fallback | author's requirement |
 | A session counts to the task and role of the brief its first prompt names; a subagent without one counts to the session that started it; the orchestrator is the session that calls `lgtm` | The orchestrator's duty to call `lgtm` is checked by the numbers, not patched by guessing | author's requirement |
 | Every session lands in one row of the report, the total is the sum of the rows, and what a journal could not give is shown as missing | Numbers that do not add up have to be visible | author's requirement |
 | Runs, steps and usage live in one database of the user | No state files in the repository | author's requirement |

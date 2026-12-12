@@ -31,7 +31,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 
 | Command | When | Prints |
 |---|---|---|
-| `lgtm check` | at the start of the run | whether the pipeline can start. A gap stops the run: give the owner the output and point them to `setting-up-lgtm` |
+| `lgtm check` | at the start of the run | whether the pipeline can start. A failed check stops the run: give the owner the output and point them to `setting-up-lgtm` |
 | `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills, the outcomes the step takes |
 | `lgtm advance <ID> <outcome>` | when a step is finished | the step the task enters, in the same form |
 | `lgtm status` | after context compaction | the step of every task |

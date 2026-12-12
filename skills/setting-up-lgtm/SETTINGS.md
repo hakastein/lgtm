@@ -9,7 +9,7 @@
 Each file is a JSON Merge Patch (RFC 7396) over the ones before it, and the first over the built-in roles and pipeline: maps merge key by key, a list or a value replaces, `null` removes a key.
 
 - `lgtm config` prints the merged settings, or what is wrong with them. `overridden` names the repository's entries the local file replaces or removes.
-- `lgtm check` tells whether the pipeline can start and exits 1 on a gap: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and some harness sends `lgtm hook` events whose session journals give requests.
+- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and some harness sends `lgtm hook` events whose session journals give requests.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database `$XDG_DATA_HOME/lgtm/lgtm.db` (`~/.local/share/lgtm/lgtm.db`), one run per repository; a linked worktree belongs to the run of its main tree.
 - `lgtm hook <driver>` records a hook event of a harness session in a repository with a run; `lgtm report` reads the sessions' journals into the same database.
 

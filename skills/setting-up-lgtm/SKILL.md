@@ -9,12 +9,16 @@ disable-model-invocation: true
 The result is the settings files described in [SETTINGS.md](SETTINGS.md), accepted by `lgtm config`.
 
 ```
-explore ─▶ ask why ─▶ propose ─▶ write ─▶ hooks ─▶ lgtm check ─▶ show
-                                   ▲                    │
-                                   └────────────────────┘ gap: install or drop
+announce ─▶ explore ─▶ ask why ─▶ propose ─▶ write ─▶ hooks ─▶ lgtm check ─▶ show
+                                                ▲                    │
+                                                └────────────────────┘ failed: install or drop
 ```
 
-## 1. Explore
+## 1. Announce
+
+Before you read anything, tell the owner the steps below, a line each: what you will look through on their machine, what you will ask, what you will write and where. Invite them to tell you now what they use, where to look and what to leave alone. What they tell you counts as found; look only for the rest, and only where they allow. The step ends with their answer.
+
+## 2. Explore
 
 Find each by looking:
 
@@ -29,28 +33,29 @@ Find each by looking:
 
 The step ends when every harness, skill and tool you found has a line in the inventory.
 
-## 2. Ask why
+## 3. Ask why
 
 Ask the owner what they want lgtm for: what goes wrong in their work with agents now, what they want to stop doing by hand. The settings follow from the answer.
 
-## 3. Propose
+## 4. Propose
 
 Show the owner:
 
 - each problem they named, how the pipeline closes it, and the row of [PRINCIPLES.md](PRINCIPLES.md) behind it;
 - what else the pipeline gives them that they did not name;
 - the inventory whole: every harness with its models, every skill, every tool;
-- the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; the file each entry goes in — personal, the repository's or local; a `description` for each entry.
+- the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; the file each entry goes in — personal, the repository's or local; a `description` for each entry;
+- the hooks you will add to each harness, and the file of each.
 
 A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced; a tool agents reach for whenever they need it stays out of the settings.
 
 Ask in prose, each open question with your recommendation, so the owner answers about the whole inventory. The step ends when the owner accepts the proposal.
 
-## 4. Write
+## 5. Write
 
 Write the files.
 
-## 5. Hooks
+## 6. Hooks
 
 In every harness the owner runs agents in, add to the user's hooks, alongside the hooks already there:
 
@@ -61,10 +66,10 @@ A harness that asks to trust a new hook: the owner trusts it.
 
 Then run a short non-interactive session of each harness in the repository.
 
-## 6. Check
+## 7. Check
 
-Run `lgtm check`. For each gap the owner chooses: install what is missing, or drop the entry from the settings. A harness without events or without requests read is a gap in its hook. The step ends when `lgtm check` exits 0.
+Run `lgtm check`. For each failed check the owner chooses: install what is missing, or drop the entry from the settings. A harness without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
 
-## 7. Show
+## 8. Show
 
 Show the owner each file whole and what `lgtm config` prints.

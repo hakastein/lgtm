@@ -10,8 +10,8 @@
 
 | Change | Also update |
 |---|---|
-| a built-in role or the built-in pipeline | `internal/settings/defaults.yaml`, the diagram in `skills/running-lgtm/SKILL.md`, `SETTINGS.md`, `README.md` |
-| a step or an outcome | `internal/pipeline/`, the step table in `skills/running-lgtm/SKILL.md` |
+| a built-in role or the built-in pipeline | `internal/settings/defaults.yaml`, the diagram in `skills/lgtm/SKILL.md`, `SETTINGS.md`, `README.md` |
+| a step or an outcome | `internal/pipeline/`, the step table in `skills/lgtm/SKILL.md` |
 | a settings key | `internal/settings/`, `SETTINGS.md`, `lgtm.example.yaml` |
 | a decision about how the pipeline works | a row in `PRINCIPLES.md` with its basis: a link to a measurement, or whose requirement it is |
 | what the report counts | `internal/report/report.go` and the page `internal/report/report.html` |

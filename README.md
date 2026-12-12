@@ -21,12 +21,12 @@ task ────▶ design ──▶ design-review ──▶ approval ──▶
 
 - **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a list in your settings.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
-- **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds the gap before the first task.
+- **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
 - **The step lives outside the context.** `lgtm` keeps where every task stands, so context compaction loses nothing.
 - **You see what a run cost.** Hooks in your harnesses name every session; `lgtm report` reads their journals and adds up time, tokens with cache, and cost at API prices by task, role and model, next to the time each task waited for you.
 
-Every decision and what it rests on: [PRINCIPLES.md](skills/setting-up-lgtm/PRINCIPLES.md).
+Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).
 
 ## Requirements
 
@@ -53,8 +53,8 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setting-up-lgtm` skill. It looks at what you have, shows you the pipeline, asks what it could not find out, writes your settings, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
-2. Invoke the `running-lgtm` skill with your tasks.
+1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, asks what you want lgtm for, proposes the pipeline, writes your settings once you accept, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
+2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:
 
@@ -101,9 +101,9 @@ tools:
     check: gh auth status
 ```
 
-Every key: [SETTINGS.md](skills/setting-up-lgtm/SETTINGS.md).
+Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 
-To share a setup, commit `lgtm.yaml` to the repository, or hand someone your file: `setting-up-lgtm` takes any settings file as a starting point.
+To share a setup, commit `lgtm.yaml` to the repository, or hand someone your file: `setup-lgtm` takes any settings file as a starting point.
 
 ## What's inside
 
@@ -111,23 +111,23 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Skill | Does |
 |---|---|
-| [`running-lgtm`](skills/running-lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
-| [`setting-up-lgtm`](skills/setting-up-lgtm/SKILL.md) | explains the pipeline and writes your settings |
+| [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
+| [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains the pipeline and writes your settings |
 
 **Built-in roles**
 
 | Role | Step | Job |
 |---|---|---|
-| [`architect`](skills/running-lgtm/architect.md) | design | the right change for the task: cause, solution, traps, QA scenarios |
-| [`lead`](skills/running-lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
-| [`security-assessment`](skills/running-lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
-| [`developer`](skills/running-lgtm/developer.md) | development | code and tests to the approved design |
-| [`writer`](skills/running-lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
-| [`reviewer-task`](skills/running-lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
-| [`reviewer-tests`](skills/running-lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
-| [`security-check`](skills/running-lgtm/security.md) | review | are the measures in the diff |
-| [`architect-check`](skills/running-lgtm/architect.md) | review | does the diff follow the design and the repository's rules |
-| [`qa`](skills/running-lgtm/qa.md) | qa | uses the result the way its consumer will |
+| [`architect`](skills/lgtm/architect.md) | design | the right change for the task: cause, solution, traps, QA scenarios |
+| [`lead`](skills/lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
+| [`security-assessment`](skills/lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
+| [`developer`](skills/lgtm/developer.md) | development | code and tests to the approved design |
+| [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
+| [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
+| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
+| [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
+| [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design and the repository's rules |
+| [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |
 
 **The `lgtm` command**
 

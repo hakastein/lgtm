@@ -82,13 +82,13 @@ var outcomesOf = map[string]string{
 	pipeline.Gate:         "pass, fix, change",
 }
 
-func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings) error {
+func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string) error {
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, From: task.From,
 		Outcomes: outcomesOf[task.Step], Orchestrator: s.Orchestrator}
 	if names := s.Pipeline[task.Step]; len(names) > 0 {
 		r.Roles = map[string]settings.Role{}
 		for _, name := range names {
-			r.Roles[name] = s.Roles[name]
+			r.Roles[name] = withRoleFile(s, repo, name)
 		}
 	}
 	for queue := slices.Clone(s.Pipeline[task.Step]); len(queue) > 0; queue = queue[1:] {
@@ -99,13 +99,21 @@ func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.S
 			if r.Helpers == nil {
 				r.Helpers = map[string]settings.Role{}
 			}
-			r.Helpers[name] = s.Roles[name]
+			r.Helpers[name] = withRoleFile(s, repo, name)
 			queue = append(queue, name)
 		}
 	}
 	enc := yaml.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent(2)
 	return enc.Encode(r)
+}
+
+func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
+	role := s.Roles[name]
+	if role.File != "" {
+		role.File, _ = s.RoleFile(repo, role.File)
+	}
+	return role
 }
 
 func taskCmd() *cobra.Command {
@@ -126,7 +134,7 @@ func taskCmd() *cobra.Command {
 			if err := r.call("task", args[0]); err != nil {
 				return err
 			}
-			return printTask(cmd, args[0], task, r.settings)
+			return printTask(cmd, args[0], task, r.settings, r.repo)
 		},
 	}
 }
@@ -156,7 +164,7 @@ func advanceCmd() *cobra.Command {
 			if err := usage.Ingest(r.db, true); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "usage not read:", err)
 			}
-			return printTask(cmd, args[0], task, r.settings)
+			return printTask(cmd, args[0], task, r.settings, r.repo)
 		},
 	}
 }
@@ -190,6 +198,7 @@ func statusCmd() *cobra.Command {
 
 // run is the repository's run: its settings, its database and where its tasks stand.
 type run struct {
+	repo     string
 	settings *settings.Settings
 	db       *store.DB
 	id       int64
@@ -197,6 +206,10 @@ type run struct {
 }
 
 func openRun() (*run, error) {
+	root, err := repoRoot()
+	if err != nil {
+		return nil, err
+	}
 	s, err := load()
 	if err != nil {
 		return nil, err
@@ -210,7 +223,7 @@ func openRun() (*run, error) {
 		db.Close()
 		return nil, err
 	}
-	return &run{settings: s, db: db, id: id, state: st}, nil
+	return &run{repo: root, settings: s, db: db, id: id, state: st}, nil
 }
 
 func (r *run) call(command, task string) error {
@@ -365,7 +378,7 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Check that the pipeline can start: role files, skills, commands, tools; exit 1 on a gap",
+		Short: "Check that the pipeline can start: role files, skills, commands, tools; exit 1 on a failed check",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, err := repoRoot()
@@ -377,9 +390,9 @@ func checkCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			gaps := s.Gaps(root)
-			for _, gap := range gaps {
-				fmt.Fprintf(out, "GAP   %s\n", gap)
+			failures := s.Preflight(root)
+			for _, failure := range failures {
+				fmt.Fprintf(out, "FAIL  %s\n", failure)
 			}
 			for _, name := range s.ToolNames() {
 				output, err := exec.Command("sh", "-c", s.Tools[name].Check).CombinedOutput()
@@ -387,12 +400,12 @@ func checkCmd() *cobra.Command {
 					fmt.Fprintf(out, "ok    tools.%s\n", name)
 					continue
 				}
-				gaps = append(gaps, name)
-				fmt.Fprintf(out, "GAP   tools.%s: %s: %v\n%s", name, s.Tools[name].Check, err, output)
+				failures = append(failures, name)
+				fmt.Fprintf(out, "FAIL  tools.%s: %s: %v\n%s", name, s.Tools[name].Check, err, output)
 			}
 			if catalog, err := usage.Catalog(s); err != nil {
-				gaps = append(gaps, "prices")
-				fmt.Fprintf(out, "GAP   prices: %s: %v\n", s.Prices, err)
+				failures = append(failures, "prices")
+				fmt.Fprintf(out, "FAIL  prices: %s: %v\n", s.Prices, err)
 			} else {
 				fmt.Fprintf(out, "ok    prices: %d models from %s\n", len(catalog), s.Prices)
 			}
@@ -410,12 +423,12 @@ func checkCmd() *cobra.Command {
 			}
 			for _, h := range hooks {
 				fmt.Fprintf(out, "%s\n", h.Line)
-				if h.Gap {
-					gaps = append(gaps, h.Line)
+				if h.Failed {
+					failures = append(failures, h.Line)
 				}
 			}
-			if len(gaps) > 0 {
-				return fmt.Errorf("the pipeline cannot start: %d gaps", len(gaps))
+			if len(failures) > 0 {
+				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
 			}
 			fmt.Fprintf(out, "ok    %d roles, their files, skills and commands\n", len(s.Roles))
 			return nil

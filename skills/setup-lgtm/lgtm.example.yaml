@@ -17,7 +17,7 @@ roles:
     skills: [our-code-style]
     helpers: [writer, check-runner]
   check-runner:
-    file: docs/agents/running-checks.md
+    file: ~/.config/lgtm/roles/running-checks.md
     models: [haiku]
     description: runs the tests and the linters and reports only what failed
   security-check:

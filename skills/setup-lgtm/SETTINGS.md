@@ -9,7 +9,7 @@
 Each file is a JSON Merge Patch (RFC 7396) over the ones before it, and the first over the built-in roles and pipeline: maps merge key by key, a list or a value replaces, `null` removes a key.
 
 - `lgtm config` prints the merged settings, or what is wrong with them. `overridden` names the repository's entries the local file replaces or removes.
-- `lgtm check` tells whether the pipeline can start and exits 1 on a gap: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and some harness sends `lgtm hook` events whose session journals give requests.
+- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and some harness sends `lgtm hook` events whose session journals give requests.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database `$XDG_DATA_HOME/lgtm/lgtm.db` (`~/.local/share/lgtm/lgtm.db`), one run per repository; a linked worktree belongs to the run of its main tree.
 - `lgtm hook <driver>` records a hook event of a harness session in a repository with a run; `lgtm report` reads the sessions' journals into the same database.
 
@@ -21,7 +21,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `models` | the models of every agent role that names none |
 | `pipeline.<step>` | the roles that work at the step, as a list; the steps are `design`, `design-review`, `development`, `review`, `qa`. an empty list skips the step |
 | `roles.<name>` | what a role is, under any name. Built in: `architect`, `lead`, `security-assessment`, `developer`, `reviewer-task`, `reviewer-tests`, `security-check`, `architect-check`, `writer`, `qa` |
-| `roles.<name>.file` | the role's instructions: a path in the repository, or a file of the `running-lgtm` skill |
+| `roles.<name>.file` | the role's instructions: an absolute or `~` path, a path in the repository, or a file of the `lgtm` skill. `lgtm task` prints it as an absolute path |
 | `roles.<name>.assignment` | what tells this role apart from others sharing its file: a reviewer's pass, security's assessment or check |
 | `roles.<name>.models` | the role is a child agent of the orchestrator's harness; each entry is a model as the harness names it, one run on each. Without it the role takes the top-level `models` |
 | `roles.<name>.command` | the role is a command — a review tool, another harness's CLI — and its output is the role's answer. `{brief}`, `{task}`, `{design}`, `{diff}` are file paths, `{worktree}` the task's working tree, `{target}` the target branch |

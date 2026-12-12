@@ -9,36 +9,42 @@ disable-model-invocation: true
 The result is the settings files described in [SETTINGS.md](SETTINGS.md), accepted by `lgtm config`.
 
 ```
-explore ─▶ present ─▶ ask ─▶ write ─▶ hooks ─▶ lgtm check ─▶ show
-                                ▲                  │
-                                └──────────────────┘ gap: install or drop
+explore ─▶ ask why ─▶ propose ─▶ write ─▶ hooks ─▶ lgtm check ─▶ show
+                                   ▲                    │
+                                   └────────────────────┘ gap: install or drop
 ```
 
 ## 1. Explore
 
-Find:
+Find each by looking:
 
 - what `lgtm config` prints, and any settings file the owner points to as a starting point;
-- the directories this harness reads skills from, the models it can launch a child agent on, and other agent CLIs that are logged in;
-- installed tools the owner's skills call;
-- the harnesses the owner runs agents in, and the hooks already set in each;
+- the host you run in: a harness itself, or an application that runs several harnesses and launches agents in them. The environment, the parent processes and the paths your skills load from tell them apart;
+- every agent harness installed: whether it is logged in, the models it offers, how the orchestrator launches an agent in it — a child agent of the host, or a command;
+- the directories each harness reads skills from, and every skill in them;
+- every tool the owner's skills and instructions call;
+- the hooks already set in each harness;
 - the repository's agent instructions and CI config: check commands, the tracker, branch rules;
-- with the owner's permission, their session history where the harness keeps it: what they demand again and again.
+- with the owner's permission, their session history where the harnesses keep it: what they demand again and again, which tools and skills agents skipped until told.
 
-## 2. Present
+The step ends when every harness, skill and tool you found has a line in the inventory.
 
-Show the owner the diagram from the [pipeline](../running-lgtm/SKILL.md) with what is already configured: each role with its performer and model, then the tools and the orchestrator's skills. Answer "why is it built this way" with the matching row of [PRINCIPLES.md](PRINCIPLES.md).
+## 2. Ask why
 
-## 3. Ask
+Ask the owner what they want lgtm for: what goes wrong in their work with agents now, what they want to stop doing by hand. The settings follow from the answer.
 
-One round, only about what exploration did not settle, each question with your recommendation:
+## 3. Propose
 
-1. The pipeline: which roles work at each step — the built-in ones, fewer, or the owner's own.
-2. Who performs each role: an agent on which model, or a command; which helpers it hands parts of its work to.
-3. Which skills and tools are mandatory, and for whom.
-4. How the run is led — branches, limits, what goes into the tracker: which of the owner's skills says it. Without one, write it as a skill in the owner's skill directory.
-5. A `description` for each entry: what it is for.
-6. Where each entry goes: the personal file, the repository's, or the local one.
+Show the owner:
+
+- each problem they named, how the pipeline closes it, and the row of [PRINCIPLES.md](PRINCIPLES.md) behind it;
+- what else the pipeline gives them that they did not name;
+- the inventory whole: every harness with its models, every skill, every tool;
+- the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; the file each entry goes in — personal, the repository's or local; a `description` for each entry.
+
+A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced; a tool agents reach for whenever they need it stays out of the settings.
+
+Ask in prose, each open question with your recommendation, so the owner answers about the whole inventory. The step ends when the owner accepts the proposal.
 
 ## 4. Write
 

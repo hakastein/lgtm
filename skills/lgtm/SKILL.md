@@ -1,5 +1,5 @@
 ---
-name: running-lgtm
+name: lgtm
 description: Runs a queue of tasks through the lgtm roles until each one lands.
 disable-model-invocation: true
 ---

@@ -14,7 +14,7 @@ func TestGapsIsEmptyWhenEverythingIsInPlace(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
 	for _, file := range []string{"architect.md", "lead.md", "security.md", "developer.md", "reviewer.md", "writer.md", "qa.md"} {
-		write(t, filepath.Join(skills, "running-lgtm", file), "role")
+		write(t, filepath.Join(skills, "lgtm", file), "role")
 	}
 	write(t, filepath.Join(skills, "tdd", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, "docs", "comments.md"), "role")
@@ -37,7 +37,7 @@ pipeline:
 func TestGapsNamesEverythingMissing(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	write(t, filepath.Join(skills, "running-lgtm", "developer.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
 skill-dirs: [`+skills+`, /no/such/dir]
@@ -57,7 +57,7 @@ pipeline:
 	assert.Equal(t, []string{
 		"roles.developer: skill tdd is in no skill directory",
 		"roles.idle has nothing to work from: give it a file, an assignment or skills",
-		"roles.qa: file docs/qa.md is neither in the repository nor in running-lgtm of a skill directory",
+		"roles.qa: file docs/qa.md is neither in the repository nor in lgtm of a skill directory",
 		"roles.reviewer-task: command no-such-program is not on PATH",
 		"skill-dirs: /no/such/dir is not a directory",
 	}, s.Gaps(repo))

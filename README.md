@@ -54,7 +54,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 ## Quick start
 
 1. Invoke the `setting-up-lgtm` skill. It looks at what you have, shows you the pipeline, asks what it could not find out, writes your settings, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
-2. Invoke the `running-lgtm` skill with your tasks.
+2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:
 
@@ -111,23 +111,23 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Skill | Does |
 |---|---|
-| [`running-lgtm`](skills/running-lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
+| [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
 | [`setting-up-lgtm`](skills/setting-up-lgtm/SKILL.md) | explains the pipeline and writes your settings |
 
 **Built-in roles**
 
 | Role | Step | Job |
 |---|---|---|
-| [`architect`](skills/running-lgtm/architect.md) | design | the right change for the task: cause, solution, traps, QA scenarios |
-| [`lead`](skills/running-lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
-| [`security-assessment`](skills/running-lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
-| [`developer`](skills/running-lgtm/developer.md) | development | code and tests to the approved design |
-| [`writer`](skills/running-lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
-| [`reviewer-task`](skills/running-lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
-| [`reviewer-tests`](skills/running-lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
-| [`security-check`](skills/running-lgtm/security.md) | review | are the measures in the diff |
-| [`architect-check`](skills/running-lgtm/architect.md) | review | does the diff follow the design and the repository's rules |
-| [`qa`](skills/running-lgtm/qa.md) | qa | uses the result the way its consumer will |
+| [`architect`](skills/lgtm/architect.md) | design | the right change for the task: cause, solution, traps, QA scenarios |
+| [`lead`](skills/lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
+| [`security-assessment`](skills/lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
+| [`developer`](skills/lgtm/developer.md) | development | code and tests to the approved design |
+| [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
+| [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
+| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
+| [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
+| [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design and the repository's rules |
+| [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |
 
 **The `lgtm` command**
 

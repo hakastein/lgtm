@@ -10,7 +10,7 @@ import (
 )
 
 // pipelineSkill is the skill whose directory holds the built-in role files.
-const pipelineSkill = "running-lgtm"
+const pipelineSkill = "lgtm"
 
 // Gaps lists what the pipeline needs to start and does not find: role files,
 // skills and the programs of command roles. Tool checks are run separately.

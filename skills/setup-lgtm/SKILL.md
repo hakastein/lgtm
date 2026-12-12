@@ -35,14 +35,15 @@ The step ends when every harness, skill and tool you found has a line in the inv
 
 ## 3. Ask why
 
-Ask the owner what they want lgtm for: what goes wrong in their work with agents now, what they want to stop doing by hand. The settings follow from the answer.
+Ask the owner what they want lgtm for: what goes wrong in their work with agents now, what they want to stop doing by hand.
+
+Put your own guesses beside the question: the problems the inventory points to, each with what you saw and the part of lgtm that answers it, with its row of [PRINCIPLES.md](PRINCIPLES.md). The owner may not know it hurts: a tool their instructions demand and agents skip, a logged-in harness no agent works in, a rule repeated session after session, a run whose cost nobody sees. The owner confirms, drops or adds; the settings follow from that list.
 
 ## 4. Propose
 
 Show the owner:
 
-- each problem they named, how the pipeline closes it, and the row of [PRINCIPLES.md](PRINCIPLES.md) behind it;
-- what else the pipeline gives them that they did not name;
+- each problem on the owner's list, and the settings that close it;
 - the inventory whole: every harness with its models, every skill, every tool;
 - the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; the file each entry goes in — personal, the repository's or local; a `description` for each entry;
 - the hooks you will add to each harness, and the file of each.

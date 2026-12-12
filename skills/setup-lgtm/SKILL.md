@@ -16,16 +16,16 @@ start ─▶ announce ─▶ explore ─▶ ask why ─▶ propose ─▶ write 
 
 ## 1. Start
 
-Run `lgtm config` and see which of the three files of [SETTINGS.md](SETTINGS.md) exist. They tell what this setup is:
+Run `lgtm config` and see which of the three files of [SETTINGS.md](SETTINGS.md) exist. They decide what this setup is:
 
-| Found | Setup | Ask the owner at step 5 |
-|---|---|---|
-| no file | the first | this repository only, or every repository and this one |
-| the personal file; none in this repository | this repository | the repository's settings only, or the personal ones too |
-| a file in this repository | a change | what to change: this repository's settings, the local ones or the personal ones |
-| not in a git repository | personal | nothing |
+| Found | Setup |
+|---|---|
+| no file | the first |
+| the personal file; none in this repository | this repository |
+| a file in this repository | a change |
+| not in a git repository | personal |
 
-The files found and any settings file the owner points to are the starting point. For this repository only, the owner's personal entries go to the local file.
+The files found and any settings file the owner points to are the starting point.
 
 ## 2. Announce
 
@@ -67,7 +67,17 @@ Show the owner:
 
 A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced; a tool agents reach for whenever they need it stays out of the settings.
 
-Ask in prose, each open question with your recommendation, the question of step 1 among them, so the owner answers about the whole inventory. The step ends when the owner accepts the proposal.
+Ask where the settings go, by the setup:
+
+| Setup | Question |
+|---|---|
+| the first | this repository only, or every repository and this one |
+| this repository | the repository's settings only, or the personal ones too |
+| a change | which to change: this repository's settings, the local ones or the personal ones |
+
+A personal setup writes the personal file. For this repository only, the owner's personal entries go to the local file.
+
+Ask in prose, each open question with your recommendation, so the owner answers about the whole inventory. The step ends when the owner accepts the proposal.
 
 ## 6. Write
 

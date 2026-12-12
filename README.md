@@ -26,7 +26,7 @@ task ────▶ design ──▶ design-review ──▶ approval ──▶
 - **The step lives outside the context.** `lgtm` keeps where every task stands, so context compaction loses nothing.
 - **You see what a run cost.** Hooks in your harnesses name every session; `lgtm report` reads their journals and adds up time, tokens with cache, and cost at API prices by task, role and model, next to the time each task waited for you.
 
-Every decision and what it rests on: [PRINCIPLES.md](skills/setting-up-lgtm/PRINCIPLES.md).
+Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).
 
 ## Requirements
 
@@ -53,7 +53,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setting-up-lgtm` skill. It looks at what you have, shows you the pipeline, asks what it could not find out, writes your settings, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
+1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, asks what you want lgtm for, proposes the pipeline, writes your settings once you accept, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:
@@ -101,9 +101,9 @@ tools:
     check: gh auth status
 ```
 
-Every key: [SETTINGS.md](skills/setting-up-lgtm/SETTINGS.md).
+Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 
-To share a setup, commit `lgtm.yaml` to the repository, or hand someone your file: `setting-up-lgtm` takes any settings file as a starting point.
+To share a setup, commit `lgtm.yaml` to the repository, or hand someone your file: `setup-lgtm` takes any settings file as a starting point.
 
 ## What's inside
 
@@ -112,7 +112,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | Skill | Does |
 |---|---|
 | [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
-| [`setting-up-lgtm`](skills/setting-up-lgtm/SKILL.md) | explains the pipeline and writes your settings |
+| [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains the pipeline and writes your settings |
 
 **Built-in roles**
 

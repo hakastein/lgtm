@@ -1,5 +1,5 @@
 ---
-name: setting-up-lgtm
+name: setup-lgtm
 description: Configures the lgtm pipeline for an owner or a repository.
 disable-model-invocation: true
 ---

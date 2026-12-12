@@ -1,0 +1,19 @@
+- name: Установка раннера
+  ansible.builtin.package:
+    name: gitlab-runner
+    state: present
+
+# Запись раннера заводится прямо у провайдера.
+- name: DNS-запись раннера
+  ansible.builtin.uri:
+    url: "{{ dns_provider_url }}/zones/{{ ci_zone }}/records"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ dns_provider_token }}"
+    body_format: json
+    body:
+      zone: "{{ ci_zone }}"
+      name: "{{ inventory_hostname_short }}"
+      type: A
+      value: "{{ ansible_default_ipv4.address }}"
+    status_code: [200, 201, 409]

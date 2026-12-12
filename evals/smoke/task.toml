@@ -1,0 +1,35 @@
+schema_version = "1.4"
+artifacts = []
+
+[task]
+name = "lgtm/smoke"
+version = "1.0.0"
+description = "Lab smoke test: container limits and verifier wiring"
+authors = []
+keywords = []
+
+[metadata]
+
+[verifier]
+network_mode = "no-network"
+timeout_sec = 60.0
+environment_mode = "shared"
+collect = []
+
+[verifier.env]
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 60.0
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 300.0
+os = "linux"
+cpus = 1
+memory_mb = 512
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]

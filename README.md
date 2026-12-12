@@ -1,0 +1,152 @@
+# lgtm
+
+A development pipeline that agents run and you control.
+
+You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, development, review, QA and landing, launching a fresh agent for every role. Which roles work at each step, on which models, with which tools and skills — that is your settings file. The order of steps and the checks before a run are code, so they hold on the tenth task the same as on the first.
+
+```
+          architect        lead                       developer     reviewer-task     qa
+                     security-assessment             + writer       reviewer-tests
+                                                                    security-check
+                                                                    architect-check
+              │              │               you          │              │            │
+              ▼              ▼                ▼           ▼              ▼            ▼
+task ────▶ design ──▶ design-review ──▶ approval ──▶ development ──▶ review ──────▶ qa ────▶ landing
+              ▲                             │             ▲              │            │
+              └───────── changes ───────────┘             └──────────────┴────────────┘
+                                                          fix: until the review rounds run out
+```
+
+## Why
+
+- **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a list in your settings.
+- **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
+- **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds the gap before the first task.
+- **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
+- **The step lives outside the context.** `lgtm` keeps where every task stands, so context compaction loses nothing.
+- **You see what a run cost.** Hooks in your harnesses name every session; `lgtm report` reads their journals and adds up time, tokens with cache, and cost at API prices by task, role and model, next to the time each task waited for you.
+
+Every decision and what it rests on: [PRINCIPLES.md](skills/setting-up-lgtm/PRINCIPLES.md).
+
+## Requirements
+
+- a git repository to work in;
+- an agent harness that reads skills and can launch child agents;
+- for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
+- Linux or macOS.
+
+## Install
+
+Each [release](https://github.com/hakastein/lgtm/releases) has an archive for Linux and macOS, amd64 and arm64, with the `lgtm` binary and the skills:
+
+```bash
+curl -fsSL https://github.com/hakastein/lgtm/releases/latest/download/lgtm_linux_amd64.tar.gz | tar xz -C ~/.local/bin lgtm
+```
+
+Put the two directories from the archive's `skills/` where your harness reads skills.
+
+With Go 1.26:
+
+```bash
+go install github.com/hakastein/lgtm/cmd/lgtm@latest
+```
+
+## Quick start
+
+1. Invoke the `setting-up-lgtm` skill. It looks at what you have, shows you the pipeline, asks what it could not find out, writes your settings, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
+2. Invoke the `running-lgtm` skill with your tasks.
+
+The smallest settings file that starts a run:
+
+```yaml
+skill-dirs: [~/.claude/skills]
+models: [sonnet high]
+```
+
+## Settings
+
+Three files, each a patch over the one before it:
+
+| File | Holds |
+|---|---|
+| `~/.config/lgtm/lgtm.yaml` | what you use in every repository |
+| `<repo>/lgtm.yaml` | what the team agreed for this repository; in git |
+| `<repo>/lgtm.local.yaml` | where you depart from the team here; out of git |
+
+```yaml
+skill-dirs: [~/.claude/skills, .claude/skills]
+models: [sonnet high]
+
+orchestrator:
+  skills: [leading-our-runs]            # how you want a run led, as a skill of yours
+
+pipeline:
+  design-review: [security-assessment]  # the built-in lead is not seated
+  review: [reviewer-task, reviewer-comments, security-check, architect-check]
+
+roles:
+  architect:
+    models: [opus high]
+  security-check:
+    models: [opus high, sonnet high]    # one run on each
+  reviewer-task:
+    command: codex exec "Follow the brief at {brief}"   # a role can be a command
+  reviewer-comments:                    # a role of your own
+    file: docs/agents/reviewing-comments.md
+
+tools:
+  gh:
+    for: [all]                          # mandatory for every agent role
+    purpose: the task tracker and pull requests
+    check: gh auth status
+```
+
+Every key: [SETTINGS.md](skills/setting-up-lgtm/SETTINGS.md).
+
+To share a setup, commit `lgtm.yaml` to the repository, or hand someone your file: `setting-up-lgtm` takes any settings file as a starting point.
+
+## What's inside
+
+**Skills**
+
+| Skill | Does |
+|---|---|
+| [`running-lgtm`](skills/running-lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
+| [`setting-up-lgtm`](skills/setting-up-lgtm/SKILL.md) | explains the pipeline and writes your settings |
+
+**Built-in roles**
+
+| Role | Step | Job |
+|---|---|---|
+| [`architect`](skills/running-lgtm/architect.md) | design | the right change for the task: cause, solution, traps, QA scenarios |
+| [`lead`](skills/running-lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
+| [`security-assessment`](skills/running-lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
+| [`developer`](skills/running-lgtm/developer.md) | development | code and tests to the approved design |
+| [`writer`](skills/running-lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
+| [`reviewer-task`](skills/running-lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
+| [`reviewer-tests`](skills/running-lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
+| [`security-check`](skills/running-lgtm/security.md) | review | are the measures in the diff |
+| [`architect-check`](skills/running-lgtm/architect.md) | review | does the diff follow the design and the repository's rules |
+| [`qa`](skills/running-lgtm/qa.md) | qa | uses the result the way its consumer will |
+
+**The `lgtm` command**
+
+| Command | Does |
+|---|---|
+| `lgtm check` | tells whether the pipeline can start: role files, skills, command roles' programs, tool checks, hook events |
+| `lgtm config` | prints the merged settings, or what is wrong with them |
+| `lgtm task <id>` | prints the step a task stands at and the roles to launch |
+| `lgtm advance <id> <outcome>` | moves a task: `pass`, `fix` or `change` |
+| `lgtm status` | prints the step of every task |
+| `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
+| `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session; `--json` prints it |
+
+`lgtm` keeps the runs in `~/.local/share/lgtm/lgtm.db`. It reads the session journals of Claude Code, Codex and Antigravity CLI through the drivers of [smith](https://github.com/hakastein/smith); prices are LiteLLM's.
+
+## Development
+
+```bash
+go vet ./... && go test ./...
+```
+
+[AGENTS.md](AGENTS.md) says where a change goes and what has to change together.

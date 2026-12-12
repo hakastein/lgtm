@@ -1,0 +1,129 @@
+---
+name: running-lgtm
+description: Runs a queue of tasks through the lgtm roles until each one lands.
+disable-model-invocation: true
+---
+
+# The lgtm pipeline
+
+You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix.
+
+```
+          architect        lead                       developer     reviewer-task     qa
+                     security-assessment             + writer       reviewer-tests
+                                                                    security-check
+                                                                    architect-check
+              │              │               owner        │              │            │
+              ▼              ▼                 ▼          ▼              ▼            ▼
+task ────▶ design ──▶ design-review ──▶ approval ──▶ development ──▶ review ──────▶ qa ────▶ landing
+              ▲                             │             ▲              │            │         │
+              └───────── changes ────────── H1            └──────────────┴────────────┘         H2
+                                                          fix: until the review rounds run out, then gate
+```
+
+The settings seat roles at five steps: `design`, `design-review`, `development`, `review`, `qa`. The diagram shows the built-in pipeline. A step launches all its roles in parallel and is skipped when it has none. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
+
+Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness keeps agents alive: one agent for the whole run.
+
+## The `lgtm` command
+
+`lgtm` holds the owner's settings and the step of every task, outside your context.
+
+| Command | When | Prints |
+|---|---|---|
+| `lgtm check` | at the start of the run | whether the pipeline can start. A gap stops the run: give the owner the output and point them to `setting-up-lgtm` |
+| `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills, the outcomes the step takes |
+| `lgtm advance <ID> <outcome>` | when a step is finished | the step the task enters, in the same form |
+| `lgtm status` | after context compaction | the step of every task |
+| `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
+
+Load the skills under `orchestrator` before you act on a step. Do the step `lgtm` printed and no other.
+
+## Run directory
+
+`<repo>/.lgtm/`, kept out of git. Briefs carry absolute paths. A role's prompt names its brief by that path: the report counts the session to the brief's task and role.
+
+| Path | Written by | Holds |
+|---|---|---|
+| `interview.md` | you | the interview's answers and every decision the owner made at a gate |
+| `doctrine.md`, `audit.md`, `designs/<ID>.md` | the role at `design` | rules, queue audit, task design |
+| `briefs/`, `answers/` | you | one file per assignment: `<ID>-<role>[-<model>]-<round>.md` |
+| `diffs/<ID>-<round>.diff` | you | round one: the task branch's changes since it left the target branch; later rounds: since the commit the previous round judged |
+| `qa/<ID>/` | roles at `qa` | evidence |
+| `worktrees/<ID>/` | you | the task's working tree when tasks run in parallel |
+
+## Interview
+
+Find the repository, the target branch, the check commands, the queue's tasks and their dependencies. Ask the owner in one round, each question with your recommendation, only what you did not find:
+
+- **Queue** — the tasks and their order.
+- **Goal** — what marks the end of the run.
+- **Acceptance** — the tasks that land only after the owner accepts the result.
+- **Environment** — what QA verifies on.
+- **Owner-only** — actions only the owner performs: keys, devices, deploys.
+- **Parallel** — how many tasks are in development at once.
+- **Landing** — a commit on the target branch, or a pull request per task.
+
+Write the answers to `interview.md`. Then start the role at `design`: doctrine, the first task's design, the queue audit.
+
+## Task
+
+Each task lives on its own branch off the target branch; with **Parallel** above one, in its own worktree.
+
+A task is an ID in the owner's tracker, or a file the owner handed over. Take it up once its dependencies have landed; with pull requests a task has landed when its pull request merges.
+
+| Step | You do | Outcome |
+|---|---|---|
+| `design` | launch the role; it writes `designs/<ID>.md` | `pass` |
+| `design-review` | launch the roles; they judge the design | `pass` |
+| `approval` | H1: the owner approves the design | `pass`; `change` sends it back to `design` |
+| `development` | launch the roles, with the findings when this is a fix | `pass`; `change` when the design does not fit the code |
+| `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier `BLOCKING` findings | `pass`; `fix` on any `BLOCKING` |
+| `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `pass`; `fix` on a `FAIL` |
+| `landing` | land as **Landing** says, by the repository's convention; record the commit, what was verified and how, what was deferred — in the task's tracker, or in the end-of-run report | `pass` |
+| `gate` | H4: the review rounds ran out. The owner decides | `pass` to go on as it is, `fix` for one more round, `change` |
+
+For a role with several models, merge the findings: a `BLOCKING` from any run counts. Verdicts that differ go into the next gate message.
+
+## Answers
+
+| Answer | You do |
+|---|---|
+| developer `DONE` | accept once the task branch has new commits |
+| `NEEDS_FIX`, `FAIL` | `fix`; every `BLOCKING` and `NIT` goes into the next brief at `development` |
+| `PASS` with `NIT`s only | the `NIT`s to `development` once, then `pass` |
+| `CANNOT`, context missing | supply it and relaunch |
+| `CANNOT`, the design does not fit the code | `change` |
+| a `design-mandated` finding | to the role at `design`: the design changes, or the finding is withdrawn |
+| a finding outside the fix in a later round | a line in `interview.md`, reported at the end |
+| any other `CANNOT` | H4 |
+
+## Brief
+
+An assignment is [brief.md](brief.md) filled in and saved in `briefs/`; the agent gets its path.
+
+A command role runs in the task's worktree with its substitutions filled; for `{task}`, save the tracker's output to a file as it is.
+
+## Owner gates
+
+- **H1** — approval of a design before any code. The owner approves from this message alone, so it carries every decision of the design, in the roles' own words:
+
+  ```markdown
+  ## <ID>: <the task in one line>
+  Cause: <from the design>
+  Decisions:
+  - <what was decided> — <why; what was considered instead>
+  Design review: <each role's answer>
+  Questions: <fork, options, recommendation>
+  ```
+
+  The queue audit goes with the first H1.
+- **H2** — acceptance of **Acceptance** tasks. Attach the evidence from `qa/<ID>/` and a way to look in person.
+- **H3** — an **Owner-only** action.
+- **H4** — the pipeline cannot go on by itself, or the task stands at `gate`: diagnosis and two options.
+
+Collect decisions and hand them over in one message, each with an example of code or input, the options with their cost, and your recommendation. While a gate waits, advance the other tasks; without worktrees, up to approval.
+
+## End of run
+
+The queue is empty: report the landed tasks with their commits, the tasks proposed along the way, the findings set aside, and the proposals for the repository's rules.

@@ -1,0 +1,37 @@
+skill-dirs: [~/.claude/skills, .claude/skills]
+models: [sonnet high]
+review-rounds: 3
+prices: ~/prices/litellm.json
+
+orchestrator:
+  skills: [leading-our-runs]
+
+pipeline:
+  design-review: [security-assessment]
+  review: [reviewer-task, reviewer-comments, security-check, architect-check]
+
+roles:
+  architect:
+    models: [opus high]
+  developer:
+    skills: [our-code-style]
+    helpers: [writer, check-runner]
+  check-runner:
+    file: docs/agents/running-checks.md
+    models: [haiku]
+    description: runs the tests and the linters and reports only what failed
+  security-check:
+    models: [opus high, sonnet high]
+    description: two runs find more than one
+  reviewer-task:
+    command: codex exec "Follow the brief at {brief}"
+    description: a second model family judges the code
+  reviewer-comments:
+    file: docs/agents/reviewing-comments.md
+    description: comments drift from the code unless someone reads only them
+
+tools:
+  gh:
+    for: [all]
+    purpose: the task tracker and pull requests
+    check: gh auth status

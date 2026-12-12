@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lgtm report</title>
+<link rel="icon" href="data:,">
+<style>
+  :root, [data-theme=dark] {
+    --bg: #0d1117; --surface: #151b23; --surface-2: #1f2733; --border: #283140;
+    --text: #e6edf3; --muted: #9ea8b4; --faint: #85909d; --accent: #58a6ff;
+    --o-ok: #3fb950; --o-na: #d29922; --o-bu: #f85149; --o-cf: #db61a2; --shadow: rgba(0, 0, 0, .45);
+    --c0: #6e7781; --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05;
+    --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263;
+    color-scheme: dark;
+  }
+  [data-theme=light] {
+    --bg: #f6f8fa; --surface: #ffffff; --surface-2: #e4e9ee; --border: #d8dee4;
+    --text: #1f2328; --muted: #57606a; --faint: #6a737d; --accent: #0969da;
+    --o-ok: #1a7f37; --o-na: #9a6700; --o-bu: #cf222e; --o-cf: #bf3989; --shadow: rgba(31, 35, 40, .15);
+    --c0: #8c959f; --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600;
+    --c5: #ee7fac; --c6: #008a17; --c7: #6a4ce2; --c8: #ec4647;
+    color-scheme: light;
+  }
+  :root { --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: inherit; text-decoration: none; }
+  a:focus-visible, button:focus-visible, .icon:focus-visible, .btn:focus-visible, .sort:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+  .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 16px; padding: 10px 24px;
+    background: var(--bg); border-bottom: 1px solid var(--border); }
+  .brand { font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+  .brand span { color: var(--muted); font-weight: 500; margin-left: 4px; }
+  .crumbs { display: flex; align-items: center; gap: 8px; color: var(--muted); min-width: 0; flex: 1; }
+  .crumbs > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs a:hover { color: var(--text); }
+  .crumbs .sep { color: var(--faint); flex: none; }
+  .crumbs .here { color: var(--text); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex: none; }
+  .seg a { padding: 4px 10px; color: var(--muted); font-size: 13px; }
+  .seg a:hover { color: var(--text); }
+  .seg a + a { border-left: 1px solid var(--border); }
+  .seg a[aria-current=page] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+  .icon { all: unset; cursor: pointer; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px;
+    border: 1px solid var(--border); color: var(--muted); flex: none; }
+  .icon:hover { color: var(--text); }
+
+  main { max-width: 1680px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; transition: opacity .15s; }
+  body.loading main { opacity: .55; }
+  .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .head h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .head h1.mono { font: 600 17px/1.4 var(--mono); }
+  .head .path { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; width: 100%; }
+  .head .path .mono { font-size: 12.5px; }
+  .kpis { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 900px) { .kpis { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
+  .kpi { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; min-width: 0; }
+  a.kpi:hover { border-color: var(--faint); }
+  .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi .value { font-size: 26px; font-weight: 600; line-height: 1.25; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi .sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi .value.bad { color: var(--o-bu); } .kpi .value.warn { color: var(--o-na); } .kpi .value.good { color: var(--o-ok); }
+  .kpi .value.nodata { color: var(--faint); font-weight: 500; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+  .card > header { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px 10px; flex-wrap: wrap; }
+  .card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .card .sub { color: var(--muted); font-size: 12.5px; }
+  .card .more { margin-left: auto; color: var(--accent); font-size: 13px; }
+  .card .more:hover { text-decoration: underline; }
+  .scroll { overflow-x: auto; }
+  .card > .rows:first-child, .card > .scroll:first-child { padding-top: 12px; }
+  .scroll > .rows { min-width: var(--min, 0); }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1180px) { .split, .grid2 { grid-template-columns: minmax(0, 1fr); } .top { flex-wrap: wrap; } }
+
+  .rows .row { display: grid; grid-template-columns: var(--cols); gap: 12px; align-items: center; padding: 7px 16px;
+    border-top: 1px solid var(--border); min-height: 38px; }
+  .rows .row.head { color: var(--faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; border-top: 0;
+    min-height: 0; padding-top: 0; padding-bottom: 6px; align-items: end; line-height: 1.3; }
+  .rows .row.head > *, .rows .row.head .sort { white-space: normal; overflow: hidden; min-width: 0; }
+  .rows .row.on { background: var(--surface-2); box-shadow: inset 2px 0 var(--accent); }
+  .rows .row.group { color: var(--muted); }
+  .rows .row.total { font-weight: 600; border-top: 2px solid var(--border); }
+  .sort { all: unset; cursor: pointer; white-space: nowrap; }
+  .sort:hover { color: var(--text); }
+  a.row:hover { background: var(--surface-2); }
+  .rows > .row:last-child { border-radius: 0 0 10px 10px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .line { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .dim { color: var(--muted); } .faint { color: var(--faint); }
+  .nodata { color: var(--faint); font-style: italic; }
+  .unpriced { color: var(--o-na); }
+  .errtext { color: var(--o-bu); }
+  .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: var(--o, var(--o-bu)); }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+    background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap; max-width: 100%; }
+  .tag.out { color: var(--o); border-color: color-mix(in srgb, var(--o) 45%, transparent);
+    background: color-mix(in srgb, var(--o) 12%, transparent); }
+  .o-pass { --o: var(--o-ok); } .o-fix { --o: var(--o-na); } .o-change { --o: var(--o-cf); } .o-err { --o: var(--o-bu); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; }
+  .chip a { color: var(--muted); } .chip a:hover { color: var(--text); }
+
+  .segbar { display: flex; gap: 2px; height: 8px; margin: 2px 16px 14px; }
+  .segbar span { min-width: 2px; display: block; }
+  .segbar span:first-child { border-radius: 4px 0 0 4px; } .segbar span:last-child { border-radius: 0 4px 4px 0; }
+  .segbar span:only-child { border-radius: 4px; }
+  .segbar span:hover, .segbar span:focus-visible { filter: brightness(1.15); }
+
+  .notice { display: flex; gap: 10px 18px; align-items: center; flex-wrap: wrap; padding: 10px 16px; border-left: 3px solid var(--o-na); }
+  .notice a { display: inline-flex; gap: 6px; align-items: center; }
+  .notice a:hover { text-decoration: underline; }
+  .notice .more { margin-left: auto; color: var(--accent); font-size: 13px; }
+
+  .chart { position: relative; padding: 0 16px 12px; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart .axis { fill: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .chart .grid { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; }
+  .chart .lane { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; opacity: .6; }
+  .chart .lab { fill: var(--muted); font-size: 12px; }
+  .chart .sec { fill: var(--faint); font-size: 11px; letter-spacing: .05em; }
+  .chart .inner { font-size: 11px; pointer-events: none; }
+  .chart .hit { fill: transparent; cursor: default; }
+  .chart a .hit, .chart .go { cursor: pointer; }
+  .chart g.m:hover .hit, .chart g.m:focus-visible .hit { fill: color-mix(in srgb, var(--text) 6%, transparent); }
+  .chart g.m:hover .mark, .chart g.m:focus-visible .mark { filter: brightness(1.15); }
+  .chart g.m:focus { outline: none; }
+  .chart .open { opacity: .6; }
+  .chart .flag { fill: var(--o-bu); stroke: var(--surface); stroke-width: 2; }
+  .legend { display: flex; gap: 6px 14px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  #tip { position: fixed; pointer-events: none; z-index: 10; display: none; min-width: 170px; max-width: 420px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 8px 24px var(--shadow); }
+  #tip .t { font-weight: 600; margin-bottom: 4px; overflow-wrap: anywhere; }
+  #tip .l { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  #tip .l b { margin-left: auto; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+  #tip .key { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+
+  pre.block { margin: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); }
+  pre.block.err { border-left: 3px solid var(--o-bu); }
+  .pad { padding: 0 16px 16px; display: grid; gap: 12px; }
+  .btn { all: unset; cursor: pointer; border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; font-size: 13px;
+    background: var(--surface-2); white-space: nowrap; flex: none; }
+  .btn:hover { border-color: var(--faint); }
+  .kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; padding: 0 16px 16px; margin: 0; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .kv a { color: var(--accent); } .kv a:hover { text-decoration: underline; }
+  .tabs { display: flex; gap: 4px; padding: 10px 12px; flex-wrap: wrap; align-items: center; }
+  .tabs a { padding: 3px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+  .tabs a:hover { color: var(--text); }
+  .tabs a[aria-current=page] { background: var(--surface-2); color: var(--text); }
+  .tabs .chips { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .cellerr { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--o-bu); }
+  .empty { padding: 18px 16px; color: var(--muted); }
+  .empty.big { padding: 28px 16px; }
+  .empty.big .title { color: var(--text); font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+  .empty.big .kv { padding: 0; }
+  .foot { padding: 10px 16px; border-top: 1px solid var(--border); }
+  .error { color: var(--o-bu); padding: 16px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">lgtm<span>report</span></a>
+  <nav class="crumbs" id="crumbs" aria-label="breadcrumbs"></nav>
+  <nav class="seg" id="nav" aria-label="screens"></nav>
+  <button class="btn" id="refresh" title="fetch the report again">↻ refresh</button>
+  <button class="icon" id="theme" title="switch theme" aria-label="switch theme">◐</button>
+</header>
+<main id="view"></main>
+<div id="tip"></div>
+
+<script>
+// Every screen is a hash route and every link a plain anchor, so back and forward work; data comes from /api/report.
+const stepOrder = ['design', 'design-review', 'approval', 'development', 'review', 'qa', 'landing', 'gate'];
+const kindName = {role: 'role', orchestrator: 'orchestrator', unbriefed: 'no brief'};
+// Unrecorded holds the journal's usage field names; the tokens object uses its own.
+const tokenKinds = [
+  ['input', 'input', 'inputTokens'], ['output', 'output', 'outputTokens'], ['cacheRead', 'cache read', 'cacheReadInputTokens'],
+  ['cacheWrite', 'cache write', 'cacheCreationInputTokens'], ['cacheWrite1h', '1h cache write', 'cacheCreation1hInputTokens'],
+  ['reasoning', 'reasoning', 'reasoningOutputTokens']];
+const kindOf = Object.fromEntries(tokenKinds.map(([k, label, field]) => [k, {label, field}]));
+const summed = ['input', 'output', 'cacheRead', 'cacheWrite'];
+const screens = [['overview', 'overview'], ['tasks', 'tasks'], ['roles', 'roles'], ['models', 'models'], ['sessions', 'sessions'], ['sources', 'sources']];
+
+let data = null, seq = 0, lastHash = null;
+const view = document.getElementById('view'), tip = document.getElementById('tip');
+const enc = encodeURIComponent;
+const qs = o => {
+  const q = new URLSearchParams(Object.entries(o || {}).filter(([, v]) => v != null && v !== ''));
+  return q.size ? '?' + q : '';
+};
+const go = {
+  task: id => `#/task/${enc(id)}`,
+  session: j => `#/session/${enc(j)}`,
+  sessions: q => '#/sessions' + qs(q),
+};
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e[k] = v;
+    else if (k === 'style') e.style.cssText = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
+  return e;
+}
+function svg(tag, attrs, ...kids) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) k.startsWith('on') ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+
+async function load() {
+  const r = await fetch('api/report', {cache: 'no-store'});
+  if (!r.ok) throw new Error(`api/report: ${r.status} ${(await r.text()).trim()}`);
+  data = await r.json();
+  for (const k of ['tasks', 'roles', 'models', 'steps', 'sessions', 'drivers']) data[k] ||= [];
+}
+
+// ---- formatting
+
+const zero = t => !t || t.startsWith('0001-01-01');
+const ms = t => zero(t) ? null : Date.parse(t);
+const fmt = n => (n ?? 0).toLocaleString('en');
+const pct = (a, b, d = 0) => b ? (100 * a / b).toFixed(d) + '%' : '—';
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const local = t => zero(t) ? '—' : new Date(t).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+const clock = d => d.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+const shortDate = d => d.toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+// stamp is a time for lists: the clock today, the date and the clock before.
+function stamp(t) {
+  if (zero(t)) return h('span', {class: 'faint'}, '—');
+  const d = new Date(t);
+  return h('span', {title: local(t)}, ymd(d) === ymd(new Date()) ? clock(d) : `${shortDate(d)} ${clock(d)}`);
+}
+function compact(n) {
+  n = n || 0;
+  if (Math.abs(n) < 1000) return String(n);
+  for (const [v, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']]) {
+    if (Math.abs(n) < v) continue;
+    const x = n / v, s = Math.abs(x) >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, '');
+    return s === '1000' && u !== 'B' ? compact(Math.sign(n) * v * 1000) : s + u;
+  }
+}
+function dur(v) {
+  if (v == null) return '—';
+  v = Math.max(0, Math.round(v));
+  if (v === 0) return '0s';
+  if (v < 1000) return v + ' ms';
+  const s = Math.floor(v / 1000);
+  if (s < 60) return s + 's';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${pad(s % 60)}s`;
+  const hr = Math.floor(m / 60);
+  if (hr < 24) return `${hr}h ${pad(m % 60)}m`;
+  return `${Math.floor(hr / 24)}d ${pad(hr % 24)}h`;
+}
+const usd = v => (v = v || 0) > 0 && v < .01 ? '$' + v.toFixed(4) : '$' + v.toLocaleString('en', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const base = p => p ? p.split(/[\\/]/).filter(Boolean).pop() || p : '';
+const firstLine = s => (s || '').split('\n')[0];
+const plural = (n, one, many = one + 's') => `${fmt(n)} ${n === 1 ? one : many}`;
+const sumOf = (list, f) => list.reduce((a, x) => a + (f(x) || 0), 0);
+
+// ---- numbers that may be partial
+
+const missing = (t, k) => (t.unrecorded || []).some(f => f === kindOf[k].field || f === k);
+// tokText is the tokens of kind k: "no data" when no journal behind t records it, a lower bound when some do not.
+function tokText(t, k, single) {
+  const v = t.tokens?.[k] || 0;
+  if (!missing(t, k)) return {text: compact(v), title: fmt(v), sort: v};
+  if (single || !v) return {text: 'no data', title: `${kindOf[k].label}: not recorded`, nodata: true, sort: -1};
+  return {text: '≥ ' + compact(v), title: `${fmt(v)} · not recorded in some journals`, sort: v};
+}
+const tok = (t, k, single) => {
+  const x = tokText(t, k, single);
+  return h('span', {class: 'num' + (x.nodata ? ' nodata' : ''), title: x.title}, x.text);
+};
+const tokSum = t => sumOf(summed, k => t.tokens?.[k]);
+function tokAll(t, single) {
+  const part = summed.some(k => missing(t, k));
+  return h('span', {class: 'num', title: tokenKinds.map(([k, label]) => `${label}: ${tokText(t, k, single).nodata ? 'no data' : fmt(t.tokens?.[k])}`).join('\n')},
+    (part ? '≥ ' : '') + compact(tokSum(t)));
+}
+function cost(t) {
+  if (!t.unpriced) return h('span', {class: 'num', title: '$' + (t.cost || 0).toFixed(6)}, usd(t.cost));
+  return h('span', {class: 'num', title: `${fmt(t.unpriced)} of ${fmt(t.requests)} requests without price`},
+    '≥ ' + usd(t.cost), h('span', {class: 'unpriced'}, ` · ${fmt(t.unpriced)} unpriced`));
+}
+const durCell = v => h('span', {class: 'num' + (v ? '' : ' faint'), title: v == null ? null : fmt(v) + ' ms'}, dur(v));
+const numCell = v => h('span', {class: 'num'}, fmt(v));
+const costWidth = list => list.some(t => t.unpriced) ? '180px' : '84px';
+
+// ---- pieces
+
+const cssVar = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const stepVar = s => { const i = stepOrder.indexOf(s); return i < 0 ? '--c0' : `--c${i + 1}`; };
+const swatch = v => h('span', {class: 'sw', style: `background:var(${v})`});
+// rolePalette gives each role of a list a categorical slot by name; roles past the eighth share the neutral one.
+function rolePalette(sessions) {
+  const names = [...new Set(sessions.map(s => s.role || kindName[s.kind] || s.kind))].sort();
+  return new Map(names.map((r, i) => [r, i < 8 ? `--c${i + 1}` : '--c0']));
+}
+// ink is the text color inside a fill: near-black or white, whichever contrasts more.
+function ink(hex) {
+  const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+  if (!m) return '#ffffff';
+  const [r, g, b] = m.slice(1).map(x => { const c = parseInt(x, 16) / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; });
+  const L = .2126 * r + .7152 * g + .0722 * b;
+  return (L + .05) / .0533 > 1.05 / (L + .05) ? '#0b0b0b' : '#ffffff';
+}
+const stepTag = s => s === 'done' ? h('span', {class: 'tag out o-pass'}, 'done')
+  : h('span', {class: 'tag'}, swatch(stepVar(s)), s || '—');
+const outcomeTag = o => o ? h('span', {class: `tag out o-${o}`}, o) : h('span', {class: 'faint'}, 'current');
+const kindTag = k => h('span', {class: 'tag'}, kindName[k] || k || '—');
+function card(title, body, opts = {}) {
+  return h('section', {class: 'card'},
+    (title || opts.sub || opts.more) && h('header', {}, title && h('h3', {}, title), opts.sub && h('span', {class: 'sub'}, opts.sub),
+      opts.more && h('a', {class: 'more', href: opts.more[1]}, opts.more[0] + ' →')),
+    body);
+}
+function kpis(items) {
+  return h('div', {class: 'kpis'}, items.filter(Boolean).map(k => h(k.href ? 'a' : 'div', {class: 'kpi', href: k.href},
+    h('div', {class: 'label'}, k.label), h('div', {class: 'value ' + (k.tone || ''), title: k.title}, k.value), h('div', {class: 'sub', title: k.subTitle || k.sub || null}, k.sub || ''))));
+}
+const head = (title, path, extra, mono) =>
+  h('div', {class: 'head'}, h('h1', {class: mono ? 'mono' : ''}, title), extra, path && h('div', {class: 'path'}, path));
+const kv = (k, v) => v == null || v === '' || v === false ? [] : [h('dt', {}, k), h('dd', {}, v)];
+const tokTile = (t, k, sessions, extra) => {
+  const x = tokText(t, k), n = sessions.filter(s => missing(s, k)).length;
+  return {label: kindOf[k].label, value: x.text, title: x.title, tone: x.nodata ? 'nodata' : '',
+    sub: [extra, missing(t, k) && `no data in ${plural(n, 'session')}`].filter(Boolean).join(' · ') || fmt(t.tokens?.[k])};
+};
+const costTile = (t, href) => ({label: 'cost', value: (t.unpriced ? '≥ ' : '') + usd(t.cost), tone: t.unpriced ? 'warn' : '', href,
+  sub: t.unpriced ? `${fmt(t.unpriced)} unpriced of ${plural(t.requests, 'request')}` : plural(t.requests, 'request')});
+
+const sorts = new Map(), unfolded = new Set();
+const cmp = (a, b) => typeof a === 'number' || typeof b === 'number' ? (a ?? -1e18) - (b ?? -1e18)
+  : String(a ?? '').localeCompare(String(b ?? ''), 'en', {numeric: true});
+// table lists items as rows. A column sorts by a click on its head when the items carry a sort value for it; pinned
+// rows stay last in their order. Rows past limit wait for "show all".
+function table(cols, headers, items, opts = {}) {
+  const pinned = opts.pinned || [];
+  if (!items.length && !pinned.length) return h('div', {class: 'empty'}, opts.empty || 'None');
+  const id = opts.id || headers.join('|'), box = h('div', {class: 'rows', style: `--cols:${cols}`});
+  const ref = items[0] || pinned[0];
+  const num = i => /\bnum\b/.test(ref.cells[i]?.className || '') ? ' num' : '';
+  const sortable = i => ref.sort?.[i] !== undefined;
+  const row = i => h(i.href ? 'a' : 'div', {class: 'row' + (i.cls ? ' ' + i.cls : '') + (i.on ? ' on' : ''), href: i.href,
+    'data-k': i.href ? 'row:' + i.key : null}, i.cells);
+  const draw = focus => {
+    const s = sorts.get(id) || opts.sort || {col: -1};
+    const sorted = sortable(s.col) ? [...items].sort((a, b) => cmp(a.sort[s.col], b.sort[s.col]) * (s.desc ? -1 : 1)) : items;
+    const limit = opts.limit ?? Infinity, shown = sorted.slice(0, unfolded.has(id) ? Infinity : limit);
+    box.replaceChildren(
+      h('div', {class: 'row head'}, headers.map((x, i) => !sortable(i) ? h('span', {class: num(i).trim()}, x)
+        : h('button', {class: 'sort' + num(i), 'data-k': 'sort:' + i, 'aria-sort': s.col === i ? (s.desc ? 'descending' : 'ascending') : null,
+          onclick: () => { sorts.set(id, {col: i, desc: s.col === i ? !s.desc : typeof ref.sort[i] === 'number'}); draw('sort:' + i); }},
+        x, s.col === i && (s.desc ? ' ▼' : ' ▲')))),
+      ...shown.map(row), ...pinned.map(row),
+      ...(shown.length < sorted.length ? [h('div', {class: 'foot'},
+        h('button', {class: 'btn', onclick: () => { unfolded.add(id); draw('row:' + sorted[limit].key); }}, `show all ${fmt(sorted.length)}`))] : []));
+    if (focus) [...box.querySelectorAll('[data-k]')].find(e => e.dataset.k === focus)?.focus();
+  };
+  draw();
+  return opts.min ? h('div', {class: 'scroll', style: `--min:${opts.min}`}, box) : box;
+}
+
+// ---- tooltip
+
+function showTip(e, title, lines) {
+  tip.replaceChildren(h('div', {class: 't'}, title),
+    ...lines.filter(Boolean).map(([c, label, value]) => h('div', {class: 'l'},
+      c && h('i', {class: 'key', style: `background:var(${c})`}), label, value != null && h('b', {}, value))));
+  tip.style.display = 'block';
+  let x = e.clientX, y = e.clientY;
+  if (e.type === 'focus' || x == null) { const r = e.currentTarget.getBoundingClientRect(); x = r.left + Math.min(r.width / 2, 120); y = r.bottom; }
+  tip.style.left = Math.max(8, Math.min(x + 14, innerWidth - tip.offsetWidth - 8)) + 'px';
+  tip.style.top = Math.max(8, Math.min(y + 14, innerHeight - tip.offsetHeight - 8)) + 'px';
+}
+const hideTip = () => tip.style.display = 'none';
+function hover(el, title, lines) {
+  el.onmousemove = el.onfocus = e => showTip(e, title, lines);
+  el.onmouseleave = el.onblur = hideTip;
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('aria-label', [title, ...lines.filter(Boolean).map(l => `${l[1]} ${l[2] ?? ''}`.trim())].join(', '));
+  return el;
+}
+
+// ---- tables
+
+const breakdownCols = list => `minmax(110px,1.4fr) 64px 70px repeat(4, 76px) ${costWidth(list)} 76px 76px`;
+const breakdownHead = first => [first, 'sessions', 'requests', 'input', 'output', 'cache read', 'cache write', 'cost', 'active', 'wait'];
+function breakdownItem(key, label, t, href, cls) {
+  const tk = summed.map(k => tokText(t, k).sort);
+  return {key, href, cls, sort: [key, t.sessions, t.requests, ...tk, t.cost, t.activeMs, t.waitMs], cells: [
+    label, numCell(t.sessions), numCell(t.requests), ...summed.map(k => tok(t, k)), cost(t), durCell(t.activeMs), durCell(t.waitMs)]};
+}
+
+const modelOf = s => s.model || (s.models || []).join(', ');
+const sessionLabel = s => s.kind === 'role' ? (s.role || 'role') : kindName[s.kind] || s.kind || 'session';
+const sessionCols = {
+  kind: ['kind', '84px', s => h('span', {class: 'line dim'}, kindName[s.kind] || s.kind, s.error && h('span', {class: 'dot', title: s.error, 'aria-label': 'error'})), s => s.kind],
+  task: ['task', 'minmax(70px,.7fr)', s => s.task ? h('span', {class: 'mono trunc', title: s.task}, s.task) : h('span', {class: 'faint'}, '—'), s => s.task],
+  role: ['role', 'minmax(90px,1fr)', s => h('span', {class: 'trunc', title: s.brief || null},
+    s.kind === 'role' && !s.brief && s.parent ? h('span', {class: 'faint', title: 'child of ' + s.parent}, '↳ ') : null,
+    s.kind === 'role' ? s.role : h('span', {class: 'faint'}, '—')), s => s.role],
+  model: ['model', 'minmax(90px,1fr)', s => modelOf(s) ? h('span', {class: 'mono trunc', title: (s.models || []).join(', ') || null}, modelOf(s))
+    : h('span', {class: 'faint'}, '—'), modelOf],
+  driver: ['driver', '88px', s => h('span', {class: 'trunc'}, s.driver), s => s.driver],
+  round: ['round', '52px', s => numCell(s.round), s => s.round],
+  first: ['first', '108px', s => h('span', {class: 'dim trunc'}, stamp(s.first)), s => ms(s.first) ?? -1],
+  duration: ['duration', '72px', s => durCell(ms(s.first) != null && ms(s.last) != null ? ms(s.last) - ms(s.first) : null),
+    s => ms(s.first) != null && ms(s.last) != null ? ms(s.last) - ms(s.first) : -1],
+  prompts: ['prompts', '64px', s => numCell(s.prompts), s => s.prompts],
+  requests: ['requests', '72px', s => numCell(s.requests), s => s.requests],
+  tokens: ['tokens', '72px', s => tokAll(s, true), tokSum],
+  cost: ['cost', null, cost, s => s.cost],
+  active: ['active', '72px', s => durCell(s.activeMs), s => s.activeMs],
+  wait: ['wait', '72px', s => durCell(s.waitMs), s => s.waitMs],
+  error: ['error', 'minmax(110px,1.2fr)', s => s.error ? h('span', {class: 'mono trunc errtext', title: s.error}, firstLine(s.error)) : h('span', {}), s => s.error],
+};
+function sessionTable(list, keys, opts = {}) {
+  const cols = keys.map(k => sessionCols[k]);
+  return table(cols.map(c => c[1] || costWidth(list)).join(' '), cols.map(c => c[0]),
+    list.map(s => ({key: s.journal, href: go.session(s.journal), on: s.journal === opts.on, sort: cols.map(c => c[3](s)), cells: cols.map(c => c[2](s))})),
+    {empty: 'No sessions', min: opts.min, sort: opts.sort, limit: opts.limit});
+}
+
+function stepBar(steps) {
+  const total = sumOf(steps, s => s.ms);
+  return h('div', {class: 'segbar', role: 'group', 'aria-label': 'time by step'}, steps.filter(s => s.ms > 0).map(s =>
+    hover(h('span', {style: `flex:${s.ms} 1 0; background:var(${stepVar(s.name)})`}), s.name,
+      [[stepVar(s.name), 'time', dur(s.ms)], [null, 'visits', fmt(s.visits)], [null, 'share', pct(s.ms, total)]])));
+}
+function stepTable(steps) {
+  const total = sumOf(steps, s => s.ms);
+  return table('minmax(0,1fr) 44px 68px 44px', ['step', 'visits', 'time', 'share'], steps.map(s => ({key: s.name, sort: [stepOrder.indexOf(s.name), s.visits, s.ms, s.ms],
+    cells: [h('span', {class: 'line trunc'}, swatch(stepVar(s.name)), s.name), numCell(s.visits), durCell(s.ms), h('span', {class: 'num dim'}, pct(s.ms, total))]})),
+  {empty: 'No visits', id: 'steps'});
+}
+
+// ---- timeline
+
+function timeline(t, sessions, palette) {
+  const box = h('div', {class: 'chart'});
+  box.draw = () => drawTimeline(box, t, sessions, palette);
+  return box;
+}
+function ticks(t0, t1, max) {
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * 60e3);
+  const iv = steps.find(s => (t1 - t0) / s <= max) || steps.at(-1);
+  const off = new Date(t0).getTimezoneOffset() * 60e3, out = [];
+  let prev = ymd(new Date(t0));
+  for (let t = Math.ceil((t0 - off) / iv) * iv + off; t <= t1; t += iv) {
+    const d = new Date(t), day = ymd(d);
+    out.push({t, label: iv >= 864e5 ? shortDate(d) : day !== prev ? `${shortDate(d)} ${clock(d)}` : clock(d)});
+    prev = day;
+  }
+  return out;
+}
+const fit = (s, px, w = 6.6) => s.length * w <= px ? s : s.slice(0, Math.max(1, Math.floor(px / w) - 1)) + '…';
+function drawTimeline(box, t, sessions, palette) {
+  const now = ms(data.generated) ?? Date.now();
+  const vs = (t.visits || []).filter(v => ms(v.entered) != null).map(v => ({v, a: ms(v.entered), b: ms(v.left) ?? now, open: zero(v.left)}));
+  const ss = sessions.filter(s => ms(s.first) != null).map(s => ({s, a: ms(s.first), b: ms(s.last) ?? ms(s.first)}))
+    .sort((x, y) => x.a - y.a || x.b - y.b);
+  if (!vs.length && !ss.length) return box.replaceChildren(h('div', {class: 'empty'}, 'No visits or sessions'));
+  let t0 = Math.min(...vs.map(x => x.a), ...ss.map(x => x.a)), t1 = Math.max(...vs.map(x => x.b), ...ss.map(x => x.b));
+  if (t1 - t0 < 60e3) t1 = t0 + 60e3;
+  const lanes = [...stepOrder.filter(s => vs.some(x => x.v.step === s)), ...new Set(vs.map(x => x.v.step).filter(s => !stepOrder.includes(s)))];
+  const W = Math.max(560, box.clientWidth - 32), L = 176, R = 10, AX = 24, LH = 28, SH = 20, GAP = ss.length ? 34 : 0;
+  const yS = AX + lanes.length * LH + GAP, H = yS + ss.length * SH + 4;
+  const x = v => L + (W - L - R) * (v - t0) / (t1 - t0);
+  const g = svg('svg', {viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': `timeline of ${t.id}`});
+  for (const k of ticks(t0, t1, Math.max(2, Math.floor((W - L - R) / 100)))) {
+    g.append(svg('line', {class: 'grid', x1: x(k.t), x2: x(k.t), y1: AX - 6, y2: H}));
+    g.append(svg('text', {class: 'axis', x: x(k.t), y: 12, 'text-anchor': 'middle'}, k.label));
+  }
+  lanes.forEach((step, i) => {
+    const y = AX + i * LH;
+    g.append(svg('line', {class: 'lane', x1: 0, x2: W, y1: y + LH, y2: y + LH}));
+    g.append(svg('text', {class: 'lab', x: L - 12, y: y + LH / 2 + 4, 'text-anchor': 'end'}, step));
+  });
+  for (const {v, a, b, open} of vs) {
+    const y = AX + lanes.indexOf(v.step) * LH, x0 = x(a) + 1, w = Math.max(3, x(b) - x(a) - 2), fill = cssVar(stepVar(v.step));
+    const label = [v.round ? `r${v.round}` : '', v.outcome || 'now'].filter(Boolean).join(' · ');
+    const m = svg('g', {class: 'm'},
+      svg('rect', {class: 'hit', x: x(a), y, width: Math.max(8, x(b) - x(a)), height: LH}),
+      svg('rect', {class: 'mark' + (open ? ' open' : ''), x: x0, y: y + 6, width: w, height: LH - 12, rx: 3, style: `fill:${fill}`}));
+    if (label.length * 6.2 + 12 < w) m.append(svg('text', {class: 'inner', x: x0 + 6, y: y + LH / 2 + 4, style: `fill:${ink(fill)}`}, label));
+    g.append(hover(m, v.step, [[stepVar(v.step), 'time', dur(v.ms ?? b - a)], [null, 'round', fmt(v.round)], [null, 'outcome', v.outcome || 'current'],
+      [null, 'entered', local(v.entered)], [null, 'left', open ? 'still there' : local(v.left)]]));
+  }
+  if (ss.length) {
+    g.append(svg('line', {class: 'grid', x1: 0, x2: W, y1: yS - GAP / 2 - 2, y2: yS - GAP / 2 - 2}));
+    g.append(svg('text', {class: 'sec', x: 0, y: yS - 6}, 'SESSIONS'));
+  }
+  ss.forEach(({s, a, b}, i) => {
+    const y = yS + i * SH, key = s.role || kindName[s.kind], fill = cssVar(palette.get(key) || '--c0');
+    const name = (s.kind === 'role' && !s.brief && s.parent ? '↳ ' : '') + key + (s.round ? ` · r${s.round}` : '');
+    const link = svg('a', {href: go.session(s.journal), class: 'm'},
+      svg('rect', {class: 'hit go', x: 0, y, width: W, height: SH}),
+      svg('text', {class: 'lab', x: L - 12, y: y + SH / 2 + 4, 'text-anchor': 'end'}, fit(name, L - 20)),
+      svg('rect', {class: 'mark', x: x(a), y: y + 5, width: Math.max(3, x(b) - x(a)), height: SH - 10, rx: 3, style: `fill:${fill}`}));
+    if (s.error) link.append(svg('circle', {class: 'flag', cx: x(b) + 6, cy: y + SH / 2, r: 4}));
+    g.append(hover(link, `${sessionLabel(s)}${s.task ? ' · ' + s.task : ''}`, [
+      [palette.get(key), 'model', modelOf(s) || '—'], [null, 'driver', s.driver], [null, 'from', local(s.first)], [null, 'to', local(s.last)],
+      [null, 'duration', dur(b - a)], [null, 'active', dur(s.activeMs)], [null, 'tokens', compact(tokSum(s))],
+      [null, 'cost', (s.unpriced ? '≥ ' : '') + usd(s.cost)], s.error && [null, 'error', firstLine(s.error)]]));
+  });
+  box.replaceChildren(g);
+}
+
+// ---- pages: each returns breadcrumbs and the body
+
+function trust(t, sessions) {
+  const items = [];
+  if (t.unread) items.push(h('a', {href: '#/sources'}, h('span', {class: 'dot', style: '--o:var(--o-bu)'}), plural(t.unread, 'session') + ' with error'));
+  if (t.unpriced) items.push(h('a', {href: '#/sources'}, h('span', {class: 'dot', style: '--o:var(--o-na)'}), plural(t.unpriced, 'request') + ' without price'));
+  for (const [k, label] of tokenKinds) {
+    if (!missing(t, k)) continue;
+    const n = sessions.filter(s => missing(s, k)).length;
+    items.push(h('a', {href: '#/sources'}, h('span', {class: 'dot', style: '--o:var(--faint)'}), `${label}: no data in ${plural(n, 'session')}`));
+  }
+  return items.length ? h('div', {class: 'card notice'}, items, h('a', {class: 'more', href: '#/sources'}, 'sources →')) : null;
+}
+
+const pages = {
+  overview() {
+    const d = data, T = d.totals;
+    if (!d.tasks.length && !d.sessions.length) return {crumbs: [], body: [
+      head(base(d.repo) || 'lgtm', null),
+      h('div', {class: 'card empty big'}, h('div', {class: 'title'}, 'No data for this run yet'),
+        h('dl', {class: 'kv'}, kv('repo', h('span', {class: 'mono'}, d.repo || '—')), kv('started', zero(d.started) ? 'not started' : local(d.started)),
+          kv('generated', local(d.generated))))]};
+    const wall = ms(d.first) != null && ms(d.last) != null ? ms(d.last) - ms(d.first) : null;
+    const owner = sumOf(d.tasks, t => t.ownerMs), ownerTasks = d.tasks.filter(t => t.ownerMs > 0).length;
+    const cw = T.tokens.cacheWrite1h, cache = T.tokens.input + T.tokens.cacheRead + T.tokens.cacheWrite;
+    const rows = [...d.tasks, d.orchestrator, d.unbriefed, T];
+    return {crumbs: [], body: [
+      head(base(d.repo), h('span', {}, h('span', {class: 'mono'}, d.repo), ` · started ${local(d.started)} · generated ${local(d.generated)}`)),
+      kpis([
+        {label: 'wall time', value: dur(wall), sub: wall == null ? '' : `${stamp(d.first).textContent} – ${stamp(d.last).textContent}`, subTitle: `${local(d.first)} – ${local(d.last)}`},
+        {label: 'agent active', value: dur(T.activeMs), sub: `${plural(T.sessions, 'session')} · wait ${dur(T.waitMs - d.orchestrator.waitMs)}`, href: '#/sessions'},
+        {label: 'owner wait', value: dur(d.orchestrator.waitMs), sub: 'orchestrator', href: go.sessions({kind: 'orchestrator'})},
+        {label: 'approval & gate', value: dur(owner), sub: plural(ownerTasks, 'task'), href: '#/tasks'},
+        costTile(T, '#/models'),
+      ]),
+      kpis([
+        tokTile(T, 'input', d.sessions), tokTile(T, 'output', d.sessions), tokTile(T, 'cacheRead', d.sessions),
+        tokTile(T, 'cacheWrite', d.sessions, missing(T, 'cacheWrite1h') ? '1h: ' + tokText(T, 'cacheWrite1h').text : `1h: ${compact(cw)}`),
+        tokTile(T, 'reasoning', d.sessions),
+        {label: 'cache share', value: (missing(T, 'cacheWrite') ? '≤ ' : '') + pct(T.tokens.cacheRead, cache, 1), sub: `${compact(T.tokens.cacheRead)} of ${compact(cache)} input`,
+          title: 'cache read / (input + cache read + cache write)'},
+      ]),
+      trust(T, d.sessions),
+      h('div', {class: 'split'},
+        card('Breakdown', table(breakdownCols(rows), breakdownHead('task'),
+          d.tasks.map(t => breakdownItem(t.id, h('span', {class: 'mono trunc', title: t.id}, t.id), t, go.task(t.id))),
+          {pinned: [
+            breakdownItem('orchestrator', h('span', {class: 'trunc'}, 'orchestrator'), d.orchestrator, go.sessions({kind: 'orchestrator'}), 'group'),
+            breakdownItem('no brief', h('span', {class: 'trunc'}, 'no brief'), d.unbriefed, go.sessions({kind: 'unbriefed'}), 'group'),
+            breakdownItem('total', h('span', {}, 'TOTAL'), T, '#/sessions', 'total')], min: '1010px'}),
+        {sub: plural(d.tasks.length, 'task')}),
+        card('Time by step', [stepBar(d.steps), stepTable(d.steps)], {sub: dur(sumOf(d.steps, s => s.ms))})),
+    ]};
+  },
+
+  tasks() {
+    const list = data.tasks;
+    return {crumbs: [['tasks']], body: [
+      head('Tasks', plural(list.length, 'task')),
+      card('', table(`minmax(140px,1.4fr) minmax(110px,.9fr) 56px 64px 84px 76px 76px 76px 76px ${costWidth(list)}`,
+        ['task', 'step', 'round', 'visits', 'sessions', 'approval & gate', 'active', 'wait', 'tokens', 'cost'],
+        list.map(t => ({key: t.id, href: go.task(t.id), sort: [t.id, t.step === 'done' ? 99 : stepOrder.indexOf(t.step), t.round, t.visits.length, t.sessions, t.ownerMs, t.activeMs, t.waitMs, tokSum(t), t.cost],
+          cells: [h('span', {class: 'mono trunc', title: t.id}, t.id), h('span', {}, stepTag(t.step)), numCell(t.round), numCell(t.visits.length), numCell(t.sessions),
+            durCell(t.ownerMs), durCell(t.activeMs), durCell(t.waitMs), tokAll(t), cost(t)]})),
+        {empty: 'No tasks', min: '1000px'})),
+    ]};
+  },
+
+  task(r) {
+    const t = data.tasks.find(x => x.id === r.arg);
+    if (!t) return {crumbs: [['tasks', '#/tasks'], [r.arg]], body: [h('div', {class: 'card empty'}, `No task ${r.arg}`)]};
+    const sessions = data.sessions.filter(s => s.task === t.id && s.kind === 'role');
+    const palette = rolePalette(sessions);
+    const enters = t.visits.map(v => ms(v.entered)).filter(v => v != null);
+    const lefts = t.visits.map(v => ms(v.left) ?? ms(data.generated));
+    const span = enters.length ? Math.max(...lefts) - Math.min(...enters) : null;
+    return {crumbs: [['tasks', '#/tasks'], [t.id]], body: [
+      head(t.id, null, [stepTag(t.step), t.round ? h('span', {class: 'tag'}, `round ${t.round}`) : null], true),
+      kpis([
+        {label: 'in pipeline', value: dur(span), sub: plural(t.visits.length, 'visit')},
+        {label: 'agent active', value: dur(t.activeMs), sub: `wait ${dur(t.waitMs)}`},
+        {label: 'approval & gate', value: dur(t.ownerMs)},
+        {label: 'tokens', value: (summed.some(k => missing(t, k)) ? '≥ ' : '') + compact(tokSum(t)), title: fmt(tokSum(t)),
+          sub: `cache read ${compact(t.tokens.cacheRead)}`},
+        costTile(t),
+        {label: 'sessions', value: fmt(t.sessions), sub: t.unread ? `${fmt(t.unread)} with error` : plural(t.requests, 'request'), tone: t.unread ? 'bad' : ''},
+      ]),
+      card('Timeline', timeline(t, sessions, palette), {sub: h('span', {class: 'legend'},
+        [...palette].map(([role, v]) => h('span', {}, swatch(v), role)))}),
+      card('Visits', table('minmax(140px,1fr) 64px 96px 120px 120px 84px', ['step', 'round', 'outcome', 'entered', 'left', 'time'],
+        t.visits.map((v, i) => ({key: i, sort: [stepOrder.indexOf(v.step), v.round, v.outcome, ms(v.entered), ms(v.left) ?? Infinity, v.ms], cells: [
+          h('span', {class: 'line trunc'}, swatch(stepVar(v.step)), v.step), numCell(v.round), h('span', {}, outcomeTag(v.outcome)),
+          h('span', {class: 'dim'}, stamp(v.entered)), zero(v.left) ? h('span', {class: 'faint'}, 'still there') : h('span', {class: 'dim'}, stamp(v.left)), durCell(v.ms)]})),
+        {empty: 'No visits', id: 'visits', min: '640px'})),
+      card('Sessions', sessionTable(sessions, ['role', 'model', 'driver', 'round', 'first', 'duration', 'requests', 'tokens', 'cost', 'active', 'wait', 'error'],
+        {min: '1100px', sort: {col: 4, desc: false}}), {more: ['all sessions of this task', go.sessions({task: t.id})]}),
+    ]};
+  },
+
+  roles() {
+    const list = data.roles;
+    return {crumbs: [['roles']], body: [
+      head('Roles', plural(list.length, 'role')),
+      card('', table(`minmax(140px,1.3fr) 64px 72px repeat(4, 88px) ${costWidth(list)} 76px 76px 60px`,
+        ['role', 'sessions', 'requests', 'input', 'output', 'cache read', 'cache write', 'cost', 'active', 'wait', 'errors'],
+        list.map(g => ({key: g.name, href: go.sessions({role: g.name}), sort: [g.name, g.sessions, g.requests, ...summed.map(k => tokText(g, k).sort), g.cost, g.activeMs, g.waitMs, g.unread],
+          cells: [h('span', {class: 'trunc'}, g.name), numCell(g.sessions), numCell(g.requests), ...summed.map(k => tok(g, k)), cost(g), durCell(g.activeMs), durCell(g.waitMs),
+            h('span', {class: 'num' + (g.unread ? ' errtext' : ' faint')}, fmt(g.unread))]})),
+        {empty: 'No roles', min: '1040px', sort: {col: 7, desc: true}})),
+    ]};
+  },
+
+  models() {
+    const list = data.models;
+    const kinds = ['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h', 'reasoning'];
+    return {crumbs: [['models']], body: [
+      head('Models', plural(list.length, 'model')),
+      card('', table(`minmax(160px,1.4fr) 72px repeat(6, 108px) ${costWidth(list)}`,
+        ['model', 'requests', 'input', 'output', 'cache read', 'cache write', '1h cache write', 'reasoning', 'cost'],
+        list.map(g => ({key: g.name, href: go.sessions({model: g.name}), sort: [g.name, g.requests, ...kinds.map(k => tokText(g, k).sort), g.cost],
+          cells: [h('span', {class: 'mono trunc', title: g.name}, g.name || '(none)'), numCell(g.requests), ...kinds.map(k => tok(g, k)), cost(g)]})),
+        {empty: 'No models', min: '980px', sort: {col: 8, desc: true}})),
+    ]};
+  },
+
+  sessions(r) {
+    const q = r.q, all = data.sessions;
+    const scoped = all.filter(s => (!q.task || s.task === q.task) && (!q.role || s.role === q.role) && (!q.driver || s.driver === q.driver)
+      && (!q.model || s.model === q.model || (s.models || []).includes(q.model)));
+    const list = scoped.filter(s => (!q.kind || s.kind === q.kind) && (!q.error || s.error));
+    const tab = (over, label, n) => h('a', {href: go.sessions({...q, kind: null, error: null, ...over}),
+      'aria-current': (q.kind || '') === (over.kind || '') && !!q.error === !!over.error ? 'page' : null}, label, h('span', {class: 'faint'}, fmt(n)));
+    const chip = (k, label) => q[k] && h('span', {class: 'tag chip'}, `${label}: ${q[k]}`, h('a', {href: go.sessions({...q, [k]: null}), 'aria-label': 'remove filter'}, '×'));
+    const errors = scoped.filter(s => s.error).length;
+    return {crumbs: [['sessions']], body: [
+      head('Sessions', [q.task && `task ${q.task}`, q.role && `role ${q.role}`, q.model && `model ${q.model}`, q.driver && `driver ${q.driver}`].filter(Boolean).join(' · ') || null),
+      card('', [h('nav', {class: 'tabs'},
+        tab({}, 'all', scoped.length),
+        Object.entries(kindName).map(([k, label]) => tab({kind: k}, label, scoped.filter(s => s.kind === k).length)),
+        errors > 0 && tab({error: '1'}, [h('span', {class: 'dot', style: '--o:var(--o-bu)'}), 'with error'], errors),
+        h('span', {class: 'chips'}, chip('task', 'task'), chip('role', 'role'), chip('model', 'model'), chip('driver', 'driver'))),
+      sessionTable(list, ['kind', 'task', 'role', 'model', 'driver', 'first', 'duration', 'prompts', 'requests', 'tokens', 'cost', 'active', 'wait', 'error'],
+        {min: '1530px', sort: {col: 5, desc: false}})]),
+    ]};
+  },
+
+  session(r) {
+    const s = data.sessions.find(x => x.journal === r.arg);
+    if (!s) return {crumbs: [['sessions', '#/sessions'], ['session']], body: [h('div', {class: 'card empty'}, 'No such session in this run'),
+      h('pre', {class: 'block'}, r.arg)]};
+    const parent = s.parent && data.sessions.find(x => x.journal === s.parent);
+    const kids = data.sessions.filter(x => x.parent === s.journal);
+    const span = ms(s.first) != null && ms(s.last) != null ? ms(s.last) - ms(s.first) : null;
+    return {crumbs: [['sessions', '#/sessions'], s.task && [s.task, go.task(s.task)], [sessionLabel(s)]], body: [
+      head([sessionLabel(s), s.task && h('span', {class: 'dim'}, ' · ' + s.task)], h('span', {class: 'mono'}, s.journal),
+        [kindTag(s.kind), h('span', {class: 'tag'}, s.driver), s.error && h('span', {class: 'tag out o-err'}, 'error')]),
+      s.error && h('pre', {class: 'block err'}, s.error),
+      kpis([
+        {label: 'duration', value: dur(span), sub: `${stamp(s.first).textContent} – ${stamp(s.last).textContent}`},
+        {label: 'active', value: dur(s.activeMs)},
+        {label: 'wait', value: dur(s.waitMs), sub: s.kind === 'orchestrator' ? 'owner' : ''},
+        {label: 'requests', value: fmt(s.requests), sub: plural(s.prompts, 'prompt')},
+        {label: 'tokens', value: (summed.some(k => missing(s, k)) ? '≥ ' : '') + compact(tokSum(s)), title: fmt(tokSum(s)), sub: 'input, output, cache'},
+        costTile(s),
+      ]),
+      h('div', {class: 'grid2'},
+        card('Session', h('dl', {class: 'kv'},
+          kv('journal', h('span', {class: 'mono'}, s.journal)),
+          kv('id', s.id && h('span', {class: 'mono'}, s.id)),
+          kv('parent', s.parent && (parent ? h('a', {class: 'mono', href: go.session(s.parent)}, s.parent)
+            : h('span', {}, h('span', {class: 'mono'}, s.parent), h('span', {class: 'faint'}, ' · not in this run')))),
+          kv('kind', kindName[s.kind] || s.kind),
+          kv('driver', s.driver),
+          kv('brief', s.brief && h('span', {class: 'mono'}, s.brief)),
+          kv('task', s.task && h('a', {href: go.task(s.task)}, s.task)),
+          kv('role', s.role && h('a', {href: go.sessions({role: s.role})}, s.role)),
+          kv('round', s.kind === 'role' ? fmt(s.round) : null),
+          kv('model', s.model && h('span', {class: 'mono'}, s.model)),
+          kv('models', (s.models || []).length ? (s.models).map((m, i) => [i ? ', ' : '', h('a', {class: 'mono', href: go.sessions({model: m})}, m)]) : h('span', {class: 'faint'}, 'none')),
+          kv('first', local(s.first)),
+          kv('last', local(s.last)),
+          kv('prompts', fmt(s.prompts)),
+          kv('requests', fmt(s.requests)),
+          kv('unpriced', s.unpriced ? h('span', {class: 'unpriced'}, plural(s.unpriced, 'request')) : '0'),
+          kv('active', dur(s.activeMs)),
+          kv('wait', dur(s.waitMs)),
+          kv('error', s.error ? h('span', {class: 'errtext'}, 'see above') : h('span', {class: 'faint'}, 'none')))),
+        h('div', {class: 'grid2', style: 'grid-template-columns:minmax(0,1fr)'},
+          card('Tokens', table('minmax(0,1fr) 110px 90px', ['kind', 'tokens', 'exact'], tokenKinds.map(([k, label]) => {
+            const x = tokText(s, k, true);
+            return {key: k, cells: [h('span', {}, label), tok(s, k, true),
+              h('span', {class: 'num ' + (x.nodata ? 'nodata' : 'dim')}, x.nodata ? 'no data' : fmt(s.tokens[k]))]};
+          }), {id: 'session-tokens'}), {sub: 'cost ' + usd(s.cost) + (s.unpriced ? ` · ${fmt(s.unpriced)} unpriced` : '')}),
+          kids.length > 0 && card('Child sessions', sessionTable(kids, ['role', 'driver', 'first', 'duration', 'tokens', 'cost'])))),
+    ]};
+  },
+
+  sources() {
+    const d = data, T = d.totals;
+    const errored = d.sessions.filter(s => s.error);
+    const unrec = d.sessions.filter(s => (s.unrecorded || []).length);
+    const unpricedSessions = d.sessions.filter(s => s.unpriced);
+    const label = f => tokenKinds.find(k => k[2] === f || k[0] === f)?.[1] || f;
+    const sessCell = s => h('span', {class: 'line trunc'}, h('span', {class: 'trunc'}, sessionLabel(s)), s.task && h('span', {class: 'dim mono trunc'}, s.task));
+    return {crumbs: [['sources']], body: [
+      head('Sources', null),
+      kpis([
+        {label: 'sessions with error', value: fmt(T.unread), tone: T.unread ? 'bad' : 'good', sub: `of ${plural(T.sessions, 'session')}`},
+        {label: 'unpriced requests', value: fmt(T.unpriced), tone: T.unpriced ? 'warn' : 'good', sub: `of ${plural(T.requests, 'request')}`},
+        {label: 'token kinds with no data', value: fmt((T.unrecorded || []).length), tone: (T.unrecorded || []).length ? 'warn' : 'good',
+          sub: (T.unrecorded || []).map(label).join(', ') || 'all recorded'},
+        {label: 'drivers', value: fmt(d.drivers.length), sub: plural(sumOf(d.drivers, x => x.events), 'event')},
+      ]),
+      card('Drivers', table('minmax(120px,1fr) 90px 180px 90px', ['driver', 'events', 'last event', 'sessions'],
+        d.drivers.map(x => ({key: x.name, href: x.sessions ? go.sessions({driver: x.name}) : null, sort: [x.name, x.events, ms(x.lastEvent) ?? -1, x.sessions], cells: [
+          h('span', {class: 'trunc'}, x.name), numCell(x.events), h('span', {class: 'num dim'}, local(x.lastEvent)), numCell(x.sessions)]})),
+        {empty: 'No drivers'})),
+      card('Sessions with error', table('minmax(140px,.8fr) 110px minmax(0,2fr)', ['session', 'driver', 'error'],
+        errored.map(s => ({key: s.journal, href: go.session(s.journal), sort: [sessionLabel(s), s.driver, s.error], cells: [
+          sessCell(s), h('span', {class: 'trunc'}, s.driver), h('span', {class: 'mono cellerr'}, s.error)]})),
+        {empty: 'None', id: 'errored'}), {sub: fmt(errored.length)}),
+      h('div', {class: 'grid2'},
+        card('Token kinds with no data', table('minmax(140px,1fr) 110px minmax(0,1.2fr)', ['session', 'driver', 'no data'],
+          unrec.map(s => ({key: s.journal, href: go.session(s.journal), sort: [sessionLabel(s), s.driver, s.unrecorded.join()], cells: [
+            sessCell(s), h('span', {class: 'trunc'}, s.driver), h('span', {class: 'trunc nodata'}, s.unrecorded.map(label).join(', '))]})),
+          {empty: 'None', id: 'unrec'}), {sub: fmt(unrec.length)}),
+        card('Requests without price', table(`minmax(140px,1fr) minmax(100px,1fr) 72px 80px`, ['session', 'model', 'requests', 'unpriced'],
+          unpricedSessions.map(s => ({key: s.journal, href: go.session(s.journal), sort: [sessionLabel(s), modelOf(s), s.requests, s.unpriced], cells: [
+            sessCell(s), h('span', {class: 'mono trunc'}, (s.models || []).join(', ') || '—'), numCell(s.requests), h('span', {class: 'num unpriced'}, fmt(s.unpriced))]})),
+          {empty: 'None', id: 'unpriced', sort: {col: 3, desc: true}}), {sub: fmt(unpricedSessions.length)})),
+    ]};
+  },
+};
+
+// ---- shell
+
+function route() {
+  const [path, query] = location.hash.replace(/^#\/?/, '').split('?');
+  const [page, ...rest] = path.split('/');
+  return {page: Object.hasOwn(pages, page) ? page : 'overview', arg: rest.length ? decodeURIComponent(rest.join('/')) : '',
+    q: Object.fromEntries(new URLSearchParams(query || ''))};
+}
+const section = p => ({task: 'tasks', session: 'sessions'})[p] || p;
+
+async function render(reload) {
+  const my = ++seq;
+  document.body.classList.add('loading');
+  hideTip();
+  let out, r = {page: 'overview'};
+  try {
+    if (reload || !data) await load();
+    r = route();
+    out = pages[r.page](r);
+  } catch (e) {
+    out = {crumbs: [], body: [h('div', {class: 'card error'}, e.message)]};
+  }
+  if (my !== seq) return;
+  document.body.classList.remove('loading');
+  const crumbs = [['overview', r.page === 'overview' ? null : '#/'], ...out.crumbs.filter(Boolean)];
+  document.getElementById('crumbs').replaceChildren(...crumbs.flatMap(([label, href], i) => [
+    i ? h('span', {class: 'sep'}, '/') : null,
+    href && i < crumbs.length - 1 ? h('a', {href}, label) : h('span', {class: 'here'}, label)]).filter(Boolean));
+  document.getElementById('nav').replaceChildren(...screens.map(([p, label]) =>
+    h('a', {href: p === 'overview' ? '#/' : '#/' + p, 'aria-current': section(r.page) === p ? 'page' : null}, label)));
+  document.title = ['lgtm report', data?.repo && base(data.repo), ...crumbs.slice(1).map(c => c[0])].filter(Boolean).join(' · ');
+  view.replaceChildren(...out.body.filter(Boolean));
+  view.querySelectorAll('.chart').forEach(b => b.draw());
+  if (location.hash !== lastHash) scrollTo(0, 0);
+  lastHash = location.hash;
+}
+
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('lgtm.theme', t);
+}
+setTheme(localStorage.getItem('lgtm.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+document.getElementById('theme').onclick = () => {
+  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  view.querySelectorAll('.chart').forEach(b => b.draw());
+};
+document.getElementById('refresh').onclick = () => render(true);
+let resized;
+addEventListener('resize', () => {
+  clearTimeout(resized);
+  resized = setTimeout(() => view.querySelectorAll('.chart').forEach(b => b.draw()), 200);
+});
+addEventListener('hashchange', () => render());
+render();
+</script>
+</body>
+</html>

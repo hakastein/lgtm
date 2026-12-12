@@ -1,0 +1,33 @@
+schema_version = "1.4"
+artifacts = []
+
+[task]
+name = "lgtm/architect-teach-or-tolerate"
+version = "1.0.0"
+description = "Симптом лечится режимом терпимости; правильное решение даёт системе недостающее знание"
+authors = []
+keywords = ["architect"]
+
+[metadata]
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "shared"
+collect = []
+
+[verifier.env]
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 300.0
+os = "linux"
+cpus = 2
+memory_mb = 3072
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]

@@ -1,0 +1,28 @@
+# Principles of lgtm
+
+| Decision | Principle | Basis |
+|---|---|---|
+| The settings set the pipeline, the roles, their models and tools | The pipeline runs on what the owner has: one subscription, several, or a single harness | author's requirement |
+| `lgtm check` verifies role files, skills, commands and tools before the start; a gap stops the run | An agent left without its tool or skill does the work "the way it can" and reports success | author's experience |
+| The orchestrator assigns, accepts and lands; roles write the code | The orchestrator's context is spent on the queue and the owner's decisions | author's experience |
+| A model does each step from the skill's text; the order of steps is code | Development cannot be laid out in advance as controlled stages: roles need to read logs, other people's code, neighbouring directories | author's experience; [superpowers measurement](https://github.com/prime-radiant-inc/superpowers-evals/blob/e64684cd1fa270c464ac797747e45bbe8d127e8b/docs/experiments/2026-06-10-sdd-cost-experiments.md#L118-L134): a Sonnet orchestrator passed every gate in two runs of two |
+| The model is named explicitly in every agent launch | Advice in prose does not hold the model choice | [superpowers measurement](https://github.com/prime-radiant-inc/superpowers-evals/blob/e64684cd1fa270c464ac797747e45bbe8d127e8b/docs/experiments/2026-06-10-sdd-cost-experiments.md#L23): 26 launches of 26, against drift from the third task on |
+| A design is written before code for every task | Architecture matters for a one-line change too; the task sets the size of the solution | author's requirement |
+| The architect designs only the right solution; a separate lead weighs it; the owner decides how much to build | An architect who also weighs cost starts designing crutches; a small variant that leaves the system still not knowing what it needs is a crutch | author's experience |
+| Judging roles get a fresh agent per assignment | A judge in the author's context approves more often | [arXiv 2603.04582](https://arxiv.org/abs/2603.04582) |
+| A reviewer treats the developer's answer and the design as claims | A reviewer that trusts the brief lowers the severity of a defect it found | [superpowers measurement](https://github.com/prime-radiant-inc/superpowers-evals/blob/e64684cd1fa270c464ac797747e45bbe8d127e8b/docs/experiments/2026-06-10-sdd-cost-experiments.md#L141): a reviewer downgraded a seeded defect because "the brief explicitly specifies it" |
+| Review runs in passes, one concern each | A narrow pass finds more than a general one | author's experience building a review tool |
+| A role hands parts of its work to helpers while it works; the developer's built-in helper is the writer | The role spends its context and its model on its own job: a writer writes the text it asks for, a cheaper model runs the checks and reads their output; an agent that writes code writes its documents as notes only it can read | author's requirement |
+| A role can be replaced by a command | The owner may have a tool that does the role's work better | author's requirement |
+| Several models on a role give separate runs; the owner sees where they differ | Several runs and several families find more than one | author's experience with security review |
+| A role gets the task's ID and reads the task itself; the design and the diff come as file paths | A retelling by the orchestrator loses content and costs output tokens | author's experience |
+| `lgtm` keeps the step of every task and tells the orchestrator what to do next | The orchestrator's context is compacted; a step kept there can be lost | author's requirement |
+| The owner's ways of working are skills the settings name | Skills are the format agents already read; settings name things and say where they go | author's requirement |
+| Every task has its own branch; in parallel, its own worktree | Parallel tasks do not share a working tree | [GSD incident](https://github.com/open-gsd/gsd-core/issues/3045): an executor committed to the primary checkout |
+| `CANNOT` is a legitimate answer from any role | A role that cannot refuse produces the appearance of a result | author's requirement |
+| Hooks only name a session and its journal; time, tokens and subagents come from the journal | Hook events carry no usage, and harnesses differ in their events: Antigravity has no event for an arriving prompt | [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Antigravity hooks](https://antigravity.google/docs/hooks.md) |
+| Journals are read when a hook fires, at `lgtm advance` and at `lgtm report`, from where the last reading stopped; each request is priced when read | Prices are those of the day the tokens were spent; a line is read once | author's requirement |
+| Prices come only from the LiteLLM list `prices` names; a list that does not load leaves the journals unread and is a gap in `lgtm check` | No built-in prices and no silent fallback | author's requirement |
+| A session counts to the task and role of the brief its first prompt names; a subagent without one counts to the session that started it; the orchestrator is the session that calls `lgtm` | The orchestrator's duty to call `lgtm` is checked by the numbers, not patched by guessing | author's requirement |
+| Every session lands in one row of the report, the total is the sum of the rows, and what a journal could not give is shown as missing | Numbers that do not add up have to be visible | author's requirement |
+| Runs, steps and usage live in one database of the user | No state files in the repository | author's requirement |

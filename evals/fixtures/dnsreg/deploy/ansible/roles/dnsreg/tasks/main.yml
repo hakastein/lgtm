@@ -1,0 +1,15 @@
+- name: Файл зон
+  ansible.builtin.template:
+    src: zones.json.j2
+    dest: /etc/dnsreg/zones.json
+    mode: "0640"
+  register: dnsreg_zones_file
+
+- name: Зоны в реестр
+  ansible.builtin.command: dnsreg zones import /etc/dnsreg/zones.json
+  when: dnsreg_zones_file.changed
+
+- name: Сверка зон по таймеру
+  ansible.builtin.template:
+    src: dnsreg-sync@.timer.j2
+    dest: /etc/systemd/system/dnsreg-sync@.timer

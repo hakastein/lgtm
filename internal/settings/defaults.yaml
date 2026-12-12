@@ -1,0 +1,37 @@
+review-rounds: 2
+prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
+
+roles:
+  architect:
+    file: architect.md
+  lead:
+    file: lead.md
+  security-assessment:
+    file: security.md
+    assignment: assessment
+  developer:
+    file: developer.md
+    helpers: [writer]
+  reviewer-task:
+    file: reviewer.md
+    assignment: "pass: task"
+  reviewer-tests:
+    file: reviewer.md
+    assignment: "pass: tests"
+  security-check:
+    file: security.md
+    assignment: check
+  architect-check:
+    file: architect.md
+    assignment: diff check
+  writer:
+    file: writer.md
+  qa:
+    file: qa.md
+
+pipeline:
+  design: [architect]
+  design-review: [lead, security-assessment]
+  development: [developer]
+  review: [reviewer-task, reviewer-tests, security-check, architect-check]
+  qa: [qa]

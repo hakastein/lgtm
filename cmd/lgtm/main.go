@@ -378,7 +378,7 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Check that the pipeline can start: role files, skills, commands, tools; exit 1 on a failed check",
+		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, err := repoRoot()
@@ -417,7 +417,7 @@ func checkCmd() *cobra.Command {
 			if err := usage.Ingest(db, true); err != nil {
 				return err
 			}
-			hooks, err := usage.Hooks(db)
+			hooks, err := usage.Hooks(db, s.Hooks)
 			if err != nil {
 				return err
 			}
@@ -445,7 +445,16 @@ func load() (*settings.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return settings.Load(configDir, root)
+	s, err := settings.Load(configDir, root)
+	if err != nil {
+		return nil, err
+	}
+	for _, driver := range s.Hooks {
+		if !slices.Contains(usage.Drivers(), driver) {
+			return nil, fmt.Errorf("settings:\n  hooks: %s is not one of %v", driver, usage.Drivers())
+		}
+	}
+	return s, nil
 }
 
 func repoRoot() (string, error) {

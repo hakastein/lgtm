@@ -9,7 +9,7 @@
 Each file is a JSON Merge Patch (RFC 7396) over the ones before it, and the first over the built-in roles and pipeline: maps merge key by key, a list or a value replaces, `null` removes a key.
 
 - `lgtm config` prints the merged settings, or what is wrong with them. `overridden` names the repository's entries the local file replaces or removes.
-- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and some harness sends `lgtm hook` events whose session journals give requests.
+- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and every harness in `hooks` sends `lgtm hook` events whose session journals give requests.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database `$XDG_DATA_HOME/lgtm/lgtm.db` (`~/.local/share/lgtm/lgtm.db`), one run per repository; a linked worktree belongs to the run of its main tree.
 - `lgtm hook <driver>` records a hook event of a harness session in a repository with a run; `lgtm report` reads the sessions' journals into the same database.
 
@@ -29,6 +29,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `roles.<name>.helpers` | roles this role hands parts of its work to while it works, as a list; a helper needs no seat in `pipeline`. Built in: the `developer`'s helper is the `writer` |
 | `tools.<name>` | a tool mandatory for the roles in `for` (roles, `orchestrator`, or `all` for every agent role); `check` is a shell command that exits 0 when the tool is ready; `skill` is the skill that teaches it. `lgtm config` lists each role's tools under the role and adds their skills to the role's |
 | `orchestrator.skills` | skills the orchestrator loads: how the owner wants the run led — branches, limits, what goes into the tracker |
+| `hooks` | the harnesses that send `lgtm hook` events, by the drivers of `lgtm hook --help`; `lgtm check` checks their events |
 | `review-rounds` | how many review rounds a task gets before the owner decides; 2 unless set |
 | `prices` | the LiteLLM price list the report prices requests by: an `https` URL, downloaded at most once a day into the user's cache directory, or a file. LiteLLM's own list unless set |
 | `description` | on any role or tool: what it is for, in its author's words |

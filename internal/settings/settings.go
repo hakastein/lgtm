@@ -45,7 +45,8 @@ type Settings struct {
 	// ReviewRounds is how many review rounds a task gets before the owner decides.
 	ReviewRounds int `json:"review-rounds" yaml:"review-rounds"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
-	Prices string `json:"prices" yaml:"prices"`
+	Prices string   `json:"prices" yaml:"prices"`
+	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
 	// Overridden lists the repository's entries the local file replaces or removes.
 	Overridden []string `json:"overridden,omitempty" yaml:"overridden,omitempty"`
 }

@@ -29,7 +29,7 @@ The files found and any settings file the owner points to are the starting point
 
 ## 2. Announce
 
-Tell the owner, a short line per step, what you will look through, what you will ask, what you will write and where. Name only what step 1 showed and what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
+Open with the setup of step 1 in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will ask, what you will write and where. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
 
 Ask the question of step 1. Offer to have subagents read the owner's session history for the problems of step 4, and ask which harnesses' history to read and on which model; the owner may tell their problems instead.
 

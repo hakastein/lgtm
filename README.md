@@ -53,7 +53,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, asks what you want lgtm for, proposes the pipeline, writes your settings once you accept, adds the `lgtm hook` hooks to your harnesses and runs `lgtm check`.
+1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, asks what you want lgtm for, proposes the pipeline, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose and runs `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:
@@ -133,7 +133,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Command | Does |
 |---|---|
-| `lgtm check` | tells whether the pipeline can start: role files, skills, command roles' programs, tool checks, hook events |
+| `lgtm check` | tells whether the pipeline can start: role files, skills, command roles' programs, tool checks, hook events of the harnesses in `hooks` |
 | `lgtm config` | prints the merged settings, or what is wrong with them |
 | `lgtm task <id>` | prints the step a task stands at and the roles to launch |
 | `lgtm advance <id> <outcome>` | moves a task: `pass`, `fix` or `change` |

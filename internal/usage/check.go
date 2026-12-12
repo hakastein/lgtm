@@ -13,20 +13,21 @@ type HookState struct {
 }
 
 // Hooks are installed per user, so events of every repository count.
-func Hooks(db *store.DB) ([]HookState, error) {
+func Hooks(db *store.DB, drivers []string) ([]HookState, error) {
+	if len(drivers) == 0 {
+		return []HookState{{Line: "--    hooks: none in the settings"}}, nil
+	}
 	var out []HookState
-	seen := false
-	for _, driver := range Drivers() {
+	for _, driver := range drivers {
 		var events int
 		var last string
 		if err := db.QueryRow("SELECT count(*), coalesce(max(time), '') FROM events WHERE driver = ?", driver).Scan(&events, &last); err != nil {
 			return nil, err
 		}
 		if events == 0 {
-			out = append(out, HookState{Line: fmt.Sprintf("--    hooks.%s: no events", driver)})
+			out = append(out, HookState{Line: fmt.Sprintf("FAIL  hooks.%s: no events", driver), Failed: true})
 			continue
 		}
-		seen = true
 		var sessions, read, failed int
 		var lastError string
 		if err := db.QueryRow(`SELECT count(*),
@@ -45,9 +46,6 @@ func Hooks(db *store.DB) ([]HookState, error) {
 		default:
 			out = append(out, HookState{Line: "ok    " + line})
 		}
-	}
-	if !seen {
-		out = append(out, HookState{Line: "FAIL  hooks: no harness has sent lgtm hook an event", Failed: true})
 	}
 	return out, nil
 }

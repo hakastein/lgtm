@@ -18,7 +18,7 @@ start ─▶ announce ─▶ explore ─▶ ask why ─▶ propose ─▶ write 
 
 Run `lgtm config` and see which of the three files of [SETTINGS.md](SETTINGS.md) exist. They tell what this setup is:
 
-| Found | Setup | Ask the owner |
+| Found | Setup | Ask the owner at step 5 |
 |---|---|---|
 | no file | the first | this repository only, or every repository and this one |
 | the personal file; none in this repository | this repository | the repository's settings only, or the personal ones too |
@@ -29,9 +29,9 @@ The files found and any settings file the owner points to are the starting point
 
 ## 2. Announce
 
-Open with the setup of step 1 in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will ask, what you will write and where. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
+Open with the setup of step 1 in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will ask, what you will write. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
 
-Ask the question of step 1. Offer to have subagents read the owner's session history for the problems of step 4, and ask which harnesses' history to read and on which model; the owner may tell their problems instead.
+Offer to have subagents read the owner's session history for the problems of step 4, and ask which harnesses' history to read and on which model; the owner may tell their problems instead.
 
 The owner answers in their own words. What they tell you counts as found; look only for the rest, and only where they allow. The step ends with their answer.
 
@@ -67,7 +67,7 @@ Show the owner:
 
 A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced; a tool agents reach for whenever they need it stays out of the settings.
 
-Ask in prose, each open question with your recommendation, so the owner answers about the whole inventory. The step ends when the owner accepts the proposal.
+Ask in prose, each open question with your recommendation, the question of step 1 among them, so the owner answers about the whole inventory. The step ends when the owner accepts the proposal.
 
 ## 6. Write
 

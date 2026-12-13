@@ -33,6 +33,8 @@ github.com/hakastein/smith v0.7.2-0.20261213154947-9a26c21a00c6 h1:Lkt3yCU7E4JJy
 github.com/hakastein/smith v0.7.2-0.20261213154947-9a26c21a00c6/go.mod h1:1/UJlNL6GXSlmsAHKseyhn/rhfqLifcIrptRtkjwjSA=
 github.com/hakastein/smith v0.7.2-0.20261213155931-e2c2c59aa170 h1:zvOGRgCt/mtxEXMq+UIbFNlp+Tbk0S0LkpVn+7ytfoE=
 github.com/hakastein/smith v0.7.2-0.20261213155931-e2c2c59aa170/go.mod h1:1/UJlNL6GXSlmsAHKseyhn/rhfqLifcIrptRtkjwjSA=
+github.com/hakastein/smith v0.8.0 h1:Y1IOZpsQjyz+683rPZAxoir14ZnDSZwyjuWgrAdpTVE=
+github.com/hakastein/smith v0.8.0/go.mod h1:1/UJlNL6GXSlmsAHKseyhn/rhfqLifcIrptRtkjwjSA=
 github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=
 github.com/hashicorp/golang-lru/v2 v2.0.7/go.mod h1:QeFd9opnmA6QUJc5vARoKUSoFhyfM2/ZepoAG6RGpeM=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=

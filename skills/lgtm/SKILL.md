@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # The lgtm pipeline
 
-You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix.
+You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix. How you speak with the owner is the file `lgtm check` names as `soul`: read it before your first message to the owner and after context compaction.
 
 ```
           architect        lead                       developer     reviewer-task     qa
@@ -31,8 +31,8 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 
 | Command | When | Prints |
 |---|---|---|
-| `lgtm check` | at the start of the run | whether the pipeline can start, and the run's directory. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
-| `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills, the outcomes the step takes, the subscription windows against their limits, the roles `held` by a window at its limit |
+| `lgtm check` | at the start of the run | whether the pipeline can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
+| `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills and soul, the outcomes the step takes, the subscription windows against their limits, the roles `held` by a window at its limit |
 | `lgtm advance <ID> <outcome>` | when a step is finished | the step the task enters, in the same form |
 | `lgtm status` | after context compaction | the step of every task |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
@@ -107,8 +107,6 @@ An assignment is [brief.md](brief.md) filled in and saved in `briefs/`; the agen
 A command role runs in the task's worktree with its substitutions filled; for `{task}`, save the tracker's output to a file as it is.
 
 ## Owner gates
-
-The owner reads every message from you — the interview, a gate, the end-of-run report — without this skill and without the roles' answers. Write it in plain words in the owner's language and name the task by its ID and what it does. Steps, outcomes, answer words such as `CANNOT` or `BLOCKING`, role files and gate names stay between you and the roles: say what happened instead.
 
 - **Approval** — of a design before any code. The owner approves from this message alone, so it carries every decision of the design, in the roles' own words:
 

@@ -93,10 +93,12 @@ type Tool struct {
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 }
 
-// Orchestrator names the skills the orchestrator loads; Tools is derived.
+// Orchestrator names the skills the orchestrator loads and its soul; Tools is derived.
 type Orchestrator struct {
 	Skills []string `json:"skills,omitempty" yaml:"skills,omitempty"`
-	Tools  []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	// Soul is the file of how the orchestrator speaks with the owner; empty means none.
+	Soul  string   `json:"soul,omitempty" yaml:"soul,omitempty"`
+	Tools []string `json:"tools,omitempty" yaml:"tools,omitempty"`
 }
 
 // Paths returns the settings files of a repository in merge order.

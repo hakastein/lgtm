@@ -189,6 +189,9 @@ var outcomesOf = map[string]string{
 func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, From: task.From,
 		Outcomes: outcomesOf[task.Step], Orchestrator: s.Orchestrator}
+	if r.Orchestrator.Soul != "" {
+		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
+	}
 	for _, reading := range readings {
 		r.Limits = append(r.Limits, reading.String())
 	}
@@ -239,7 +242,7 @@ func mergedRoles(groups ...map[string]settings.Role) map[string]settings.Role {
 func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
 	role := s.Roles[name]
 	if role.File != "" {
-		role.File, _ = s.RoleFile(repo, role.File)
+		role.File, _ = s.File(repo, role.File)
 	}
 	return role
 }
@@ -749,6 +752,9 @@ func checkCmd() *cobra.Command {
 				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
 			}
 			fmt.Fprintf(out, "ok    %d roles, their files, skills and commands\n", len(s.Roles))
+			if soul, ok := s.File(root, s.Orchestrator.Soul); ok {
+				fmt.Fprintf(out, "ok    soul: %s\n", soul)
+			}
 			return nil
 		},
 	}

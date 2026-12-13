@@ -38,7 +38,7 @@ func (s *Settings) Preflight(repo string) []string {
 				add("roles.%s: command %s is not on PATH", name, program)
 			}
 		}
-		if _, ok := s.RoleFile(repo, role.File); role.File != "" && !ok {
+		if _, ok := s.File(repo, role.File); role.File != "" && !ok {
 			add("roles.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", name, role.File, pipelineSkill)
 		}
 		if role.File == "" && role.Command == "" && role.Assignment == "" && len(role.Skills) == 0 {
@@ -49,6 +49,9 @@ func (s *Settings) Preflight(repo string) []string {
 				add("roles.%s: skill %s is in no skill directory", name, skill)
 			}
 		}
+	}
+	if _, ok := s.File(repo, s.Orchestrator.Soul); s.Orchestrator.Soul != "" && !ok {
+		add("orchestrator: soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Orchestrator.Soul, pipelineSkill)
 	}
 	for _, skill := range s.Orchestrator.Skills {
 		if !inSkillDirs(filepath.Join(skill, "SKILL.md")) {
@@ -64,7 +67,9 @@ func (s *Settings) Preflight(repo string) []string {
 	return failures
 }
 
-func (s *Settings) RoleFile(repo, file string) (string, bool) {
+// File finds a file the settings name: an absolute or ~ path, a path in the repository, or a file of the pipeline
+// skill in a skill directory. It returns the path found, or file itself and false.
+func (s *Settings) File(repo, file string) (string, bool) {
 	if path := ExpandHome(file); filepath.IsAbs(path) {
 		return path, isFile(path)
 	}

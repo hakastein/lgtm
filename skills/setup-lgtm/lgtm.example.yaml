@@ -10,6 +10,7 @@ limits:
 
 orchestrator:
   skills: [leading-our-runs]
+  soul: ~/.config/lgtm/SOUL.md
 
 pipeline:
   design-review: [security-assessment]

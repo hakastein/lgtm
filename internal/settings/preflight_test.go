@@ -13,7 +13,7 @@ import (
 func TestPreflightIsEmptyWhenEverythingIsInPlace(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	for _, file := range []string{"architect.md", "lead.md", "security.md", "developer.md", "reviewer.md", "writer.md", "qa.md"} {
+	for _, file := range []string{"architect.md", "lead.md", "security.md", "developer.md", "reviewer.md", "writer.md", "qa.md", "SOUL.md"} {
 		write(t, filepath.Join(skills, "lgtm", file), "role")
 	}
 	write(t, filepath.Join(skills, "tdd", "SKILL.md"), "skill")
@@ -47,6 +47,7 @@ roles:
   reviewer-task: {command: "no-such-program {brief}", file: null}
   qa: {file: docs/qa.md}
   idle: {}
+orchestrator: {soul: docs/soul.md}
 pipeline:
   design: []
   design-review: []
@@ -56,6 +57,7 @@ pipeline:
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
+		"orchestrator: soul docs/soul.md is not found: an absolute or ~ path, a path in the repository, or a file of lgtm in a skill directory",
 		"roles.developer: skill tdd is in no skill directory",
 		"roles.idle has nothing to work from: give it a file, an assignment or skills",
 		"roles.qa: file docs/qa.md is not found: an absolute or ~ path, a path in the repository, or a file of lgtm in a skill directory",
@@ -73,7 +75,7 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 	assert.Contains(t, s.Preflight(repo), "skill-dirs is empty: role files and skills cannot be found")
 }
 
-func TestRoleFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
+func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 	configDir, repo := dirs(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -92,10 +94,10 @@ func TestRoleFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 		"docs/team.md":                              filepath.Join(repo, "docs", "team.md"),
 		"qa.md":                                     filepath.Join(skills, "lgtm", "qa.md"),
 	} {
-		path, ok := s.RoleFile(repo, file)
+		path, ok := s.File(repo, file)
 		assert.True(t, ok, file)
 		assert.Equal(t, want, path, file)
 	}
-	_, ok := s.RoleFile(repo, "~/roles/missing.md")
+	_, ok := s.File(repo, "~/roles/missing.md")
 	assert.False(t, ok)
 }

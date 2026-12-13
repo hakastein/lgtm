@@ -1,6 +1,9 @@
 review-rounds: 3
 prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
 
+orchestrator:
+  soul: SOUL.md
+
 roles:
   architect:
     file: architect.md

@@ -34,23 +34,25 @@ Find what the setup needs and the starting point lacks:
 - every agent harness installed: whether it is logged in, the models it offers, how the orchestrator launches an agent in it — a child agent of the host, or a command;
 - the directories each harness reads skills from, and every skill in them;
 - the owner's agent memory and instructions: rules, model preferences, existing workflows and roles;
-- every tool the owner's skills, memory and instructions call;
+- every tool the owner's skills, memory and instructions call, set up for this repository or not;
 - the hooks already set in each harness;
-- the repository's CI config: check commands, the tracker, branch rules.
+- the repository's CI config: check commands, the tracker, branch rules;
+- what the repository's recent commits change: code, tests, documents, skills.
 
 The step ends when every harness, skill, tool and relevant rule from memory and instructions has a line in the inventory.
 
 ## 4. Propose
 
-Propose a complete pipeline for this repository from what step 3 found and what lgtm provides, naming only the items the proposal uses or asks about. Show the owner:
+Propose a complete pipeline for this repository from what step 3 found and what lgtm provides. Fit it to what the repository's commits change: seat the roles that kind of change needs, add the owner's or new roles for it, and leave a step empty where it has no work. Show the owner:
 
+- the inventory as bare names, so the owner sees what is missing;
 - the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
 - proposed roles or skills that neither the owner nor lgtm has yet, for rules and recurring issues recorded in memory or instructions: agents ignore memory easily, so rules that must hold belong in a role, a role's skill, or a mandatory tool check;
-- the hooks (optional): what they give — the report of time, tokens and cost by task, role and model, and whether the orchestrator called `lgtm`; what they cost — a command on every prompt and every turn end of every session of the harness. For each harness, the file and the events they go in, and its driver in `hooks`.
+- the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.
 
-A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced; a tool agents reach for whenever they need it stays out of the settings. Leave built-in pipeline rationale to [PRINCIPLES.md](PRINCIPLES.md).
+A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced. The tool that reaches the tracker or the code host goes to the roles that use it, with a skill on how this machine reaches the service: the owner's, or a short new one. Leave built-in pipeline rationale to [PRINCIPLES.md](PRINCIPLES.md).
 
-Ask in prose for adjustments, each open question with your recommendation, so the owner answers about the whole proposal. The step ends when the owner accepts the proposal.
+The message holds what the owner decides or did not know; a downside goes in where it hits this repository's work. Ask in prose for adjustments, each open question as the choice itself in one line with your recommendation. The step ends when the owner accepts the proposal.
 
 ## 5. Write
 

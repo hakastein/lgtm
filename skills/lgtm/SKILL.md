@@ -63,6 +63,7 @@ Find the repository, the target branch, the check commands, the queue's tasks an
 - **Owner-only** — actions only the owner performs: keys, devices, deploys.
 - **Parallel** — how many tasks are in development at once.
 - **Landing** — a commit on the target branch, or a pull request per task.
+- **Limits** — for each subscription the roles spend, the use of its short and weekly windows at which launches stop.
 
 Write the answers to `interview.md`. Then start the role at `design`: doctrine, the first task's design, the queue audit.
 
@@ -84,6 +85,10 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 | `gate` | H4: the review rounds ran out. The owner decides | `pass` to go on as it is, `fix` for one more round, `change` |
 
 For a role with several models, merge the findings: a `BLOCKING` from any run counts. Verdicts that differ go into the next gate message.
+
+## Limits
+
+Before each launch, read the windows of the subscription the role spends, the way your host or harness shows them. A window at its **Limits** stops new launches: H4 with the window, its use and when it resets.
 
 ## Answers
 

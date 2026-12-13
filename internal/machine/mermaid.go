@@ -39,6 +39,13 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 	}
 	number(m.States)
 
+	ends := map[string]string{}
+	for name := range ix.all {
+		if ts := ix.all[ix.parent[name]].On[name]; ix.exit(name) && len(ts) == 1 && ts[0].Guard == nil &&
+			ix.all[ts[0].Target].Final() && ix.parent[ts[0].Target] == "" {
+			ends[name] = ts[0].Target
+		}
+	}
 	type arrow struct{ from, to, label string }
 	inside := map[string][]arrow{}
 	drawn := map[string]bool{}
@@ -65,6 +72,13 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 				}
 			}
 			for i, t := range ts {
+				if _, ok := ends[event]; ok && len(state.States) > 0 {
+					continue
+				}
+				if end, ok := ends[t.Target]; ok {
+					inside[ix.parent[name]] = append(inside[ix.parent[name]], arrow{id[name], "[*]", labels[i] + " → " + end})
+					continue
+				}
 				if skip[i] {
 					continue
 				}
@@ -88,7 +102,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 				fmt.Fprintf(&b, "%sstate \"%s\" as %s {\n%s  direction LR\n", indent, name, id[name], indent)
 				draw(name, state.States, state.Initial, indent+"  ")
 				fmt.Fprintf(&b, "%s}\n", indent)
-			case state.Final() && !drawn[name]:
+			case state.Final() && (!drawn[name] || ends[name] != ""):
 			default:
 				fmt.Fprintf(&b, "%sstate \"%s\" as %s\n", indent, name, id[name])
 				if len(state.Meta.Roles) > 0 {

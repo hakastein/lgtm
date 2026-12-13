@@ -22,12 +22,11 @@ stateDiagram-v2
     state "approval" as s3
     s3 : owner
     state "approved" as s4
-    state "rejected" as s5
     s1 --> s2 : DONE
     s2 --> s3 : DONE
     s3 --> s4 : APPROVED
     s3 --> s1 : CHANGES_REQUESTED ≤ 3
-    s3 --> s5 : CHANGES_REQUESTED > 3
+    s3 --> [*] : CHANGES_REQUESTED > 3 → dropped
   }
   state "dev" as s6 {
     direction LR
@@ -40,7 +39,6 @@ stateDiagram-v2
     s9 : owner
     state "redesign" as s10
     state "reviewed" as s11
-    state "stuck" as s12
     s7 --> s10 : DESIGN_DOES_NOT_FIT
     s7 --> s8 : DONE
     s8 --> s7 : NEEDS_FIX ≤ 3
@@ -48,7 +46,7 @@ stateDiagram-v2
     s8 --> s11 : PASS
     s9 --> s10 : DESIGN_DOES_NOT_FIT
     s9 --> s7 : NEEDS_FIX ≤ 2
-    s9 --> s12 : NEEDS_FIX > 2
+    s9 --> [*] : NEEDS_FIX > 2 → dropped
     s9 --> s11 : PASS
   }
   state "qa" as s13
@@ -57,13 +55,10 @@ stateDiagram-v2
   s14 : owner
   state "landing" as s15
   s15 : orchestrator
-  state "dropped" as s16
   state "done" as s17
   s0 --> s6 : approved
-  s0 --> s16 : rejected
   s6 --> s0 : redesign ≤ 2, then dropped
   s6 --> s13 : reviewed
-  s6 --> s16 : stuck
   s13 --> s6 : FAIL ≤ 3
   s13 --> s14 : FAIL > 3
   s13 --> s15 : PASS
@@ -74,13 +69,10 @@ stateDiagram-v2
   classDef final fill:#eee,stroke:#888
   class s3 owner
   class s4 final
-  class s5 final
   class s9 owner
   class s10 final
   class s11 final
-  class s12 final
   class s14 owner
-  class s16 final
   class s17 final
   %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
   %% dev redesign → plan ≤ 2 caps 2 loops through design, design-review, approval, development, review, review-gate
@@ -90,7 +82,7 @@ stateDiagram-v2
   %% qa-gate NEEDS_FIX → dev ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
 ```
 
-The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. A step with roles launches them all in parallel. `≤ n` marks a limited transition: once the task has taken it `n` times, the same event takes the one marked `> n`, or ends the task where the label says `then dropped`. Every loop passes a limited transition, so every task ends at `done` or `dropped`. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
+The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. A step with roles launches them all in parallel. `≤ n` marks a limited transition: once the task has taken it `n` times, the same event takes the one marked `> n`, or ends the task where the label says `then dropped` or `→ dropped`. Every loop passes a limited transition, so every task ends at `done` or `dropped`. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
 
 Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness keeps agents alive: one agent for the whole run.
 

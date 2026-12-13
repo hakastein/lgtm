@@ -312,5 +312,7 @@ func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
 	assert.Contains(t, got, "  state \"dev\" as s")
 	assert.Regexp(t, `\n  s\d+ --> s\d+ : approved\n`, got)
 	assert.Regexp(t, `\n  s\d+ --> s\d+ : redesign ≤ 2, then dropped\n`, got)
-	assert.Regexp(t, `\n    s\d+ --> s\d+ : PASS\n`, got, "review leads to reviewed inside the box")
+	assert.Contains(t, got, "\n    s6 --> [*] : NEEDS_FIX > 3 → dropped\n", "a way out to the end of the task ends the box")
+	assert.Contains(t, got, "\n    s6 --> [*] : PASS → done\n")
+	assert.NotContains(t, got, `"stuck"`)
 }

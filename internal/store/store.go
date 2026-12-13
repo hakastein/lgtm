@@ -92,10 +92,10 @@ CREATE TABLE prompts (
   time    TEXT NOT NULL,
   PRIMARY KEY (journal, time)
 );
-CREATE TABLE overrides (
+CREATE TABLE settings_values (
   run   INTEGER NOT NULL REFERENCES runs(id),
   task  TEXT NOT NULL,
-  patch TEXT NOT NULL,
+  doc   TEXT NOT NULL,
   PRIMARY KEY (run, task)
 );
 CREATE TABLE subscriptions (

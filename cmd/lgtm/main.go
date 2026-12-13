@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 	"mvdan.cc/sh/v3/interp"
@@ -41,7 +40,7 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(configCmd(), setCmd(), checkCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
+	root.AddCommand(configCmd(), checkCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -52,7 +51,7 @@ func configCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
 		Use:   "config",
-		Short: "Print the merged settings as YAML, with the run's overrides and the task's",
+		Short: "Print the merged settings as YAML with the values of the run and of the task, and where each setting comes from",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			main, err := mainRepo()
@@ -68,11 +67,11 @@ func configCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			overrides, err := overridesOf(db, run, task)
+			layers, err := layersOf(db, run, task)
 			if err != nil {
 				return err
 			}
-			s, err := load(overrides...)
+			s, err := load(layers...)
 			if err != nil {
 				return err
 			}
@@ -81,92 +80,66 @@ func configCmd() *cobra.Command {
 			return enc.Encode(s)
 		},
 	}
-	c.Flags().StringVar(&task, "task", "", "add the overrides of this task")
+	c.Flags().StringVar(&task, "task", "", "with the values of this task")
 	return c
 }
 
-func setCmd() *cobra.Command {
-	var task string
-	var reset bool
-	c := &cobra.Command{
-		Use:   "set",
-		Short: "Override the settings for the run, or for one task, by a YAML patch on stdin; print the override",
-		Long: "The patch merges into the override set before it as a JSON Merge Patch: maps merge key by key, a list or a value replaces, null removes a key.\n" +
-			"The run's override goes over the settings files, a task's over the run's. --reset removes the override.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, run, _, err := startRun()
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			var patch []byte
-			if !reset {
-				doc := map[string]any{}
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				if err := yaml.Unmarshal(data, &doc); err != nil {
-					return fmt.Errorf("the patch: %w", err)
-				}
-				if patch, err = json.Marshal(doc); err != nil {
-					return err
-				}
-				before, err := db.Override(run, task)
-				if err != nil {
-					return err
-				}
-				if before != nil {
-					if patch, err = jsonpatch.MergeMergePatches(before, patch); err != nil {
-						return err
-					}
-				}
-			}
-			overrides, err := overridesOf(db, run, "")
-			if err != nil {
-				return err
-			}
-			if task == "" {
-				overrides = nil
-			}
-			if patch != nil {
-				overrides = append(overrides, settings.Override{Scope: scopeOf(task), Patch: patch})
-			}
-			if _, err := load(overrides...); err != nil {
-				return err
-			}
-			if err := db.SetOverride(run, task, patch); err != nil {
-				return err
-			}
-			if patch == nil {
-				return nil
-			}
-			var doc any
-			if err := json.Unmarshal(patch, &doc); err != nil {
-				return err
-			}
-			enc := yaml.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent(2)
-			return enc.Encode(doc)
-		},
+type values struct {
+	files, pairs []string
+	reset        bool
+}
+
+func (v *values) register(c *cobra.Command, scope string) {
+	c.Flags().StringArrayVarP(&v.files, "values", "f", nil, "a settings file whose settings hold for "+scope+"; repeat to merge several in order")
+	c.Flags().StringArrayVar(&v.pairs, "set", nil, "a setting for "+scope+" as key=value: the key a dotted path such as limits.claude.seven_day, the value YAML such as 80 or [a, b]; repeat for more")
+	c.Flags().BoolVar(&v.reset, "reset-values", false, "drop the values given before for "+scope)
+}
+
+func (v values) save(db *store.DB, run int64, task string) error {
+	if len(v.files) == 0 && len(v.pairs) == 0 && !v.reset {
+		return nil
 	}
-	c.Flags().StringVar(&task, "task", "", "override for this task only")
-	c.Flags().BoolVar(&reset, "reset", false, "remove the override")
-	return c
+	var base []byte
+	if !v.reset {
+		var err error
+		if base, err = db.Values(run, task); err != nil {
+			return err
+		}
+	}
+	var doc []byte
+	if len(v.files) > 0 || len(v.pairs) > 0 {
+		var err error
+		if doc, err = settings.Values(base, v.files, v.pairs); err != nil {
+			return err
+		}
+	}
+	var layers []settings.Layer
+	if task != "" {
+		runDoc, err := db.Values(run, "")
+		if err != nil {
+			return err
+		}
+		if runDoc != nil {
+			layers = append(layers, settings.Layer{Source: sourceOf(""), Doc: runDoc})
+		}
+	}
+	if doc != nil {
+		layers = append(layers, settings.Layer{Source: sourceOf(task), Doc: doc})
+	}
+	if _, err := load(layers...); err != nil {
+		return err
+	}
+	return db.SetValues(run, task, doc)
 }
 
-func scopeOf(task string) string {
+func sourceOf(task string) string {
 	if task == "" {
 		return "run"
 	}
 	return "task " + task
 }
 
-// overridesOf returns the run's override and the task's, in the order Load applies them. With run 0 there are none;
-// with no task, only the run's.
-func overridesOf(db *store.DB, run int64, task string) ([]settings.Override, error) {
-	var out []settings.Override
+func layersOf(db *store.DB, run int64, task string) ([]settings.Layer, error) {
 	if run == 0 {
 		return nil, nil
 	}
@@ -174,13 +147,14 @@ func overridesOf(db *store.DB, run int64, task string) ([]settings.Override, err
 	if task != "" {
 		scopes = append(scopes, task)
 	}
+	var out []settings.Layer
 	for _, scope := range scopes {
-		patch, err := db.Override(run, scope)
+		doc, err := db.Values(run, scope)
 		if err != nil {
 			return nil, err
 		}
-		if patch != nil {
-			out = append(out, settings.Override{Scope: scopeOf(scope), Patch: patch})
+		if doc != nil {
+			out = append(out, settings.Layer{Source: sourceOf(scope), Doc: doc})
 		}
 	}
 	return out, nil
@@ -271,12 +245,14 @@ func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
 }
 
 func taskCmd() *cobra.Command {
-	return &cobra.Command{
+	var v values
+	c := &cobra.Command{
 		Use:   "task <id>",
 		Short: "Print the step a task stands at and the roles to launch; a new task enters its first step",
+		Long:  "Settings given with -f and --set hold for this task from now on, over the run's: every later lgtm call about the task uses them.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := openRun(args[0])
+			r, err := openRun(args[0], v)
 			if err != nil {
 				return err
 			}
@@ -298,6 +274,8 @@ func taskCmd() *cobra.Command {
 			return printTask(cmd, args[0], task, r.settings, r.repo, readings)
 		},
 	}
+	v.register(c, "this task")
+	return c
 }
 
 func advanceCmd() *cobra.Command {
@@ -307,7 +285,7 @@ func advanceCmd() *cobra.Command {
 		Long:  "Outcomes: pass — the step is finished; fix — review or qa found something for the developer; change — the design has to change.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := openRun(args[0])
+			r, err := openRun(args[0], values{})
 			if err != nil {
 				return err
 			}
@@ -343,7 +321,7 @@ func statusCmd() *cobra.Command {
 		Short: "Print the step of every task of the run",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := openRun("")
+			r, err := openRun("", values{})
 			if err != nil {
 				return err
 			}
@@ -373,9 +351,7 @@ type run struct {
 	state    *pipeline.State
 }
 
-// openRun starts the run of the working directory, or opens it, with the settings that hold for task: the files
-// with the run's override, and the task's when task is set.
-func openRun(task string) (*run, error) {
+func openRun(task string, v values) (*run, error) {
 	root, git, err := repoRoot()
 	if err != nil {
 		return nil, err
@@ -384,12 +360,16 @@ func openRun(task string) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	overrides, err := overridesOf(db, id, task)
+	if err := v.save(db, id, task); err != nil {
+		db.Close()
+		return nil, err
+	}
+	layers, err := layersOf(db, id, task)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	s, err := load(overrides...)
+	s, err := load(layers...)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -523,17 +503,15 @@ func runSettings(db *store.DB, run int64, task string) (*settings.Settings, erro
 	if err != nil {
 		return nil, err
 	}
-	overrides, err := overridesOf(db, run, task)
+	layers, err := layersOf(db, run, task)
 	if err != nil {
 		return nil, err
 	}
-	return loadAt(repo, overrides...)
+	return loadAt(repo, layers...)
 }
 
-// harnesses returns the harnesses whose windows the run watches: those the run's settings limit and those any
-// task's override adds.
 func harnesses(db *store.DB, run int64) ([]string, error) {
-	tasks, err := db.OverriddenTasks(run)
+	tasks, err := db.TasksWithValues(run)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +563,7 @@ func limitsCmd() *cobra.Command {
 		Short: "Print the subscription windows the settings limit, read at most a minute ago",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := openRun(task)
+			r, err := openRun(task, values{})
 			if err != nil {
 				return err
 			}
@@ -687,16 +665,30 @@ func reportCmd() *cobra.Command {
 }
 
 func checkCmd() *cobra.Command {
-	return &cobra.Command{
+	var v values
+	c := &cobra.Command{
 		Use:   "check",
 		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
+		Long:  "Settings given with -f and --set hold for the run from now on, over the settings files: every later lgtm call in the run uses them.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, git, err := repoRoot()
 			if err != nil {
 				return err
 			}
-			s, err := load()
+			db, run, main, err := startRun()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			if err := v.save(db, run, ""); err != nil {
+				return err
+			}
+			layers, err := layersOf(db, run, "")
+			if err != nil {
+				return err
+			}
+			s, err := load(layers...)
 			if err != nil {
 				return err
 			}
@@ -720,11 +712,6 @@ func checkCmd() *cobra.Command {
 			} else {
 				fmt.Fprintf(out, "ok    prices: %d models from %s\n", len(catalog), s.Prices)
 			}
-			db, _, main, err := startRun()
-			if err != nil {
-				return err
-			}
-			defer db.Close()
 			if git {
 				fmt.Fprintf(out, "ok    run: %s\n", main)
 			} else {
@@ -765,24 +752,24 @@ func checkCmd() *cobra.Command {
 			return nil
 		},
 	}
+	v.register(c, "the run")
+	return c
 }
 
-func load(overrides ...settings.Override) (*settings.Settings, error) {
+func load(layers ...settings.Layer) (*settings.Settings, error) {
 	root, _, err := repoRoot()
 	if err != nil {
 		return nil, err
 	}
-	return loadAt(root, overrides...)
+	return loadAt(root, layers...)
 }
 
-// loadAt loads the settings of the repository root with the overrides and checks every harness they name against
-// the drivers lgtm has.
-func loadAt(root string, overrides ...settings.Override) (*settings.Settings, error) {
+func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return nil, err
 	}
-	s, err := settings.Load(configDir, root, overrides...)
+	s, err := settings.Load(configDir, root, layers...)
 	if err != nil {
 		return nil, err
 	}

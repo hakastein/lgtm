@@ -73,20 +73,20 @@ func TestAFailedReadingKeepsTheWindowsReadBefore(t *testing.T) {
 	assert.Equal(t, 87.0, sub.Limits.Windows["seven_day"].UsedPercent)
 }
 
-func TestARunAndEachOfItsTasksKeepAnOverride(t *testing.T) {
+func TestARunAndEachOfItsTasksKeepTheirValues(t *testing.T) {
 	db := open(t)
 	run, err := db.StartRun("/repo", time.Now())
 	require.NoError(t, err)
-	require.NoError(t, db.SetOverride(run, "", []byte(`{"review-rounds": 3}`)))
-	require.NoError(t, db.SetOverride(run, "T-1", []byte(`{"models": ["opus high"]}`)))
-	require.NoError(t, db.SetOverride(run, "T-2", []byte(`{}`)))
-	require.NoError(t, db.SetOverride(run, "T-2", nil))
+	require.NoError(t, db.SetValues(run, "", []byte(`{"review-rounds": 3}`)))
+	require.NoError(t, db.SetValues(run, "T-1", []byte(`{"models": ["opus high"]}`)))
+	require.NoError(t, db.SetValues(run, "T-2", []byte(`{}`)))
+	require.NoError(t, db.SetValues(run, "T-2", nil))
 
-	runPatch, err := db.Override(run, "")
+	runDoc, err := db.Values(run, "")
 	require.NoError(t, err)
-	tasks, err := db.OverriddenTasks(run)
+	tasks, err := db.TasksWithValues(run)
 	require.NoError(t, err)
 
-	assert.JSONEq(t, `{"review-rounds": 3}`, string(runPatch))
+	assert.JSONEq(t, `{"review-rounds": 3}`, string(runDoc))
 	assert.Equal(t, []string{"T-1"}, tasks)
 }

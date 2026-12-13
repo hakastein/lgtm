@@ -59,10 +59,11 @@ tools:
 	assert.Equal(t, "review {brief}", s.Roles["reviewer-task"].Command)
 	assert.Empty(t, s.Roles["reviewer-task"].Models)
 	assert.Equal(t, []string{"sonnet high"}, s.Roles["reviewer-comments"].Models)
-	assert.Empty(t, s.Overridden)
+	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["roles.reviewer-task.command"])
+	assert.NotContains(t, s.Sources, "roles.architect.file", "defaults are no source")
 }
 
-func TestLoadReportsRepositoryEntriesTheLocalFileChanges(t *testing.T) {
+func TestTheLocalFileChangesAndRemovesRepositoryEntries(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
@@ -84,7 +85,8 @@ tools:
 	assert.Equal(t, "mylint --version", s.Tools["linter"].Check)
 	assert.Equal(t, []string{"developer"}, s.Tools["linter"].For)
 	assert.Equal(t, 3, s.ReviewRounds)
-	assert.Equal(t, []string{"tools.linter", "tools.teamtool"}, s.Overridden)
+	assert.Equal(t, filepath.Join(repo, settings.LocalFileName), s.Sources["tools.linter.check"])
+	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["tools.linter.for"])
 }
 
 func TestLoadRejectsInvalidSettings(t *testing.T) {
@@ -196,27 +198,49 @@ roles:
 	assert.NotContains(t, s.Roles, "unused")
 }
 
-func TestTheTasksOverrideGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
+func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\nlimits: {claude: {seven_day: 95}}\n")
 
 	s, err := settings.Load(configDir, repo,
-		settings.Override{Scope: "run", Patch: []byte(`{"pipeline": {"design-review": []}, "limits": {"claude": {"five_hour": 90}}}`)},
-		settings.Override{Scope: "task T-1", Patch: []byte(`{"roles": {"architect": {"models": ["opus high"]}}, "limits": {"claude": {"seven_day": 80}}}`)})
+		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"design-review": []}, "limits": {"claude": {"five_hour": 90}}}`)},
+		settings.Layer{Source: "task T-1", Doc: []byte("roles: {architect: {models: [opus high]}}\nlimits: {claude: {seven_day: 80}}\n")})
 
 	require.NoError(t, err)
 	assert.Empty(t, s.Pipeline["design-review"])
 	assert.Equal(t, []string{"opus high"}, s.Roles["architect"].Models)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
-	assert.Contains(t, s.Overrides, "run")
-	assert.Contains(t, s.Overrides, "task T-1")
+	assert.Equal(t, "run", s.Sources["limits.claude.five_hour"])
+	assert.Equal(t, "task T-1", s.Sources["limits.claude.seven_day"])
 }
 
-func TestOverridesComeOnlyFromLgtmSet(t *testing.T) {
+func TestSourcesAreDerived(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\noverrides: {run: {}}\n")
+	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\nsources: {models: elsewhere}\n")
 
 	_, err := settings.Load(configDir, repo)
 
-	require.ErrorContains(t, err, "overrides is derived")
+	require.ErrorContains(t, err, "sources is derived")
+}
+
+func TestValuesMergeFilesAndPairsOverTheValuesBefore(t *testing.T) {
+	dir := t.TempDir()
+	extra := filepath.Join(dir, "fast.yaml")
+	write(t, extra, "pipeline: {design-review: [lead]}\nlimits: {codex: {seven_day: 90}}\n")
+
+	doc, err := settings.Values([]byte(`{"limits": {"claude": {"seven_day": 95}}, "models": ["opus high"]}`),
+		[]string{extra}, []string{"limits.claude.seven_day=80", "pipeline.review=[reviewer-task, reviewer-tests]"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"models": ["opus high"],
+		"limits": {"claude": {"seven_day": 80}, "codex": {"seven_day": 90}},
+		"pipeline": {"design-review": ["lead"], "review": ["reviewer-task", "reviewer-tests"]}
+	}`, string(doc))
+}
+
+func TestValuesRefuseAPairWithoutAValue(t *testing.T) {
+	_, err := settings.Values(nil, nil, []string{"limits.claude.seven_day"})
+
+	require.ErrorContains(t, err, "want key=value")
 }

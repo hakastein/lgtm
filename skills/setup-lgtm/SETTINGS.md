@@ -8,13 +8,21 @@
 
 `<repo>` is the work tree the working directory is in. Outside git it is the run's directory: the nearest of the working directory and its parents that holds `lgtm.yaml`, `lgtm.local.yaml` or `.lgtm/`, or the working directory itself when none does. These are the files a run keeps where it was set up and started, so an agent working in a subdirectory belongs to the same run, and a directory nobody set up starts a run of its own.
 
-Each file is a JSON Merge Patch (RFC 7396) over the ones before it, and the first over the built-in roles and pipeline: maps merge key by key, a list or a value replaces, `null` removes a key.
+The settings are one set of keys, filled from these layers, each over the ones before it: the built-in roles and pipeline, the three files, then the settings given to `lgtm check` for the run, then those given to `lgtm task <ID>` for the task. Maps merge key by key, a list or a value replaces, `null` removes a key.
 
-- `lgtm config` prints the merged settings, or what is wrong with them. `overridden` names the repository's entries the local file replaces or removes.
+`lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order.
+
+```
+lgtm check --set 'pipeline.design-review=[lead]'
+lgtm task T-1 --set limits.claude.seven_day=80 -f fast-lane.yaml
+```
+
+Settings given this way stay with the run or the task: every later `lgtm` call and hook uses them, a later `--set` of the same key replaces it, and `--reset-values` drops them.
+
+- `lgtm config [--task <ID>]` prints the merged settings, or what is wrong with them. `sources` names, for every setting that is not built in, the file, `run` or `task <ID>` that set it.
 - `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, every harness in `hooks` sends `lgtm hook` events whose session journals give requests, and every window `limits` names is read from its harness. It names the run's directory.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database, one run per directory: a repository's main tree, so a linked worktree belongs to the run of its main tree, or outside git the run's directory.
 - Outside git a task goes through design and approval. Development and every step after it work on the task's branch and its diff, so `lgtm task` and `lgtm advance` refuse to enter them and say so; after `git init` in the run's directory the task goes on.
-- `lgtm set [--task <ID>]` overrides the settings for the run, or for one task, by a YAML patch on stdin, kept in the database: the run's override goes over the files, a task's over the run's. `lgtm config --task <ID>` and `lgtm task <ID>` show the settings with them, `--reset` removes one.
 - `lgtm hook <driver>` records a hook event of a harness session in a directory with a run; `lgtm report` reads the sessions' journals into the same database.
 - `lgtm limits` prints the subscription windows `limits` names against their limits. The hooks read the windows from the harnesses themselves, at most once a minute.
 

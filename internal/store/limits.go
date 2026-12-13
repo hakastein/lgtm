@@ -9,20 +9,20 @@ import (
 	"github.com/hakastein/smith/agent"
 )
 
-// Override returns the patch lgtm set saved for the task of the run, or for the run itself when task is empty. It
-// returns nil and no error when there is none.
-func (db *DB) Override(run int64, task string) ([]byte, error) {
-	var patch string
-	err := db.QueryRow("SELECT patch FROM overrides WHERE run = ? AND task = ?", run, task).Scan(&patch)
+// Values returns the settings values given for the task of the run, or for the run itself when task is empty, as a
+// JSON document. It returns nil and no error when none were given.
+func (db *DB) Values(run int64, task string) ([]byte, error) {
+	var doc string
+	err := db.QueryRow("SELECT doc FROM settings_values WHERE run = ? AND task = ?", run, task).Scan(&doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return []byte(patch), err
+	return []byte(doc), err
 }
 
-// OverriddenTasks returns the tasks of the run that have a patch of their own, sorted.
-func (db *DB) OverriddenTasks(run int64) ([]string, error) {
-	rows, err := db.Query("SELECT task FROM overrides WHERE run = ? AND task != '' ORDER BY task", run)
+// TasksWithValues returns the tasks of the run that were given settings values of their own, sorted.
+func (db *DB) TasksWithValues(run int64) ([]string, error) {
+	rows, err := db.Query("SELECT task FROM settings_values WHERE run = ? AND task != '' ORDER BY task", run)
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +38,15 @@ func (db *DB) OverriddenTasks(run int64) ([]string, error) {
 	return out, rows.Err()
 }
 
-// SetOverride replaces the patch of the task of the run, or of the run itself when task is empty. A nil patch
-// removes it.
-func (db *DB) SetOverride(run int64, task string, patch []byte) error {
-	if patch == nil {
-		_, err := db.Exec("DELETE FROM overrides WHERE run = ? AND task = ?", run, task)
+// SetValues replaces the settings values of the task of the run, or of the run itself when task is empty. A nil doc
+// removes them.
+func (db *DB) SetValues(run int64, task string, doc []byte) error {
+	if doc == nil {
+		_, err := db.Exec("DELETE FROM settings_values WHERE run = ? AND task = ?", run, task)
 		return err
 	}
-	_, err := db.Exec(`INSERT INTO overrides (run, task, patch) VALUES (?, ?, ?)
-		ON CONFLICT (run, task) DO UPDATE SET patch = excluded.patch`, run, task, string(patch))
+	_, err := db.Exec(`INSERT INTO settings_values (run, task, doc) VALUES (?, ?, ?)
+		ON CONFLICT (run, task) DO UPDATE SET doc = excluded.doc`, run, task, string(doc))
 	return err
 }
 

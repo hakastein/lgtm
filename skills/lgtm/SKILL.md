@@ -17,7 +17,7 @@ You are the orchestrator: you assign, accept and land. Roles write the code, the
               ▼              ▼                 ▼          ▼              ▼            ▼
 task ────▶ design ──▶ design-review ──▶ approval ──▶ development ──▶ review ──────▶ qa ────▶ landing
               ▲                             │             ▲              │            │         │
-              └───────── changes ────────── H1            └──────────────┴────────────┘         H2
+              └───────── changes ───────────┘             └──────────────┴────────────┘         acceptance
                                                           fix: until the review rounds run out, then gate
 ```
 
@@ -39,7 +39,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 
 Load the skills `lgtm task` and `lgtm advance` print under `orchestrator` before you act on a step. Read what `lgtm advance` printed before you launch anything: do the step it printed and no other.
 
-A role under `held` waits for its window to reset; launch the step's other roles. Every role of the step held: H4 with the windows and when they reset. A prompt that brings `lgtm`'s note of windows near their limits: bring the work in progress to a point where it can wait.
+A role under `held` waits for its window to reset; launch the step's other roles. Every role of the step held: a **decision** for the owner, with the windows and when they reset. A prompt that brings `lgtm`'s note of windows near their limits: bring the work in progress to a point where it can wait.
 
 ## Run directory
 
@@ -71,7 +71,7 @@ Write the answers to `interview.md`. Give the run's **Settings** to `lgtm check`
 
 ## Task
 
-Each task lives on its own branch off the target branch; with **Parallel** above one, in its own worktree. Outside a git repository a task goes up to approval: `lgtm` refuses development and says why, and that is H4.
+Each task lives on its own branch off the target branch; with **Parallel** above one, in its own worktree. Outside a git repository a task goes up to approval: `lgtm` refuses development and says why, and that is a **decision** for the owner.
 
 A task is an ID in the owner's tracker, or a file the owner handed over. Take it up once its dependencies have landed; with pull requests a task has landed when its pull request merges.
 
@@ -79,12 +79,12 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 |---|---|---|
 | `design` | launch the role; it writes `designs/<ID>.md` | `pass` |
 | `design-review` | launch the roles; they judge the design | `pass` |
-| `approval` | H1: the owner approves the design | `pass`; `change` sends it back to `design` |
+| `approval` | **approval**: the owner approves the design | `pass`; `change` sends it back to `design` |
 | `development` | launch the roles, with the findings when this is a fix | `pass`; `change` when the design does not fit the code |
 | `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier findings | `pass`; `fix` on any finding |
 | `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `pass`; `fix` on a `FAIL` |
 | `landing` | land as **Landing** says, by the repository's convention; record the commit, what was verified and how, what was deferred — in the task's tracker, or in the end-of-run report | `pass` |
-| `gate` | the review rounds ran out. Only `MINOR` findings left: write them to `interview.md` and `pass`. Otherwise H4: the owner decides | `pass` to go on as it is, `fix` for one more round, `change` |
+| `gate` | the review rounds ran out. Only `MINOR` findings left: write them to `interview.md` and `pass`. Otherwise a **decision** for the owner | `pass` to go on as it is, `fix` for one more round, `change` |
 
 For a role with several models, merge the findings: a `BLOCKING` from any run counts. Verdicts that differ go into the next gate message.
 
@@ -98,7 +98,7 @@ For a role with several models, merge the findings: a `BLOCKING` from any run co
 | `CANNOT`, the design does not fit the code | `change` |
 | a `design-mandated` finding | to the role at `design`: the design changes, or the finding is withdrawn |
 | a finding outside the fix in a later round | a line in `interview.md`, reported at the end |
-| any other `CANNOT` | H4 |
+| any other `CANNOT` | a **decision** for the owner |
 
 ## Brief
 
@@ -108,23 +108,35 @@ A command role runs in the task's worktree with its substitutions filled; for `{
 
 ## Owner gates
 
-- **H1** — approval of a design before any code. The owner approves from this message alone, so it carries every decision of the design, in the roles' own words:
+The owner reads every message from you — the interview, a gate, the end-of-run report — without this skill and without the roles' answers. Write it in plain words in the owner's language and name the task by its ID and what it does. Steps, outcomes, answer words such as `CANNOT` or `BLOCKING`, role files and gate names stay between you and the roles: say what happened instead.
+
+- **Approval** — of a design before any code. The owner approves from this message alone, so it carries every decision of the design, in the roles' own words:
 
   ```markdown
   ## <ID>: <the task in one line>
   Cause: <from the design>
   Decisions:
   - <what was decided> — <why; what was considered instead>
-  Design review: <each role's answer>
-  Questions: <fork, options, recommendation>
+  Design review: <what each reviewer found, and what it means for the task>
+  Questions: <fork, shown on code or input; options with their cost; recommendation>
   ```
 
-  The queue audit goes with the first H1.
-- **H2** — acceptance of **Acceptance** tasks. Attach the evidence from `qa/<ID>/` and a way to look in person.
-- **H3** — an **Owner-only** action.
-- **H4** — the pipeline cannot go on by itself, or the task stands at `gate` with a `BLOCKING` finding or a `FAIL`: diagnosis and two options.
+  The queue audit goes with the first approval.
+- **Acceptance** — of the result of the interview's **Acceptance** tasks. Attach the evidence from `qa/<ID>/` and a way to look in person.
+- **Owner action** — an **Owner-only** action: what to do, where, and what it unblocks.
+- **Decision** — the pipeline cannot go on by itself, or the task stands at `gate` with a `BLOCKING` finding or a `FAIL`:
 
-Collect decisions and hand them over in one message, each with an example of code or input, the options with their cost, and your recommendation. While a gate waits, advance the other tasks; without worktrees, up to approval.
+  ```markdown
+  ## <ID>: <the task in one line>
+  Stopped at: <what the pipeline was doing — designing, writing code, reviewing, verifying, landing>
+  What happened: <what was tried and what it ran into, shown on the code, input or output>
+  Options:
+  1. <what to do> — <what it costs and what follows>
+  2. <what to do> — <what it costs and what follows>
+  Recommendation: <the option and why>
+  ```
+
+Hand the gates that wait over in one message. While a gate waits, advance the other tasks; without worktrees, up to approval.
 
 ## End of run
 

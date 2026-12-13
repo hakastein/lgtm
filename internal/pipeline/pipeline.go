@@ -26,28 +26,35 @@ type Visit struct {
 	Outcome string
 }
 
-// Taken counts the transitions the task took, keyed by edge.
-func (t *Task) Taken() map[machine.Edge]int {
+// Taken counts the transitions of m the task took, keyed by edge.
+func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
 	taken := map[machine.Edge]int{}
-	for i := 1; i < len(t.Visits); i++ {
-		taken[machine.Edge{From: t.Visits[i-1].Step, Event: t.Visits[i-1].Outcome, To: t.Visits[i].Step}]++
-	}
-	if n := len(t.Visits); n > 0 && t.Visits[n-1].Outcome != "" {
-		taken[machine.Edge{From: t.Visits[n-1].Step, Event: t.Visits[n-1].Outcome, To: t.Step}]++
+	for _, mv := range t.moves() {
+		if e, ok := m.Edge(mv); ok {
+			taken[e]++
+		}
 	}
 	return taken
 }
 
-// Last returns the transition that brought the task to its step, and false for a task at its first step.
-func (t *Task) Last() (machine.Edge, bool) {
-	n := len(t.Visits)
-	if n > 0 && t.Visits[n-1].Outcome != "" {
-		return machine.Edge{From: t.Visits[n-1].Step, Event: t.Visits[n-1].Outcome, To: t.Step}, true
+// Last returns the move that brought the task to its step, and false for a task at its first step.
+func (t *Task) Last() (machine.Move, bool) {
+	moves := t.moves()
+	if len(moves) == 0 {
+		return machine.Move{}, false
 	}
-	if n < 2 {
-		return machine.Edge{}, false
+	return moves[len(moves)-1], true
+}
+
+func (t *Task) moves() []machine.Move {
+	var out []machine.Move
+	for i := 1; i < len(t.Visits); i++ {
+		out = append(out, machine.Move{From: t.Visits[i-1].Step, Event: t.Visits[i-1].Outcome, To: t.Visits[i].Step})
 	}
-	return machine.Edge{From: t.Visits[n-2].Step, Event: t.Visits[n-2].Outcome, To: t.Step}, true
+	if n := len(t.Visits); n > 0 && t.Visits[n-1].Outcome != "" {
+		out = append(out, machine.Move{From: t.Visits[n-1].Step, Event: t.Visits[n-1].Outcome, To: t.Step})
+	}
+	return out
 }
 
 // State is every task of the run.
@@ -79,7 +86,7 @@ func (st *State) Task(id string, m *machine.Machine) *Task {
 		return task
 	}
 	task := &Task{}
-	task.enter(m.Initial, m, st.Now())
+	task.enter(m.Start(), m, st.Now())
 	st.Tasks[id] = task
 	return task
 }
@@ -90,7 +97,7 @@ func (st *State) Advance(id, event string, m *machine.Machine) (*Task, error) {
 	if !ok {
 		return nil, fmt.Errorf("task %s has not started", id)
 	}
-	next, err := m.Next(task.Step, event, task.Taken())
+	next, err := m.Next(task.Step, event, task.Taken(m))
 	if err != nil {
 		return nil, fmt.Errorf("task %s: %w", id, err)
 	}
@@ -104,7 +111,7 @@ func (st *State) Advance(id, event string, m *machine.Machine) (*Task, error) {
 
 func (t *Task) enter(step string, m *machine.Machine, now time.Time) {
 	t.Step = step
-	if m.States[step].Final() {
+	if state, _ := m.State(step); state.Final() {
 		t.Round = 0
 		return
 	}

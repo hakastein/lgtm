@@ -68,8 +68,8 @@ func TestFindingsLoopThroughDevelopmentUntilTheLimitRunsOut(t *testing.T) {
 	last, ok := task.Last()
 	require.True(t, ok)
 	back := machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}
-	assert.Equal(t, []machine.Edge{back}, m.RanOut(last.From, last.Event, last.To))
-	assert.Equal(t, 3, task.Taken()[back])
+	assert.Equal(t, []machine.Edge{back}, m.RanOut(last))
+	assert.Equal(t, 3, task.Taken(m)[back])
 }
 
 func TestAChangedDesignKeepsTheCountsOfItsLoops(t *testing.T) {
@@ -80,7 +80,7 @@ func TestAChangedDesignKeepsTheCountsOfItsLoops(t *testing.T) {
 	task := walk(t, st, m, "DONE", "DONE", "APPROVED", "DONE", "NEEDS_FIX")
 
 	assert.Equal(t, "development", task.Step)
-	assert.Equal(t, 3, task.Taken()[machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}])
+	assert.Equal(t, 3, task.Taken(m)[machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}])
 	assert.Equal(t, "review-gate", walk(t, st, m, "DONE", "NEEDS_FIX").Step)
 }
 
@@ -96,7 +96,7 @@ func TestEveryLoopEndsTheTask(t *testing.T) {
 	}
 
 	assert.Equal(t, "dropped", task.Step)
-	assert.Equal(t, 3, task.Taken()[machine.Edge{From: "approval", Event: "CHANGES_REQUESTED", To: "design"}])
+	assert.Equal(t, 3, task.Taken(m)[machine.Edge{From: "approval", Event: "CHANGES_REQUESTED", To: "design"}])
 }
 
 func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {

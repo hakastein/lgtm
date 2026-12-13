@@ -21,7 +21,7 @@ Settings given this way stay with the run or the task: every later `lgtm` call a
 
 - `lgtm config [--task <ID>]` prints the merged settings, or what is wrong with them. `sources` names, for every setting that is not built in, the file, `run` or `task <ID>` that set it.
 - `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills and the orchestrator's soul are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, every harness in `hooks` sends `lgtm hook` events whose session journals give requests, and every window `limits` names is read from its harness. It names the run's directory and the orchestrator's soul.
-- `lgtm pipeline [--task <ID>]` draws the pipeline as a Mermaid flowchart: a dashed transition has a limit, the comments list every loop with the limits on it; with a task, its step and how often it took each limited transition.
+- `lgtm pipeline [--task <ID>]` draws the pipeline as a Mermaid state diagram: a group of steps is a box, a limited transition says `≤ n`, the comments list every limit with the loops it caps; with a task, its step and how often it took each limited transition.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database, one run per directory: a repository's main tree, so a linked worktree belongs to the run of its main tree, or outside git the run's directory.
 - Outside git a task goes up to the first step with `branch`. Such a step works on the task's branch and its diff, so `lgtm task` and `lgtm advance` refuse to enter it and say so; after `git init` in the run's directory the task goes on.
 - `lgtm hook <driver>` records a hook event of a harness session in a directory with a run; `lgtm report` reads the sessions' journals into the same database.
@@ -43,6 +43,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `models` | the models of every agent role that names none |
 | `pipeline` | the pipeline as a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines): `initial`, `states`, and for each state `on`, `meta` and `type`. Given whole; the built-in one is in `lgtm pipeline` |
 | `pipeline.initial` | the state a new task enters |
+| `pipeline.states.<group>.states`, `.initial` | a group of steps, drawn as a box: entering the group enters its `initial`; its `on` holds for every step inside that has no transition of its own for the event; its `meta.branch` for every step inside. Groups nest; every state's name is unique in the pipeline |
 | `pipeline.states.<step>.meta.roles` | the roles that work at the step, as a list; they all start in parallel |
 | `pipeline.states.<step>.meta.by` | who works at a step without roles: `owner` — the orchestrator brings the owner the decision; `orchestrator` — the orchestrator does it |
 | `pipeline.states.<step>.meta.branch` | `true`: the step works on the task's branch and needs a git repository |

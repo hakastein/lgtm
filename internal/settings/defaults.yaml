@@ -32,62 +32,63 @@ roles:
     file: qa.md
 
 pipeline:
-  initial: design
+  initial: plan
   states:
-    design:
-      meta: {roles: [architect]}
-      on: {DONE: design-review}
-    design-review:
-      meta: {roles: [lead, security-assessment]}
-      on: {DONE: approval}
-    approval:
-      meta: {by: owner}
+    plan:
+      initial: design
+      states:
+        design:
+          meta: {roles: [architect]}
+          on: {DONE: design-review}
+        design-review:
+          meta: {roles: [lead, security-assessment]}
+          on: {DONE: approval}
+        approval:
+          meta: {by: owner}
+          on:
+            APPROVED: build
+            CHANGES_REQUESTED:
+              - {target: design, guard: {type: limit, params: {max: 3}}}
+              - dropped
+    build:
+      initial: development
+      meta: {branch: true}
       on:
-        APPROVED: development
-        CHANGES_REQUESTED:
-          - {target: design, guard: {type: limit, params: {max: 3}}}
-          - dropped
-    development:
-      meta: {roles: [developer], branch: true}
-      on:
-        DONE: review
         DESIGN_DOES_NOT_FIT:
-          - {target: design, guard: {type: limit, params: {max: 2}}}
+          - {target: plan, guard: {type: limit, params: {max: 2}}}
           - dropped
-    review:
-      meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check], branch: true}
-      on:
-        PASS: qa
-        NEEDS_FIX:
-          - {target: development, guard: {type: limit, params: {max: 3}}}
-          - review-gate
-    review-gate:
-      meta: {by: owner, branch: true}
-      on:
-        PASS: qa
-        NEEDS_FIX:
-          - {target: development, guard: {type: limit, params: {max: 2}}}
-          - dropped
-        CHANGES_REQUESTED:
-          - {target: design, guard: {type: limit, params: {max: 1}}}
-          - dropped
-    qa:
-      meta: {roles: [qa], branch: true}
-      on:
-        PASS: landing
-        FAIL:
-          - {target: development, guard: {type: limit, params: {max: 3}}}
-          - qa-gate
-    qa-gate:
-      meta: {by: owner, branch: true}
-      on:
-        PASS: landing
-        NEEDS_FIX:
-          - {target: development, guard: {type: limit, params: {max: 2}}}
-          - dropped
-        CHANGES_REQUESTED:
-          - {target: design, guard: {type: limit, params: {max: 1}}}
-          - dropped
+      states:
+        development:
+          meta: {roles: [developer]}
+          on: {DONE: review}
+        review:
+          meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check]}
+          on:
+            PASS: qa
+            NEEDS_FIX:
+              - {target: development, guard: {type: limit, params: {max: 3}}}
+              - review-gate
+        review-gate:
+          meta: {by: owner}
+          on:
+            PASS: qa
+            NEEDS_FIX:
+              - {target: development, guard: {type: limit, params: {max: 2}}}
+              - dropped
+        qa:
+          meta: {roles: [qa]}
+          on:
+            PASS: landing
+            FAIL:
+              - {target: development, guard: {type: limit, params: {max: 3}}}
+              - qa-gate
+        qa-gate:
+          meta: {by: owner}
+          on:
+            PASS: landing
+            NEEDS_FIX:
+              - {target: development, guard: {type: limit, params: {max: 2}}}
+              - dropped
     landing:
       meta: {by: orchestrator, branch: true}
       on: {LANDED: done}

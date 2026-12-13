@@ -9,58 +9,66 @@ disable-model-invocation: true
 You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix. How you speak with the owner is the file `lgtm check` names as `soul`: read it before your first message to the owner and after context compaction.
 
 ```mermaid
-flowchart LR
-  start(( )) --> s0
-  s0["design<br/>architect"]
-  s1["design-review<br/>lead, security-assessment"]
-  s2{{"approval<br/>owner"}}
-  s3["development<br/>developer"]
-  s4["review<br/>reviewer-task, reviewer-tests, security-check, architect-check"]
-  s5{{"review-gate<br/>owner"}}
-  s6["qa<br/>qa"]
-  s7{{"qa-gate<br/>owner"}}
-  s8(["landing"])
-  s9(("dropped"))
-  s10(("done"))
-  s0 -->|"DONE"| s1
-  s1 -->|"DONE"| s2
-  s2 -->|"APPROVED"| s3
-  s2 -.->|"CHANGES_REQUESTED ≤ 3"| s0
-  s2 -->|"CHANGES_REQUESTED"| s9
-  s3 -.->|"DESIGN_DOES_NOT_FIT ≤ 2"| s0
-  s3 -->|"DESIGN_DOES_NOT_FIT"| s9
-  s3 -->|"DONE"| s4
-  s4 -.->|"NEEDS_FIX ≤ 3"| s3
-  s4 -->|"NEEDS_FIX"| s5
-  s4 -->|"PASS"| s6
-  s5 -.->|"CHANGES_REQUESTED ≤ 1"| s0
-  s5 -->|"CHANGES_REQUESTED"| s9
-  s5 -.->|"NEEDS_FIX ≤ 2"| s3
-  s5 -->|"NEEDS_FIX"| s9
-  s5 -->|"PASS"| s6
-  s6 -.->|"FAIL ≤ 3"| s3
-  s6 -->|"FAIL"| s7
-  s6 -->|"PASS"| s8
-  s7 -.->|"CHANGES_REQUESTED ≤ 1"| s0
-  s7 -->|"CHANGES_REQUESTED"| s9
-  s7 -.->|"NEEDS_FIX ≤ 2"| s3
-  s7 -->|"NEEDS_FIX"| s9
-  s7 -->|"PASS"| s8
-  s8 -->|"LANDED"| s10
-  %% loop design → design-review → approval → design: approval CHANGES_REQUESTED → design ≤ 3
-  %% loop design → design-review → approval → development → design: development DESIGN_DOES_NOT_FIT → design ≤ 2
-  %% loop design → design-review → approval → development → review → review-gate → design: review-gate CHANGES_REQUESTED → design ≤ 1
-  %% loop design → design-review → approval → development → review → review-gate → qa → qa-gate → design: qa-gate CHANGES_REQUESTED → design ≤ 1
-  %% loop design → design-review → approval → development → review → qa → qa-gate → design: qa-gate CHANGES_REQUESTED → design ≤ 1
-  %% loop development → review → development: review NEEDS_FIX → development ≤ 3
-  %% loop development → review → review-gate → development: review-gate NEEDS_FIX → development ≤ 2
-  %% loop development → review → review-gate → qa → development: qa FAIL → development ≤ 3
-  %% loop development → review → review-gate → qa → qa-gate → development: qa-gate NEEDS_FIX → development ≤ 2
-  %% loop development → review → qa → development: qa FAIL → development ≤ 3
-  %% loop development → review → qa → qa-gate → development: qa-gate NEEDS_FIX → development ≤ 2
+stateDiagram-v2
+  direction LR
+  [*] --> s0
+  state "plan" as s0 {
+    [*] --> s1
+    state "design" as s1
+    s1 : architect
+    state "design-review" as s2
+    s2 : lead, security-assessment
+    state "approval" as s3
+    s3 : owner
+    s1 --> s2 : DONE
+    s2 --> s3 : DONE
+    s3 --> s1 : CHANGES_REQUESTED ≤ 3, then dropped
+  }
+  state "build" as s4 {
+    [*] --> s5
+    state "development" as s5
+    s5 : developer
+    state "review" as s6
+    s6 : reviewer-task, reviewer-tests, security-check, architect-check
+    state "review-gate" as s7
+    s7 : owner
+    state "qa" as s8
+    s8 : qa
+    state "qa-gate" as s9
+    s9 : owner
+    s5 --> s6 : DONE
+    s6 --> s5 : NEEDS_FIX ≤ 3
+    s6 --> s7 : NEEDS_FIX > 3
+    s6 --> s8 : PASS
+    s7 --> s5 : NEEDS_FIX ≤ 2, then dropped
+    s7 --> s8 : PASS
+    s8 --> s5 : FAIL ≤ 3
+    s8 --> s9 : FAIL > 3
+    s9 --> s5 : NEEDS_FIX ≤ 2, then dropped
+  }
+  state "landing" as s10
+  s10 : orchestrator
+  state "done" as s12
+  s3 --> s4 : APPROVED
+  s4 --> s0 : DESIGN_DOES_NOT_FIT ≤ 2, then dropped
+  s8 --> s10 : PASS
+  s9 --> s10 : PASS
+  s10 --> s12 : LANDED
+  classDef owner fill:#fff4d6,stroke:#d28e05
+  classDef final fill:#eee,stroke:#888
+  class s3 owner
+  class s7 owner
+  class s9 owner
+  class s12 final
+  %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
+  %% build DESIGN_DOES_NOT_FIT → plan ≤ 2 caps 7 loops through design, design-review, approval, development, review, review-gate, qa, qa-gate
+  %% review NEEDS_FIX → development ≤ 3 caps the loop development → review → development
+  %% review-gate NEEDS_FIX → development ≤ 2 caps the loop development → review → review-gate → development
+  %% qa FAIL → development ≤ 3 caps 2 loops through development, review, review-gate, qa
+  %% qa-gate NEEDS_FIX → development ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
 ```
 
-The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A step with roles launches them all in parallel. A dashed transition has a limit: once the task has taken it that many times, the same event takes the transition after it. Every loop passes a limited transition, so every task ends at `done` or `dropped`. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
+The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: entering it enters its first step, and a transition from the box holds for every step inside it. A step with roles launches them all in parallel. `≤ n` marks a limited transition: once the task has taken it `n` times, the same event takes the one marked `> n`, or ends the task where the label says `then dropped`. Every loop passes a limited transition, so every task ends at `done` or `dropped`. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
 
 Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness keeps agents alive: one agent for the whole run.
 
@@ -73,7 +81,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 | `lgtm check` | at the start of the run | whether the pipeline can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
 | `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills and soul, the events the step takes, the limited transitions the task took against their limits (`loops`), a limit that ran out on the way to this step (`ran-out`), the subscription windows against their limits, the roles `held` by a window at its limit |
 | `lgtm advance <ID> <event>` | when a step is finished | the step the task enters, in the same form |
-| `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid flowchart, with the task's step and counts |
+| `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid state diagram, with the task's step and counts |
 | `lgtm status` | after context compaction | the step of every task |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
 
@@ -123,7 +131,7 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 | `development` | launch the roles, with the findings when this is a fix | `DONE`; `DESIGN_DOES_NOT_FIT` |
 | `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier findings | `PASS` without findings; `NEEDS_FIX` on any finding |
 | `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `PASS`; `FAIL` |
-| `review-gate`, `qa-gate` | a loop's limit ran out: `lgtm` prints it under `ran-out`. Only `MINOR` findings left: write them to `interview.md` and `PASS`. Otherwise a **decision** for the owner | `PASS` to go on as it is, `NEEDS_FIX` for one more round, `CHANGES_REQUESTED` |
+| `review-gate`, `qa-gate` | a loop's limit ran out: `lgtm` prints it under `ran-out`. Only `MINOR` findings left: write them to `interview.md` and `PASS`. Otherwise a **decision** for the owner | `PASS` to go on as it is, `NEEDS_FIX` for one more round, `DESIGN_DOES_NOT_FIT` |
 | `landing` | land as **Landing** says, by the repository's convention; record the commit, what was verified and how, what was deferred — in the task's tracker, or in the end-of-run report | `LANDED` |
 | `dropped` | the task's loops ran out; it leaves the queue for the end-of-run report, with its last findings | — |
 

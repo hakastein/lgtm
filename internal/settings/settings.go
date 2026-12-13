@@ -235,7 +235,8 @@ func (s *Settings) validate() error {
 
 	problems = s.Pipeline.Validate(func(name string) bool { _, ok := s.Roles[name]; return ok })
 	seated := map[string]bool{}
-	for _, state := range s.Pipeline.States {
+	for _, step := range s.Pipeline.Order() {
+		state, _ := s.Pipeline.State(step)
 		for _, name := range state.Meta.Roles {
 			if _, ok := s.Roles[name]; ok {
 				seated[name] = true

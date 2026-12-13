@@ -2,61 +2,156 @@ package machine
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
-// Mermaid returns the machine as a Mermaid flowchart, its loops as %% comments. A limited transition is labelled
-// with its limit, or "<taken> of <limit>" when taken is non-nil; the state at is outlined when it is a state.
+// Mermaid returns the machine as Mermaid state diagram source. The state named at is highlighted when it exists;
+// a non-nil taken puts the task's counts on the limited transitions in place of their limits.
 func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
-	var b strings.Builder
-	b.WriteString("flowchart LR\n")
-	order := m.Order()
-	id := map[string]string{}
-	for i, name := range order {
-		id[name] = fmt.Sprintf("s%d", i)
-	}
-	fmt.Fprintf(&b, "  start(( )) --> %s\n", id[m.Initial])
-	for _, name := range order {
-		fmt.Fprintf(&b, "  %s%s\n", id[name], m.shape(name))
-	}
-	for _, e := range m.Edges() {
-		if _, ok := id[e.To]; !ok {
-			continue
-		}
-		arrow, label := "-->", e.Event
-		if limit := m.Limit(e); limit > 0 {
-			arrow = "-.->"
-			if taken == nil {
-				label += fmt.Sprintf(" ≤ %d", limit)
-			} else {
-				label += fmt.Sprintf(" %d of %d", taken[e], limit)
+	ix := m.index()
+	rank := map[string]int{}
+	for i, name := range m.Order() {
+		for n := name; n != ""; n = ix.parent[n] {
+			if r, ok := rank[n]; !ok || i < r {
+				rank[n] = i
 			}
 		}
-		fmt.Fprintf(&b, "  %s %s|%q| %s\n", id[e.From], arrow, label, id[e.To])
 	}
-	if _, ok := id[at]; ok {
-		fmt.Fprintf(&b, "  classDef current stroke-width:4px\n  class %s current\n", id[at])
+	sorted := func(states map[string]State) []string {
+		names := slices.Sorted(maps.Keys(states))
+		slices.SortStableFunc(names, func(a, b string) int { return rank[a] - rank[b] })
+		return names
 	}
-	for _, l := range m.Loops() {
-		var caps []string
-		for _, e := range l.Limited {
-			caps = append(caps, fmt.Sprintf("%s ≤ %d", e, m.Limit(e)))
+	id := map[string]string{}
+	var number func(states map[string]State)
+	number = func(states map[string]State) {
+		for _, name := range sorted(states) {
+			id[name] = fmt.Sprintf("s%d", len(id))
+			number(states[name].States)
 		}
-		fmt.Fprintf(&b, "  %%%% loop %s: %s\n", strings.Join(l.States, " → "), strings.Join(caps, "; "))
+	}
+	number(m.States)
+
+	type arrow struct{ from, to, label string }
+	inside := map[string][]arrow{}
+	drawn := map[string]bool{}
+	all := slices.Sorted(maps.Keys(ix.all))
+	slices.SortStableFunc(all, func(a, b string) int { return rank[a] - rank[b] })
+	for _, name := range all {
+		state := ix.all[name]
+		for _, event := range slices.Sorted(maps.Keys(state.On)) {
+			ts := state.On[event]
+			labels := make([]string, len(ts))
+			skip := make([]bool, len(ts))
+			for i, t := range ts {
+				labels[i] = event
+				switch {
+				case t.Guard != nil && taken != nil:
+					labels[i] += fmt.Sprintf(" %d/%d", taken[Edge{name, event, t.Target}], t.Guard.Params.Max)
+				case t.Guard != nil:
+					labels[i] += fmt.Sprintf(" ≤ %d", t.Guard.Params.Max)
+				case i > 0 && ix.all[t.Target].Final():
+					labels[i-1] += ", then " + t.Target
+					skip[i] = true
+				case i > 0 && ts[i-1].Guard != nil:
+					labels[i] += fmt.Sprintf(" > %d", ts[i-1].Guard.Params.Max)
+				}
+			}
+			for i, t := range ts {
+				if skip[i] {
+					continue
+				}
+				drawn[t.Target] = true
+				box := common(ix, name, t.Target)
+				inside[box] = append(inside[box], arrow{id[name], id[t.Target], labels[i]})
+			}
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("stateDiagram-v2\n  direction LR\n")
+	var classes []string
+	var draw func(box string, states map[string]State, initial, indent string)
+	draw = func(box string, states map[string]State, initial, indent string) {
+		fmt.Fprintf(&b, "%s[*] --> %s\n", indent, id[initial])
+		for _, name := range sorted(states) {
+			state := states[name]
+			switch {
+			case len(state.States) > 0:
+				fmt.Fprintf(&b, "%sstate \"%s\" as %s {\n", indent, name, id[name])
+				draw(name, state.States, state.Initial, indent+"  ")
+				fmt.Fprintf(&b, "%s}\n", indent)
+			case state.Final() && !drawn[name]:
+			default:
+				fmt.Fprintf(&b, "%sstate \"%s\" as %s\n", indent, name, id[name])
+				if len(state.Meta.Roles) > 0 {
+					fmt.Fprintf(&b, "%s%s : %s\n", indent, id[name], strings.Join(state.Meta.Roles, ", "))
+				}
+				if state.Meta.By != "" {
+					fmt.Fprintf(&b, "%s%s : %s\n", indent, id[name], state.Meta.By)
+				}
+				if state.Meta.By == Owner {
+					classes = append(classes, fmt.Sprintf("class %s owner", id[name]))
+				}
+				if state.Final() {
+					classes = append(classes, fmt.Sprintf("class %s final", id[name]))
+				}
+			}
+		}
+		for _, a := range inside[box] {
+			fmt.Fprintf(&b, "%s%s --> %s : %s\n", indent, a.from, a.to, a.label)
+		}
+	}
+	draw("", m.States, m.Initial, "  ")
+	b.WriteString("  classDef owner fill:#fff4d6,stroke:#d28e05\n  classDef final fill:#eee,stroke:#888\n")
+	if _, ok := ix.all[at]; ok {
+		b.WriteString("  classDef current stroke-width:4px,stroke:#338ced\n")
+		classes = append(classes, fmt.Sprintf("class %s current", id[at]))
+	}
+	for _, c := range classes {
+		fmt.Fprintf(&b, "  %s\n", c)
+	}
+	loops := m.Loops()
+	for _, e := range m.Edges() {
+		if m.Limit(e) == 0 {
+			continue
+		}
+		var capped []Loop
+		for _, l := range loops {
+			if slices.Contains(l.Limited, e) {
+				capped = append(capped, l)
+			}
+		}
+		if len(capped) == 1 {
+			fmt.Fprintf(&b, "  %%%% %s ≤ %d caps the loop %s\n", e, m.Limit(e), strings.Join(capped[0].States, " → "))
+			continue
+		}
+		var through []string
+		for _, step := range m.Order() {
+			for _, l := range capped {
+				if slices.Contains(l.States, step) {
+					through = append(through, step)
+					break
+				}
+			}
+		}
+		fmt.Fprintf(&b, "  %%%% %s ≤ %d caps %d loops through %s\n", e, m.Limit(e), len(capped), strings.Join(through, ", "))
 	}
 	return b.String()
 }
 
-func (m *Machine) shape(name string) string {
-	state := m.States[name]
-	switch {
-	case state.Final():
-		return fmt.Sprintf("((%q))", name)
-	case len(state.Meta.Roles) > 0:
-		return fmt.Sprintf("[%q]", name+"<br/>"+strings.Join(state.Meta.Roles, ", "))
-	case state.Meta.By == Owner:
-		return fmt.Sprintf("{{%q}}", name+"<br/>owner")
-	default:
-		return fmt.Sprintf("([%q])", name)
+// common returns the innermost group holding both states, or "" for the top of the machine.
+func common(ix index, a, b string) string {
+	above := map[string]bool{}
+	for n := ix.parent[a]; n != ""; n = ix.parent[n] {
+		above[n] = true
 	}
+	for n := ix.parent[b]; n != ""; n = ix.parent[n] {
+		if above[n] {
+			return n
+		}
+	}
+	return ""
 }

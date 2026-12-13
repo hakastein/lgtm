@@ -5,61 +5,69 @@ A development pipeline that agents run and you control.
 You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
 ```mermaid
-flowchart LR
-  start(( )) --> s0
-  s0["design<br/>architect"]
-  s1["design-review<br/>lead, security-assessment"]
-  s2{{"approval<br/>owner"}}
-  s3["development<br/>developer"]
-  s4["review<br/>reviewer-task, reviewer-tests, security-check, architect-check"]
-  s5{{"review-gate<br/>owner"}}
-  s6["qa<br/>qa"]
-  s7{{"qa-gate<br/>owner"}}
-  s8(["landing"])
-  s9(("dropped"))
-  s10(("done"))
-  s0 -->|"DONE"| s1
-  s1 -->|"DONE"| s2
-  s2 -->|"APPROVED"| s3
-  s2 -.->|"CHANGES_REQUESTED ≤ 3"| s0
-  s2 -->|"CHANGES_REQUESTED"| s9
-  s3 -.->|"DESIGN_DOES_NOT_FIT ≤ 2"| s0
-  s3 -->|"DESIGN_DOES_NOT_FIT"| s9
-  s3 -->|"DONE"| s4
-  s4 -.->|"NEEDS_FIX ≤ 3"| s3
-  s4 -->|"NEEDS_FIX"| s5
-  s4 -->|"PASS"| s6
-  s5 -.->|"CHANGES_REQUESTED ≤ 1"| s0
-  s5 -->|"CHANGES_REQUESTED"| s9
-  s5 -.->|"NEEDS_FIX ≤ 2"| s3
-  s5 -->|"NEEDS_FIX"| s9
-  s5 -->|"PASS"| s6
-  s6 -.->|"FAIL ≤ 3"| s3
-  s6 -->|"FAIL"| s7
-  s6 -->|"PASS"| s8
-  s7 -.->|"CHANGES_REQUESTED ≤ 1"| s0
-  s7 -->|"CHANGES_REQUESTED"| s9
-  s7 -.->|"NEEDS_FIX ≤ 2"| s3
-  s7 -->|"NEEDS_FIX"| s9
-  s7 -->|"PASS"| s8
-  s8 -->|"LANDED"| s10
-  %% loop design → design-review → approval → design: approval CHANGES_REQUESTED → design ≤ 3
-  %% loop design → design-review → approval → development → design: development DESIGN_DOES_NOT_FIT → design ≤ 2
-  %% loop design → design-review → approval → development → review → review-gate → design: review-gate CHANGES_REQUESTED → design ≤ 1
-  %% loop design → design-review → approval → development → review → review-gate → qa → qa-gate → design: qa-gate CHANGES_REQUESTED → design ≤ 1
-  %% loop design → design-review → approval → development → review → qa → qa-gate → design: qa-gate CHANGES_REQUESTED → design ≤ 1
-  %% loop development → review → development: review NEEDS_FIX → development ≤ 3
-  %% loop development → review → review-gate → development: review-gate NEEDS_FIX → development ≤ 2
-  %% loop development → review → review-gate → qa → development: qa FAIL → development ≤ 3
-  %% loop development → review → review-gate → qa → qa-gate → development: qa-gate NEEDS_FIX → development ≤ 2
-  %% loop development → review → qa → development: qa FAIL → development ≤ 3
-  %% loop development → review → qa → qa-gate → development: qa-gate NEEDS_FIX → development ≤ 2
+stateDiagram-v2
+  direction LR
+  [*] --> s0
+  state "plan" as s0 {
+    [*] --> s1
+    state "design" as s1
+    s1 : architect
+    state "design-review" as s2
+    s2 : lead, security-assessment
+    state "approval" as s3
+    s3 : owner
+    s1 --> s2 : DONE
+    s2 --> s3 : DONE
+    s3 --> s1 : CHANGES_REQUESTED ≤ 3, then dropped
+  }
+  state "build" as s4 {
+    [*] --> s5
+    state "development" as s5
+    s5 : developer
+    state "review" as s6
+    s6 : reviewer-task, reviewer-tests, security-check, architect-check
+    state "review-gate" as s7
+    s7 : owner
+    state "qa" as s8
+    s8 : qa
+    state "qa-gate" as s9
+    s9 : owner
+    s5 --> s6 : DONE
+    s6 --> s5 : NEEDS_FIX ≤ 3
+    s6 --> s7 : NEEDS_FIX > 3
+    s6 --> s8 : PASS
+    s7 --> s5 : NEEDS_FIX ≤ 2, then dropped
+    s7 --> s8 : PASS
+    s8 --> s5 : FAIL ≤ 3
+    s8 --> s9 : FAIL > 3
+    s9 --> s5 : NEEDS_FIX ≤ 2, then dropped
+  }
+  state "landing" as s10
+  s10 : orchestrator
+  state "done" as s12
+  s3 --> s4 : APPROVED
+  s4 --> s0 : DESIGN_DOES_NOT_FIT ≤ 2, then dropped
+  s8 --> s10 : PASS
+  s9 --> s10 : PASS
+  s10 --> s12 : LANDED
+  classDef owner fill:#fff4d6,stroke:#d28e05
+  classDef final fill:#eee,stroke:#888
+  class s3 owner
+  class s7 owner
+  class s9 owner
+  class s12 final
+  %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
+  %% build DESIGN_DOES_NOT_FIT → plan ≤ 2 caps 7 loops through design, design-review, approval, development, review, review-gate, qa, qa-gate
+  %% review NEEDS_FIX → development ≤ 3 caps the loop development → review → development
+  %% review-gate NEEDS_FIX → development ≤ 2 caps the loop development → review → review-gate → development
+  %% qa FAIL → development ≤ 3 caps 2 loops through development, review, review-gate, qa
+  %% qa-gate NEEDS_FIX → development ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
 ```
 
 ## Why
 
 - **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a state machine in your settings.
-- **No endless loops.** Every loop of the pipeline passes a transition with a limit; `lgtm` refuses a pipeline with a loop that has none. A dashed arrow above is such a transition: review sends the work back to development three times, then the owner decides at `review-gate`.
+- **No endless loops.** Every loop of the pipeline passes a transition with a limit; `lgtm` refuses a pipeline with a loop that has none. Above, `NEEDS_FIX ≤ 3` is such a transition: review sends the work back to development three times, then the owner decides at `review-gate`.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
 - **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
@@ -189,7 +197,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's settings |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
-| `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
+| `lgtm pipeline` | draws the pipeline as a Mermaid state diagram with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
 | `lgtm task <id>` | prints the step a task stands at, the roles to launch and the events the step takes; `-f` and `--set` give settings for the task |
 | `lgtm advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step |
 | `lgtm status` | prints the step of every task |

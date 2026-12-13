@@ -72,8 +72,8 @@ func TestALimitedTransitionGivesWayOnceItsLimitRunsOut(t *testing.T) {
 	next, err = m.Next("review", "NEEDS_FIX", map[machine.Edge]int{back: 2})
 	require.NoError(t, err)
 	assert.Equal(t, "gate", next)
-	assert.Equal(t, []machine.Edge{back}, m.RanOut("review", "NEEDS_FIX", "gate"))
-	assert.Empty(t, m.RanOut("review", "NEEDS_FIX", "development"))
+	assert.Equal(t, []machine.Edge{back}, m.RanOut(machine.Move{From: "review", Event: "NEEDS_FIX", To: "gate"}))
+	assert.Empty(t, m.RanOut(machine.Move{From: "review", Event: "NEEDS_FIX", To: "development"}))
 }
 
 func TestAnEventTheStateDoesNotTakeIsRefused(t *testing.T) {
@@ -145,7 +145,7 @@ states:
 `)
 
 	assert.ElementsMatch(t, []string{
-		`pipeline.initial: "start" is not a state`,
+		`pipeline.initial: "start" is not a state at the top of pipeline.states`,
 		"pipeline.states.design.meta.roles: ghost is not in roles",
 		"pipeline.states.design.on.DONE: the limit to review needs a transition after it, taken once the limit runs out",
 		"pipeline.states.design.on.PASS: the transition to review has no guard, so the ones after it are never taken",
@@ -155,7 +155,7 @@ states:
 		"pipeline.states.review has no transitions: a state that ends a task is type: final",
 		"pipeline.states.landing.meta needs roles, or by: owner or orchestrator",
 		"pipeline.states.landing has no transitions: a state that ends a task is type: final",
-		"pipeline.states.done is final: it has no transitions and nobody works at it",
+		"pipeline.states.done is final: it has no transitions or states and nobody works at it",
 	}, m.Validate(func(name string) bool { return name != "ghost" }))
 }
 
@@ -189,12 +189,111 @@ func TestMermaidDrawsTheTaskWithItsCounts(t *testing.T) {
 	plain := m.Mermaid("", nil)
 	task := m.Mermaid("review", map[machine.Edge]int{back: 1})
 
-	assert.Contains(t, plain, `s1 -.->|"NEEDS_FIX ≤ 2"| s0`)
-	assert.Contains(t, plain, "%% loop development → review → qa → development: qa FAIL → development ≤ 1")
-	assert.NotContains(t, plain, "class ")
-	assert.Contains(t, task, `s1 -.->|"NEEDS_FIX 1 of 2"| s0`)
-	assert.Contains(t, task, `s3 -.->|"FAIL 0 of 1"| s0`)
+	assert.Contains(t, plain, "s1 --> s0 : NEEDS_FIX ≤ 2\n  s1 --> s2 : NEEDS_FIX > 2")
+	assert.Contains(t, plain, "%% qa FAIL → development ≤ 1 caps the loop development → review → qa → development")
+	assert.NotContains(t, plain, "current")
+	assert.Contains(t, task, "s1 --> s0 : NEEDS_FIX 1/2")
+	assert.Contains(t, task, "s3 --> s0 : FAIL 0/1")
 	assert.Contains(t, task, "class s1 current")
-	assert.Contains(t, task, `s4(("done"))`)
-	assert.Contains(t, task, `s2{{"gate<br/>owner"}}`)
+	assert.Contains(t, task, "class s2 owner")
+}
+
+const groups = `
+initial: plan
+states:
+  plan:
+    initial: design
+    states:
+      design:
+        meta: {roles: [architect]}
+        on: {DONE: approval}
+      approval:
+        meta: {by: owner}
+        on: {APPROVED: build}
+  build:
+    initial: development
+    meta: {branch: true}
+    on:
+      DESIGN_DOES_NOT_FIT:
+        - {target: plan, guard: {type: limit, params: {max: 2}}}
+        - dropped
+    states:
+      development:
+        meta: {roles: [developer]}
+        on: {DONE: review}
+      review:
+        meta: {roles: [reviewer]}
+        on:
+          PASS: done
+          NEEDS_FIX:
+            - {target: development, guard: {type: limit, params: {max: 3}}}
+            - dropped
+  done: {type: final}
+  dropped: {type: final}
+`
+
+func TestEnteringAGroupEntersItsInitialStep(t *testing.T) {
+	m := parse(t, groups)
+
+	assert.Empty(t, m.Validate(anyRole))
+	assert.Equal(t, "design", m.Start())
+	next, err := m.Next("approval", "APPROVED", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "development", next)
+	assert.True(t, m.Branch("review"))
+	assert.False(t, m.Branch("approval"))
+}
+
+func TestAGroupsTransitionHoldsForEveryStepInsideItAndCountsAsOne(t *testing.T) {
+	m := parse(t, groups)
+	redesign := machine.Edge{From: "build", Event: "DESIGN_DOES_NOT_FIT", To: "plan"}
+
+	assert.Equal(t, []string{"DESIGN_DOES_NOT_FIT", "NEEDS_FIX", "PASS"}, m.Events("review"))
+	edge, ok := m.Edge(machine.Move{From: "review", Event: "DESIGN_DOES_NOT_FIT", To: "design"})
+	require.True(t, ok)
+	assert.Equal(t, redesign, edge)
+
+	next, err := m.Next("development", "DESIGN_DOES_NOT_FIT", map[machine.Edge]int{redesign: 1})
+	require.NoError(t, err)
+	assert.Equal(t, "design", next)
+	next, err = m.Next("review", "DESIGN_DOES_NOT_FIT", map[machine.Edge]int{redesign: 2})
+	require.NoError(t, err)
+	assert.Equal(t, "dropped", next)
+}
+
+func TestAStepsOwnTransitionWinsOverItsGroups(t *testing.T) {
+	m := parse(t, groups)
+	review := m.States["build"].States["review"]
+	review.On["DESIGN_DOES_NOT_FIT"] = machine.Transitions{{Target: "done"}}
+
+	next, err := m.Next("review", "DESIGN_DOES_NOT_FIT", nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "done", next)
+}
+
+func TestALoopThroughAGroupsTransitionNeedsALimit(t *testing.T) {
+	m := parse(t, groups)
+	m.States["build"].On["DESIGN_DOES_NOT_FIT"] = machine.Transitions{{Target: "plan"}}
+
+	assert.Contains(t, m.Validate(anyRole),
+		"pipeline: the loop design → approval → development → design has no limit; give one of its transitions a limit guard")
+}
+
+func TestStateNamesAreUniqueAcrossGroups(t *testing.T) {
+	m := parse(t, groups)
+	m.States["build"].States["design"] = machine.State{Meta: machine.Meta{By: "owner"}, On: map[string]machine.Transitions{"GO": {{Target: "done"}}}}
+
+	assert.Contains(t, m.Validate(anyRole), "pipeline: two states are named design; a state's name is unique in the pipeline")
+}
+
+func TestMermaidDrawsAGroupAsABox(t *testing.T) {
+	m := parse(t, groups)
+
+	got := m.Mermaid("", nil)
+
+	assert.Contains(t, got, "state \"build\" as s3 {\n    [*] --> s4\n")
+	assert.Contains(t, got, "  s3 --> s0 : DESIGN_DOES_NOT_FIT ≤ 2, then dropped\n")
+	assert.Contains(t, got, "  s2 --> s3 : APPROVED\n")
+	assert.NotContains(t, got, `"dropped"`, "a final state reached only past a limit is in the labels")
 }

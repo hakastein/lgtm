@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -89,4 +91,37 @@ func TestARunAndEachOfItsTasksKeepTheirValues(t *testing.T) {
 
 	assert.JSONEq(t, `{"review-rounds": 3}`, string(runDoc))
 	assert.Equal(t, []string{"T-1"}, tasks)
+}
+
+func TestADatabaseOfLgtm040OpensWithItsRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	schema, err := os.ReadFile("migrations/00001_runs_and_usage.sql")
+	require.NoError(t, err)
+	old, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = old.Exec(string(schema) + "PRAGMA user_version = 1; INSERT INTO runs (id, repo, started) VALUES (7, '/repo', '2026-12-01T00:00:00.000Z');")
+	require.NoError(t, err)
+	require.NoError(t, old.Close())
+
+	db, err := store.Open(path)
+
+	require.NoError(t, err)
+	defer db.Close()
+	run, err := db.Run("/repo")
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), run)
+	assert.NoError(t, db.SetValues(run, "", []byte(`{}`)))
+}
+
+func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	db, err := store.Open(path)
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO goose_db_version (version_id, is_applied) VALUES (99, 1)")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	_, err = store.Open(path)
+
+	assert.ErrorContains(t, err, "update lgtm")
 }

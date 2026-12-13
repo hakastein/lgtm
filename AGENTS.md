@@ -15,7 +15,7 @@
 | a settings key | `internal/settings/`, `SETTINGS.md`, `lgtm.example.yaml` |
 | a decision about how the pipeline works | a row in `PRINCIPLES.md` with its basis: a link to a measurement, or whose requirement it is |
 | what the report counts | `internal/report/report.go` and the page `internal/report/report.html` |
-| the database schema | `internal/store/store.go`: a new `version`; a database of another version is refused |
+| the database schema | a new migration in `internal/store/migrations/`: lgtm is in use, every database it made opens in the next version. A migration in a release tag stays as it is |
 
 ## Skill text
 

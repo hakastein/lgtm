@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const version = 1
+const version = 2
 
 const schema = `
 CREATE TABLE runs (
@@ -91,6 +91,18 @@ CREATE TABLE prompts (
   journal TEXT NOT NULL REFERENCES sessions(journal),
   time    TEXT NOT NULL,
   PRIMARY KEY (journal, time)
+);
+CREATE TABLE overrides (
+  run   INTEGER NOT NULL REFERENCES runs(id),
+  task  TEXT NOT NULL,
+  patch TEXT NOT NULL,
+  PRIMARY KEY (run, task)
+);
+CREATE TABLE subscriptions (
+  driver  TEXT PRIMARY KEY,
+  checked TEXT NOT NULL,
+  limits  TEXT NOT NULL,
+  error   TEXT NOT NULL
 );
 CREATE INDEX events_run ON events(run, driver);
 CREATE INDEX sessions_run ON sessions(run);

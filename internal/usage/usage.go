@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/hakastein/smith/agent"
+	"github.com/hakastein/smith/drivers"
 	"github.com/hakastein/smith/drivers/antigravity"
 	"github.com/hakastein/smith/drivers/claude"
 	"github.com/hakastein/smith/drivers/codex"
@@ -24,12 +26,13 @@ type driver struct {
 	sessionEnv string
 	session    func(path string, from int64, catalog prices.Catalog) ([]*agent.Event, int64, error)
 	unrecorded []string
+	limits     func(ctx context.Context, s drivers.Settings, env []string, model string) (*agent.Limits, error)
 }
 
 var byName = map[string]driver{
-	"antigravity": {antigravity.SessionEnv, antigravity.Session, antigravity.Unrecorded},
-	"claude":      {claude.SessionEnv, claude.Session, nil},
-	"codex":       {codex.SessionEnv, codex.Session, nil},
+	"antigravity": {antigravity.SessionEnv, antigravity.Session, antigravity.Unrecorded, antigravity.Limits},
+	"claude":      {claude.SessionEnv, claude.Session, nil, claude.Limits},
+	"codex":       {codex.SessionEnv, codex.Session, nil, codex.Limits},
 }
 
 func Drivers() []string { return slices.Sorted(maps.Keys(byName)) }
@@ -53,27 +56,28 @@ type payload struct {
 	Cwd          string `json:"cwd"`
 }
 
-func Hook(db *store.DB, driver string, data []byte, now time.Time) (bool, error) {
+func Hook(db *store.DB, driver string, data []byte, now time.Time) (*store.Event, error) {
 	if _, err := get(driver); err != nil {
-		return false, err
+		return nil, err
 	}
 	var p payload
 	if err := json.Unmarshal(data, &p); err != nil {
-		return false, fmt.Errorf("%s hook: %w", driver, err)
+		return nil, fmt.Errorf("%s hook: %w", driver, err)
 	}
 	if p.Cwd == "" {
-		return false, nil
+		return nil, nil
 	}
 	main, err := repo.Main(p.Cwd)
 	if err != nil {
-		return false, nil
+		return nil, nil
 	}
 	run, err := db.Run(main)
 	if err != nil || run == 0 {
-		return false, err
+		return nil, err
 	}
-	return true, db.Event(store.Event{Time: now, Driver: driver, Run: run, Name: p.Event + p.EventCamel,
-		Session: p.Session + p.Conversation, Journal: p.Journal + p.JournalCamel, Cwd: p.Cwd, Payload: data})
+	e := store.Event{Time: now, Driver: driver, Run: run, Name: p.Event + p.EventCamel,
+		Session: p.Session + p.Conversation, Journal: p.Journal + p.JournalCamel, Cwd: p.Cwd, Payload: data}
+	return &e, db.Event(e)
 }
 
 func Caller() (driver, session string) {

@@ -92,13 +92,15 @@ func TestLoadRejectsInvalidSettings(t *testing.T) {
 	write(t, filepath.Join(repo, settings.FileName), `
 roles:
   architect: {models: [opus high], command: "both"}
-  developer: {helpers: [ghost]}
+  developer: {helpers: [ghost], harness: codex}
   lead: {}
 pipeline:
   development: [developer]
   standup: [lead]
   qa: [qa, tester]
 review-rounds: 0
+limits:
+  claude: {seven_day: 120}
 tools:
   t: {for: [nobody], check: x}
 `)
@@ -114,6 +116,8 @@ tools:
 		"roles.lead needs models or command",
 		`for "nobody"`,
 		"review-rounds is at least 1",
+		"roles.developer.harness is for a command role",
+		"limits.claude.seven_day is a percent of the window",
 	} {
 		assert.Contains(t, err.Error(), want)
 	}
@@ -190,4 +194,29 @@ roles:
 	assert.Equal(t, []string{"haiku"}, s.Roles["runner"].Models)
 	assert.Equal(t, []string{"sonnet high"}, s.Roles["summarizer"].Models)
 	assert.NotContains(t, s.Roles, "unused")
+}
+
+func TestTheTasksOverrideGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\nlimits: {claude: {seven_day: 95}}\n")
+
+	s, err := settings.Load(configDir, repo,
+		settings.Override{Scope: "run", Patch: []byte(`{"pipeline": {"design-review": []}, "limits": {"claude": {"five_hour": 90}}}`)},
+		settings.Override{Scope: "task T-1", Patch: []byte(`{"roles": {"architect": {"models": ["opus high"]}}, "limits": {"claude": {"seven_day": 80}}}`)})
+
+	require.NoError(t, err)
+	assert.Empty(t, s.Pipeline["design-review"])
+	assert.Equal(t, []string{"opus high"}, s.Roles["architect"].Models)
+	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
+	assert.Contains(t, s.Overrides, "run")
+	assert.Contains(t, s.Overrides, "task T-1")
+}
+
+func TestOverridesComeOnlyFromLgtmSet(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\noverrides: {run: {}}\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	require.ErrorContains(t, err, "overrides is derived")
 }

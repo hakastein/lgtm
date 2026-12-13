@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 	"mvdan.cc/sh/v3/interp"
@@ -37,7 +41,7 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(configCmd(), checkCmd(), taskCmd(), advanceCmd(), statusCmd(), hookCmd(), ingestCmd(), reportCmd())
+	root.AddCommand(configCmd(), setCmd(), checkCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -45,12 +49,30 @@ func main() {
 }
 
 func configCmd() *cobra.Command {
-	return &cobra.Command{
+	var task string
+	c := &cobra.Command{
 		Use:   "config",
-		Short: "Print the merged settings as YAML",
+		Short: "Print the merged settings as YAML, with the run's overrides and the task's",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, err := load()
+			main, err := mainRepo()
+			if err != nil {
+				return err
+			}
+			db, err := openDB()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			run, err := db.Run(main)
+			if err != nil {
+				return err
+			}
+			overrides, err := overridesOf(db, run, task)
+			if err != nil {
+				return err
+			}
+			s, err := load(overrides...)
 			if err != nil {
 				return err
 			}
@@ -59,6 +81,107 @@ func configCmd() *cobra.Command {
 			return enc.Encode(s)
 		},
 	}
+	c.Flags().StringVar(&task, "task", "", "add the overrides of this task")
+	return c
+}
+
+func setCmd() *cobra.Command {
+	var task string
+	var reset bool
+	c := &cobra.Command{
+		Use:   "set",
+		Short: "Override the settings for the run, or for one task, by a YAML patch on stdin; print the override",
+		Long: "The patch merges into the override set before it as a JSON Merge Patch: maps merge key by key, a list or a value replaces, null removes a key.\n" +
+			"The run's override goes over the settings files, a task's over the run's. --reset removes the override.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			db, run, _, err := startRun()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			var patch []byte
+			if !reset {
+				doc := map[string]any{}
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				if err := yaml.Unmarshal(data, &doc); err != nil {
+					return fmt.Errorf("the patch: %w", err)
+				}
+				if patch, err = json.Marshal(doc); err != nil {
+					return err
+				}
+				before, err := db.Override(run, task)
+				if err != nil {
+					return err
+				}
+				if before != nil {
+					if patch, err = jsonpatch.MergeMergePatches(before, patch); err != nil {
+						return err
+					}
+				}
+			}
+			overrides, err := overridesOf(db, run, "")
+			if err != nil {
+				return err
+			}
+			if task == "" {
+				overrides = nil
+			}
+			if patch != nil {
+				overrides = append(overrides, settings.Override{Scope: scopeOf(task), Patch: patch})
+			}
+			if _, err := load(overrides...); err != nil {
+				return err
+			}
+			if err := db.SetOverride(run, task, patch); err != nil {
+				return err
+			}
+			if patch == nil {
+				return nil
+			}
+			var doc any
+			if err := json.Unmarshal(patch, &doc); err != nil {
+				return err
+			}
+			enc := yaml.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent(2)
+			return enc.Encode(doc)
+		},
+	}
+	c.Flags().StringVar(&task, "task", "", "override for this task only")
+	c.Flags().BoolVar(&reset, "reset", false, "remove the override")
+	return c
+}
+
+func scopeOf(task string) string {
+	if task == "" {
+		return "run"
+	}
+	return "task " + task
+}
+
+func overridesOf(db *store.DB, run int64, task string) ([]settings.Override, error) {
+	var out []settings.Override
+	if run == 0 {
+		return nil, nil
+	}
+	scopes := []string{""}
+	if task != "" {
+		scopes = append(scopes, task)
+	}
+	for _, scope := range scopes {
+		patch, err := db.Override(run, scope)
+		if err != nil {
+			return nil, err
+		}
+		if patch != nil {
+			out = append(out, settings.Override{Scope: scopeOf(scope), Patch: patch})
+		}
+	}
+	return out, nil
 }
 
 // report is what the orchestrator needs to know about a task at its step.
@@ -72,6 +195,8 @@ type taskReport struct {
 	Roles        map[string]settings.Role `yaml:"roles,omitempty"`
 	// Helpers are the roles the step's roles hand parts of their work to.
 	Helpers map[string]settings.Role `yaml:"helpers,omitempty"`
+	Limits  []string                 `yaml:"limits,omitempty"`
+	Held    map[string]string        `yaml:"held,omitempty"`
 }
 
 var outcomesOf = map[string]string{
@@ -85,9 +210,12 @@ var outcomesOf = map[string]string{
 	pipeline.Gate:         "pass, fix, change",
 }
 
-func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string) error {
+func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, From: task.From,
 		Outcomes: outcomesOf[task.Step], Orchestrator: s.Orchestrator}
+	for _, reading := range readings {
+		r.Limits = append(r.Limits, reading.String())
+	}
 	if names := s.Pipeline[task.Step]; len(names) > 0 {
 		r.Roles = map[string]settings.Role{}
 		for _, name := range names {
@@ -106,9 +234,30 @@ func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.S
 			queue = append(queue, name)
 		}
 	}
+	orchestrator, _ := usage.Caller()
+	for name, role := range mergedRoles(r.Roles, r.Helpers) {
+		harness := orchestrator
+		if role.Command != "" {
+			harness = role.Harness
+		}
+		if held := usage.Held(readings, harness); held != "" {
+			if r.Held == nil {
+				r.Held = map[string]string{}
+			}
+			r.Held[name] = held
+		}
+	}
 	enc := yaml.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent(2)
 	return enc.Encode(r)
+}
+
+func mergedRoles(groups ...map[string]settings.Role) map[string]settings.Role {
+	out := map[string]settings.Role{}
+	for _, g := range groups {
+		maps.Copy(out, g)
+	}
+	return out
 }
 
 func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
@@ -125,7 +274,7 @@ func taskCmd() *cobra.Command {
 		Short: "Print the step a task stands at and the roles to launch; a new task enters its first step",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := openRun()
+			r, err := openRun(args[0])
 			if err != nil {
 				return err
 			}
@@ -140,7 +289,11 @@ func taskCmd() *cobra.Command {
 			if err := r.call("task", args[0]); err != nil {
 				return err
 			}
-			return printTask(cmd, args[0], task, r.settings, r.repo)
+			readings, err := usage.Readings(r.db, r.settings)
+			if err != nil {
+				return err
+			}
+			return printTask(cmd, args[0], task, r.settings, r.repo, readings)
 		},
 	}
 }
@@ -152,7 +305,7 @@ func advanceCmd() *cobra.Command {
 		Long:  "Outcomes: pass — the step is finished; fix — review or qa found something for the developer; change — the design has to change.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := openRun()
+			r, err := openRun(args[0])
 			if err != nil {
 				return err
 			}
@@ -173,7 +326,11 @@ func advanceCmd() *cobra.Command {
 			if err := usage.Ingest(r.db, true); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "usage not read:", err)
 			}
-			return printTask(cmd, args[0], task, r.settings, r.repo)
+			readings, err := usage.Readings(r.db, r.settings)
+			if err != nil {
+				return err
+			}
+			return printTask(cmd, args[0], task, r.settings, r.repo, readings)
 		},
 	}
 }
@@ -184,7 +341,7 @@ func statusCmd() *cobra.Command {
 		Short: "Print the step of every task of the run",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := openRun()
+			r, err := openRun("")
 			if err != nil {
 				return err
 			}
@@ -214,17 +371,23 @@ type run struct {
 	state    *pipeline.State
 }
 
-func openRun() (*run, error) {
+func openRun(task string) (*run, error) {
 	root, git, err := repoRoot()
-	if err != nil {
-		return nil, err
-	}
-	s, err := load()
 	if err != nil {
 		return nil, err
 	}
 	db, id, _, err := startRun()
 	if err != nil {
+		return nil, err
+	}
+	overrides, err := overridesOf(db, id, task)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s, err := load(overrides...)
+	if err != nil {
+		db.Close()
 		return nil, err
 	}
 	st, err := db.State(id)
@@ -287,38 +450,161 @@ func hookCmd() *cobra.Command {
 		Long:  "Drivers: claude, codex, antigravity. A session in a directory without an lgtm run is not recorded.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := hook(args[0], cmd.InOrStdin()); err != nil {
+			warning, err := hook(args[0], cmd.InOrStdin())
+			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "lgtm hook:", err)
 			}
-			return nil
+			if warning == "" {
+				return nil
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+				"hookEventName": promptEvent, "additionalContext": warning}})
 		},
 	}
 }
 
-func hook(driver string, stdin io.Reader) error {
+const promptEvent = "UserPromptSubmit"
+
+func hook(driver string, stdin io.Reader) (string, error) {
 	payload, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	if err != nil {
-		return err
+		return "", err
 	}
 	db, err := openDB()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer db.Close()
-	recorded, err := usage.Hook(db, driver, payload, time.Now())
-	if err != nil || !recorded {
-		return err
+	e, err := usage.Hook(db, driver, payload, time.Now())
+	if err != nil || e == nil {
+		return "", err
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return err
+		return "", err
 	}
-	ingest := exec.Command(self, "ingest")
-	detach(ingest)
-	if err := ingest.Start(); err != nil {
-		return err
+	for _, args := range [][]string{{"ingest"}, {"refresh", strconv.FormatInt(e.Run, 10)}} {
+		background := exec.Command(self, args...)
+		detach(background)
+		if err := background.Start(); err != nil {
+			return "", err
+		}
+		if err := background.Process.Release(); err != nil {
+			return "", err
+		}
 	}
-	return ingest.Process.Release()
+	if e.Name != promptEvent {
+		return "", nil
+	}
+	if orchestrator, err := db.Caller(e.Run, e.Driver, e.Session); err != nil || !orchestrator {
+		return "", err
+	}
+	s, err := runSettings(db, e.Run, "")
+	if err != nil {
+		return "", err
+	}
+	readings, err := usage.Readings(db, s)
+	if err != nil {
+		return "", err
+	}
+	return usage.Warning(readings), nil
+}
+
+func runSettings(db *store.DB, run int64, task string) (*settings.Settings, error) {
+	repo, err := db.RunRepo(run)
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := overridesOf(db, run, task)
+	if err != nil {
+		return nil, err
+	}
+	return loadAt(repo, overrides...)
+}
+
+func harnesses(db *store.DB, run int64) ([]string, error) {
+	tasks, err := db.OverriddenTasks(run)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, task := range append([]string{""}, tasks...) {
+		s, err := runSettings(db, run, task)
+		if err != nil {
+			return nil, err
+		}
+		for harness := range s.Limits {
+			seen[harness] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+const limitsMaxAge = time.Minute
+
+func refreshCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "refresh <run>",
+		Short:  "Read the subscription windows of the harnesses a run limits, once a minute at most",
+		Args:   cobra.ExactArgs(1),
+		Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			run, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return err
+			}
+			db, err := openDB()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			hs, err := harnesses(db, run)
+			if err != nil {
+				return err
+			}
+			return usage.Refresh(db, hs, time.Now(), limitsMaxAge, false)
+		},
+	}
+}
+
+func limitsCmd() *cobra.Command {
+	var task string
+	c := &cobra.Command{
+		Use:   "limits",
+		Short: "Print the subscription windows the settings limit, read at most a minute ago",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r, err := openRun(task)
+			if err != nil {
+				return err
+			}
+			defer r.db.Close()
+			hs, err := harnesses(r.db, r.id)
+			if err != nil {
+				return err
+			}
+			if err := usage.Refresh(r.db, hs, time.Now(), limitsMaxAge, true); err != nil {
+				return err
+			}
+			readings, err := usage.Readings(r.db, r.settings)
+			if err != nil {
+				return err
+			}
+			for _, reading := range readings {
+				mark := "ok   "
+				switch {
+				case reading.Unread != "", reading.Reached():
+					mark = "STOP "
+				case reading.Near():
+					mark = "NEAR "
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), mark, reading)
+			}
+			return nil
+		},
+	}
+	c.Flags().StringVar(&task, "task", "", "with the overrides of this task")
+	return c
 }
 
 func ingestCmd() *cobra.Command {
@@ -446,6 +732,21 @@ func checkCmd() *cobra.Command {
 					failures = append(failures, h.Line)
 				}
 			}
+			if err := usage.Refresh(db, slices.Sorted(maps.Keys(s.Limits)), time.Now(), 0, true); err != nil {
+				return err
+			}
+			readings, err := usage.Readings(db, s)
+			if err != nil {
+				return err
+			}
+			for _, reading := range readings {
+				if reading.Unread != "" {
+					failures = append(failures, reading.String())
+					fmt.Fprintf(out, "FAIL  limits: %s\n", reading)
+					continue
+				}
+				fmt.Fprintf(out, "ok    limits: %s\n", reading)
+			}
 			if len(failures) > 0 {
 				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
 			}
@@ -455,23 +756,43 @@ func checkCmd() *cobra.Command {
 	}
 }
 
-func load() (*settings.Settings, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return nil, err
-	}
+func load(overrides ...settings.Override) (*settings.Settings, error) {
 	root, _, err := repoRoot()
 	if err != nil {
 		return nil, err
 	}
-	s, err := settings.Load(configDir, root)
+	return loadAt(root, overrides...)
+}
+
+func loadAt(root string, overrides ...settings.Override) (*settings.Settings, error) {
+	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return nil, err
 	}
-	for _, driver := range s.Hooks {
-		if !slices.Contains(usage.Drivers(), driver) {
-			return nil, fmt.Errorf("settings:\n  hooks: %s is not one of %v", driver, usage.Drivers())
+	s, err := settings.Load(configDir, root, overrides...)
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	harness := func(where, name string) {
+		if !slices.Contains(usage.Drivers(), name) {
+			problems = append(problems, fmt.Sprintf("%s: %s is not one of %v", where, name, usage.Drivers()))
 		}
+	}
+	for _, driver := range s.Hooks {
+		harness("hooks", driver)
+	}
+	for name := range s.Limits {
+		harness("limits", name)
+	}
+	for name, role := range s.Roles {
+		if role.Harness != "" {
+			harness("roles."+name+".harness", role.Harness)
+		}
+	}
+	if len(problems) > 0 {
+		slices.Sort(problems)
+		return nil, errors.New("settings:\n  " + strings.Join(problems, "\n  "))
 	}
 	return s, nil
 }

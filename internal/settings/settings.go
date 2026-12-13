@@ -45,10 +45,17 @@ type Settings struct {
 	// ReviewRounds is how many review rounds a task gets before the owner decides.
 	ReviewRounds int `json:"review-rounds" yaml:"review-rounds"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
-	Prices string   `json:"prices" yaml:"prices"`
-	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
+	Prices string                        `json:"prices" yaml:"prices"`
+	Hooks  []string                      `json:"hooks,omitempty" yaml:"hooks,omitempty"`
+	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty"`
 	// Overridden lists the repository's entries the local file replaces or removes.
-	Overridden []string `json:"overridden,omitempty" yaml:"overridden,omitempty"`
+	Overridden []string       `json:"overridden,omitempty" yaml:"overridden,omitempty"`
+	Overrides  map[string]any `json:"overrides,omitempty" yaml:"overrides,omitempty"`
+}
+
+type Override struct {
+	Scope string
+	Patch []byte
 }
 
 // Role is performed by a child agent on Models, or by Command.
@@ -57,6 +64,7 @@ type Role struct {
 	Assignment string   `json:"assignment,omitempty" yaml:"assignment,omitempty"`
 	Models     []string `json:"models,omitempty" yaml:"models,omitempty"`
 	Command    string   `json:"command,omitempty" yaml:"command,omitempty"`
+	Harness    string   `json:"harness,omitempty" yaml:"harness,omitempty"`
 	Skills     []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	// Helpers are roles this role hands parts of its work to while it works.
 	Helpers []string `json:"helpers,omitempty" yaml:"helpers,omitempty"`
@@ -89,9 +97,7 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
-// Load merges the defaults and the files that exist, each as a JSON Merge Patch
-// (RFC 7396) over the ones before it, and validates the result.
-func Load(configDir, repo string) (*Settings, error) {
+func Load(configDir, repo string, overrides ...Override) (*Settings, error) {
 	base := map[string]any{}
 	if err := yaml.Unmarshal(defaults, &base); err != nil {
 		return nil, fmt.Errorf("defaults: %w", err)
@@ -128,6 +134,17 @@ func Load(configDir, repo string) (*Settings, error) {
 	if !found {
 		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
 	}
+	scopes := map[string]any{}
+	for _, o := range overrides {
+		var doc any
+		if err := json.Unmarshal(o.Patch, &doc); err != nil {
+			return nil, fmt.Errorf("overrides of %s: %w", o.Scope, err)
+		}
+		scopes[o.Scope] = doc
+		if merged, err = jsonpatch.MergePatch(merged, o.Patch); err != nil {
+			return nil, fmt.Errorf("overrides of %s: %w", o.Scope, err)
+		}
+	}
 
 	var s Settings
 	dec := json.NewDecoder(bytes.NewReader(merged))
@@ -135,10 +152,16 @@ func Load(configDir, repo string) (*Settings, error) {
 	if err := dec.Decode(&s); err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
 	}
+	if s.Overrides != nil {
+		return nil, errors.New("settings:\n  overrides is derived: lgtm set writes them")
+	}
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
 	s.Overridden = overridden(repoDoc, localDoc)
+	if len(scopes) > 0 {
+		s.Overrides = scopes
+	}
 	return &s, nil
 }
 
@@ -208,6 +231,9 @@ func (s *Settings) validate() error {
 		if len(role.Tools) > 0 {
 			add("roles.%s.tools is derived: name the role in tools.<tool>.for", name)
 		}
+		if role.Harness != "" && role.Command == "" {
+			add("roles.%s.harness is for a command role; a role with models runs in the orchestrator's harness", name)
+		}
 		if role.Command != "" && len(role.Models) > 0 {
 			add("roles.%s has both models and command", name)
 			continue
@@ -240,6 +266,13 @@ func (s *Settings) validate() error {
 	}
 	if len(s.Orchestrator.Tools) > 0 {
 		add("orchestrator.tools is derived: name orchestrator in tools.<tool>.for")
+	}
+	for harness, windows := range s.Limits {
+		for window, percent := range windows {
+			if percent <= 0 || percent > 100 {
+				add("limits.%s.%s is a percent of the window, above 0 and at most 100", harness, window)
+			}
+		}
 	}
 	if s.ReviewRounds < 1 {
 		add("review-rounds is at least 1")

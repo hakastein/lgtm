@@ -11,10 +11,12 @@
 Each file is a JSON Merge Patch (RFC 7396) over the ones before it, and the first over the built-in roles and pipeline: maps merge key by key, a list or a value replaces, `null` removes a key.
 
 - `lgtm config` prints the merged settings, or what is wrong with them. `overridden` names the repository's entries the local file replaces or removes.
-- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and every harness in `hooks` sends `lgtm hook` events whose session journals give requests. It names the run's directory.
+- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, every harness in `hooks` sends `lgtm hook` events whose session journals give requests, and every window `limits` names is read from its harness. It names the run's directory.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database, one run per directory: a repository's main tree, so a linked worktree belongs to the run of its main tree, or outside git the run's directory.
 - Outside git a task goes through design and approval. Development and every step after it work on the task's branch and its diff, so `lgtm task` and `lgtm advance` refuse to enter them and say so; after `git init` in the run's directory the task goes on.
+- `lgtm set [--task <ID>]` overrides the settings for the run, or for one task, by a YAML patch on stdin, kept in the database: the run's override goes over the files, a task's over the run's. `lgtm config --task <ID>` and `lgtm task <ID>` show the settings with them, `--reset` removes one.
 - `lgtm hook <driver>` records a hook event of a harness session in a directory with a run; `lgtm report` reads the sessions' journals into the same database.
+- `lgtm limits` prints the subscription windows `limits` names against their limits. The hooks read the windows from the harnesses themselves, at most once a minute.
 
 | File | Linux | macOS | Windows |
 |---|---|---|---|
@@ -36,11 +38,13 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `roles.<name>.assignment` | what tells this role apart from others sharing its file: a reviewer's pass, security's assessment or check |
 | `roles.<name>.models` | the role is a child agent of the orchestrator's harness; each entry is a model as the harness names it, one run on each. Without it the role takes the top-level `models` |
 | `roles.<name>.command` | the role is a command — a review tool, another harness's CLI — and its output is the role's answer. `{brief}`, `{task}`, `{design}`, `{diff}` are file paths, `{worktree}` the task's working tree, `{target}` the target branch |
+| `roles.<name>.harness` | the harness a command role runs in, by the drivers of `lgtm hook --help`: its subscription is the one the role spends. A role with `models` spends the orchestrator's |
 | `roles.<name>.skills` | skills the agent loads before starting |
 | `roles.<name>.helpers` | roles this role hands parts of its work to while it works, as a list; a helper needs no seat in `pipeline`. Built in: the `developer`'s helper is the `writer` |
 | `tools.<name>` | a tool mandatory for the roles in `for` (roles, `orchestrator`, or `all` for every agent role); `check` is a shell command that exits 0 when the tool is ready, run by the POSIX shell built into `lgtm` the same way on every system, Windows included; `skill` is the skill that teaches it. `lgtm config` lists each role's tools under the role and adds their skills to the role's |
 | `orchestrator.skills` | skills the orchestrator loads: how the owner wants the run led — branches, limits, what goes into the tracker |
 | `hooks` | the harnesses that send `lgtm hook` events, by the drivers of `lgtm hook --help`; `lgtm report` counts only their sessions, and `lgtm check` checks their events |
+| `limits.<harness>.<window>` | the percent of a subscription window at which roles on the harness stop: `lgtm task` and `lgtm advance` print them under `held` until the window resets. From 10 percent below, the orchestrator's prompt hook tells it of the window. Windows: `five_hour`, `seven_day`, and what `lgtm limits` names |
 | `review-rounds` | how many review rounds a task gets before the owner decides; 2 unless set |
 | `prices` | the LiteLLM price list the report prices requests by: an `https` URL, downloaded at most once a day into the user's cache directory, or a file. LiteLLM's own list unless set |
 | `description` | on any role or tool: what it is for, in its author's words |

@@ -32,12 +32,15 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 | Command | When | Prints |
 |---|---|---|
 | `lgtm check` | at the start of the run | whether the pipeline can start, and the run's directory. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
-| `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills, the outcomes the step takes |
+| `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills, the outcomes the step takes, the subscription windows against their limits, the roles `held` by a window at its limit |
 | `lgtm advance <ID> <outcome>` | when a step is finished | the step the task enters, in the same form |
 | `lgtm status` | after context compaction | the step of every task |
+| `lgtm set [--task <ID>]` | when the owner changes steps, models or limits for the run or for one task: a YAML patch of the settings on stdin | the override |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
 
 Load the skills `lgtm task` and `lgtm advance` print under `orchestrator` before you act on a step. Do the step `lgtm` printed and no other.
+
+A role under `held` waits for its window to reset; launch the step's other roles. Every role of the step held: H4 with the windows and when they reset. A prompt that brings `lgtm`'s note of windows near their limits: bring the work in progress to a point where it can wait.
 
 ## Run directory
 
@@ -63,8 +66,9 @@ Find the repository, the target branch, the check commands, the queue's tasks an
 - **Owner-only** — actions only the owner performs: keys, devices, deploys.
 - **Parallel** — how many tasks are in development at once.
 - **Landing** — a commit on the target branch, or a pull request per task.
+- **Overrides** — the steps, models and limits this run, or one of its tasks, takes apart from the settings.
 
-Write the answers to `interview.md`. Then start the role at `design`: doctrine, the first task's design, the queue audit.
+Write the answers to `interview.md`, the **Overrides** to `lgtm set`. Then start the role at `design`: doctrine, the first task's design, the queue audit.
 
 ## Task
 

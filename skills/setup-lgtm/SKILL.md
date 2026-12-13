@@ -42,9 +42,8 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose a complete pipeline for this repository from what step 3 found and what lgtm provides. Show the owner:
+Propose a complete pipeline for this repository from what step 3 found and what lgtm provides, naming only the items the proposal uses or asks about. Show the owner:
 
-- the inventory whole: every harness with its models, every skill, every tool, the repository's CI and workflow, and the relevant rules from memory and instructions;
 - the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
 - proposed roles or skills that neither the owner nor lgtm has yet, for rules and recurring issues recorded in memory or instructions: agents ignore memory easily, so rules that must hold belong in a role, a role's skill, or a mandatory tool check;
 - the hooks (optional): what they give — the report of time, tokens and cost by task, role and model, and whether the orchestrator called `lgtm`; what they cost — a command on every prompt and every turn end of every session of the harness. For each harness, the file and the events they go in, and its driver in `hooks`.

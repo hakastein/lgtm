@@ -123,12 +123,12 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 
 	recorded, err := usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main, "cwd": repo})), t0)
 	require.NoError(t, err)
-	assert.True(t, recorded)
+	assert.NotNil(t, recorded)
 	elsewhere := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(elsewhere, ".git"), 0o755))
 	recorded, err = usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x.jsonl", "cwd": elsewhere})), t0)
 	require.NoError(t, err)
-	assert.False(t, recorded, "a session outside every run is not recorded")
+	assert.Nil(t, recorded, "a session outside every run is not recorded")
 	require.NoError(t, db.Call(run, t0, "task", "T-1", "claude", "orch"))
 	require.NoError(t, usage.Ingest(db, true))
 

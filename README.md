@@ -24,6 +24,7 @@ task ────▶ design ──▶ design-review ──▶ approval ──▶
 - **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
 - **The step lives outside the context.** `lgtm` keeps where every task stands, so context compaction loses nothing.
+- **A run stops before your subscriptions run out.** `lgtm` reads the windows of each harness's subscription; the orchestrator hears of a window nearing your limit, and at the limit the roles on that harness wait for it to reset.
 - **You see what a run cost.** Hooks in your harnesses name every session; `lgtm report` reads their journals and adds up time, tokens with cache, and cost at API prices by task, role and model, next to the time each task waited for you.
 
 Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).
@@ -80,6 +81,8 @@ Three files, each a patch over the one before it:
 | `<repo>/lgtm.yaml` | what the team agreed for this repository; in git |
 | `<repo>/lgtm.local.yaml` | where you depart from the team here; out of git |
 
+`lgtm check` and `lgtm task <id>` take the same settings on the command line, `--set limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keep them for the run or the task.
+
 ```yaml
 skill-dirs: [~/.claude/skills, .claude/skills]
 models: [sonnet high]
@@ -98,8 +101,12 @@ roles:
     models: [opus high, sonnet high]    # one run on each
   reviewer-task:
     command: codex exec "Follow the brief at {brief}"   # a role can be a command
+    harness: codex                      # whose subscription it spends
   reviewer-comments:                    # a role of your own
     file: docs/agents/reviewing-comments.md
+
+limits:
+  claude: {five_hour: 90, seven_day: 95}  # percent of a window at which its roles stop
 
 tools:
   gh:
@@ -140,9 +147,10 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Command | Does |
 |---|---|
-| `lgtm check` | tells whether the pipeline can start: role files, skills, command roles' programs, tool checks, hook events of the harnesses in `hooks` |
-| `lgtm config` | prints the merged settings, or what is wrong with them |
-| `lgtm task <id>` | prints the step a task stands at and the roles to launch |
+| `lgtm check` | tells whether the pipeline can start: role files, skills, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
+| `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's settings |
+| `lgtm limits` | prints the subscription windows `limits` names against their limits |
+| `lgtm task <id>` | prints the step a task stands at and the roles to launch; `-f` and `--set` give settings for the task |
 | `lgtm advance <id> <outcome>` | moves a task: `pass`, `fix` or `change` |
 | `lgtm status` | prints the step of every task |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |

@@ -16,7 +16,11 @@ import (
 	"sort"
 	"strings"
 
-	jsonpatch "github.com/evanphx/json-patch/v5"
+	kyaml "github.com/knadh/koanf/parsers/yaml"
+	"github.com/knadh/koanf/providers/confmap"
+	"github.com/knadh/koanf/providers/file"
+	"github.com/knadh/koanf/providers/rawbytes"
+	"github.com/knadh/koanf/v2"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -47,8 +51,20 @@ type Settings struct {
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
 	Prices string   `json:"prices" yaml:"prices"`
 	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
-	// Overridden lists the repository's entries the local file replaces or removes.
-	Overridden []string `json:"overridden,omitempty" yaml:"overridden,omitempty"`
+	// Limits maps a harness to its subscription windows, and each window to the percent of it at which roles on
+	// the harness stop. Window names are the harness's own, such as five_hour and seven_day.
+	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty"`
+	// Sources maps each setting that does not come from the built-in defaults, by its dotted path, to the layer
+	// that set it last: a settings file, "run" or "task <ID>". Load derives it; no layer sets it.
+	Sources map[string]string `json:"sources,omitempty" yaml:"sources,omitempty"`
+}
+
+// Layer is a document of settings given outside the settings files: the values of a run or of a task.
+type Layer struct {
+	// Source names the layer in Settings.Sources: "run" or "task <ID>".
+	Source string
+	// Doc is the layer's settings as YAML or JSON.
+	Doc []byte
 }
 
 // Role is performed by a child agent on Models, or by Command.
@@ -57,7 +73,10 @@ type Role struct {
 	Assignment string   `json:"assignment,omitempty" yaml:"assignment,omitempty"`
 	Models     []string `json:"models,omitempty" yaml:"models,omitempty"`
 	Command    string   `json:"command,omitempty" yaml:"command,omitempty"`
-	Skills     []string `json:"skills,omitempty" yaml:"skills,omitempty"`
+	// Harness is the harness a command role runs in, by its driver name; its subscription is the one the role
+	// spends. A role with Models runs in the orchestrator's harness and leaves it empty.
+	Harness string   `json:"harness,omitempty" yaml:"harness,omitempty"`
+	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	// Helpers are roles this role hands parts of its work to while it works.
 	Helpers []string `json:"helpers,omitempty" yaml:"helpers,omitempty"`
 	// Tools is derived: the tools whose For names this role or all.
@@ -89,21 +108,34 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
-// Load merges the defaults and the files that exist, each as a JSON Merge Patch
-// (RFC 7396) over the ones before it, and validates the result.
-func Load(configDir, repo string) (*Settings, error) {
-	base := map[string]any{}
-	if err := yaml.Unmarshal(defaults, &base); err != nil {
+// Load reads the settings of the repository repo with the personal settings under configDir.
+//
+// It merges the built-in defaults, each settings file that exists in the order of Paths, then each layer in order:
+// maps merge key by key, a list or a value replaces the one before it, and null removes the key. Load fails when no settings file exists,
+// when a file or a layer does not parse or names a key the settings do not have, or when the merged settings are
+// invalid; the error lists every problem found.
+func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
+	merged := koanf.New(".")
+	if err := merged.Load(rawbytes.Provider(defaults), kyaml.Parser()); err != nil {
 		return nil, fmt.Errorf("defaults: %w", err)
 	}
-	merged, err := json.Marshal(base)
-	if err != nil {
-		return nil, fmt.Errorf("defaults: %w", err)
+	sources := map[string]string{}
+	add := func(source string, doc []byte) error {
+		layer := koanf.New(".")
+		if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
+			return fmt.Errorf("%s: %w", source, err)
+		}
+		if layer.Exists("sources") {
+			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
+		}
+		for _, key := range layer.Keys() {
+			sources[key] = source
+		}
+		return merged.Merge(layer)
 	}
-	var repoDoc, localDoc map[string]any
 	found := false
-	for i, path := range Paths(configDir, repo) {
-		doc, err := readYAML(path)
+	for _, path := range Paths(configDir, repo) {
+		doc, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -111,26 +143,25 @@ func Load(configDir, repo string) (*Settings, error) {
 			return nil, err
 		}
 		found = true
-		switch i {
-		case 1:
-			repoDoc = doc
-		case 2:
-			localDoc = doc
-		}
-		patch, err := json.Marshal(doc)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		if merged, err = jsonpatch.MergePatch(merged, patch); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+		if err := add(path, doc); err != nil {
+			return nil, err
 		}
 	}
 	if !found {
 		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
 	}
+	for _, l := range layers {
+		if err := add(l.Source, l.Doc); err != nil {
+			return nil, err
+		}
+	}
 
+	data, err := json.Marshal(withoutNulls(merged.Raw()))
+	if err != nil {
+		return nil, fmt.Errorf("settings: %w", err)
+	}
 	var s Settings
-	dec := json.NewDecoder(bytes.NewReader(merged))
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
@@ -138,39 +169,56 @@ func Load(configDir, repo string) (*Settings, error) {
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
-	s.Overridden = overridden(repoDoc, localDoc)
+	if len(sources) > 0 {
+		s.Sources = sources
+	}
 	return &s, nil
 }
 
-func readYAML(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+// A null in a layer removes the key from the layers before it.
+func withoutNulls(m map[string]any) map[string]any {
+	for key, value := range m {
+		switch v := value.(type) {
+		case nil:
+			delete(m, key)
+		case map[string]any:
+			withoutNulls(v)
+		}
 	}
-	doc := map[string]any{}
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return doc, nil
+	return m
 }
 
-// overridden names the section.entry pairs present in both documents.
-func overridden(repo, local map[string]any) []string {
-	var out []string
-	for section, entries := range local {
-		localEntries, ok := entries.(map[string]any)
-		if !ok {
-			continue
-		}
-		repoEntries, _ := repo[section].(map[string]any)
-		for name := range localEntries {
-			if _, ok := repoEntries[name]; ok {
-				out = append(out, section+"."+name)
-			}
+// Values merges, over the values in base, the settings files and the key=value pairs, in that order, and returns the
+// result as JSON. A key is a dotted path of the settings, such as limits.claude.seven_day; a value is read as YAML, so
+// [a, b] is a list and 80 a number. An empty base starts from no values.
+func Values(base []byte, files, pairs []string) ([]byte, error) {
+	merged := koanf.New(".")
+	if len(base) > 0 {
+		if err := merged.Load(rawbytes.Provider(base), kyaml.Parser()); err != nil {
+			return nil, fmt.Errorf("values: %w", err)
 		}
 	}
-	sort.Strings(out)
-	return out
+	for _, path := range files {
+		if err := merged.Load(file.Provider(path), kyaml.Parser()); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	set := map[string]any{}
+	for _, pair := range pairs {
+		key, text, ok := strings.Cut(pair, "=")
+		if !ok || key == "" {
+			return nil, fmt.Errorf("--set %s: want key=value", pair)
+		}
+		var value any
+		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
+			return nil, fmt.Errorf("--set %s: %w", pair, err)
+		}
+		set[key] = value
+	}
+	if err := merged.Load(confmap.Provider(set, "."), nil); err != nil {
+		return nil, err
+	}
+	return json.Marshal(merged.Raw())
 }
 
 func (s *Settings) validate() error {
@@ -208,6 +256,9 @@ func (s *Settings) validate() error {
 		if len(role.Tools) > 0 {
 			add("roles.%s.tools is derived: name the role in tools.<tool>.for", name)
 		}
+		if role.Harness != "" && role.Command == "" {
+			add("roles.%s.harness is for a command role; a role with models runs in the orchestrator's harness", name)
+		}
 		if role.Command != "" && len(role.Models) > 0 {
 			add("roles.%s has both models and command", name)
 			continue
@@ -240,6 +291,13 @@ func (s *Settings) validate() error {
 	}
 	if len(s.Orchestrator.Tools) > 0 {
 		add("orchestrator.tools is derived: name orchestrator in tools.<tool>.for")
+	}
+	for harness, windows := range s.Limits {
+		for window, percent := range windows {
+			if percent <= 0 || percent > 100 {
+				add("limits.%s.%s is a percent of the window, above 0 and at most 100", harness, window)
+			}
+		}
 	}
 	if s.ReviewRounds < 1 {
 		add("review-rounds is at least 1")

@@ -48,7 +48,8 @@ Propose a complete pipeline for this repository from what step 3 found and what 
 - the inventory as bare names, so the owner sees what is missing;
 - the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
 - proposed roles or skills that neither the owner nor lgtm has yet, for rules and recurring issues recorded in memory or instructions: agents ignore memory easily, so rules that must hold belong in a role, a role's skill, or a mandatory tool check;
-- the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.
+- the limits: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles stop;
+- the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.
 
 A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced. The tool that reaches the tracker or the code host goes to the roles that use it, with a skill on how this machine reaches the service: the owner's, or a short new one. Leave built-in pipeline rationale to [PRINCIPLES.md](PRINCIPLES.md).
 

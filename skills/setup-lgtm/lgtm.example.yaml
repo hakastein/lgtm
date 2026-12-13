@@ -4,6 +4,10 @@ review-rounds: 3
 prices: ~/prices/litellm.json
 hooks: [claude, codex]
 
+limits:
+  claude: {five_hour: 90, seven_day: 95}
+  codex: {seven_day: 90}
+
 orchestrator:
   skills: [leading-our-runs]
 
@@ -26,6 +30,7 @@ roles:
     description: two runs find more than one
   reviewer-task:
     command: codex exec "Follow the brief at {brief}"
+    harness: codex
     description: a second model family judges the code
   reviewer-comments:
     file: docs/agents/reviewing-comments.md

@@ -30,9 +30,6 @@ type Machine struct {
 	States  map[string]State `json:"states" yaml:"states"`
 }
 
-// State is a step a task stands at, or, with States, a group of steps: entering it enters its Initial, and its
-// transitions hold for every step inside it that has none of its own for the event. State names are unique in the
-// whole machine.
 type State struct {
 	// Type is "final" for a state a task ends at.
 	Type    string                 `json:"type,omitempty" yaml:"type,omitempty"`
@@ -102,8 +99,7 @@ func (ts Transitions) MarshalYAML() (any, error) {
 	return []Transition(ts), nil
 }
 
-// Edge is a transition as the machine defines it: on an event in a state, to a target. A transition of a group
-// is one Edge whichever of its steps the task takes it from.
+// Edge is a transition as the machine defines it: on an event in a state, to a target.
 type Edge struct {
 	From, Event, To string
 }
@@ -158,27 +154,43 @@ func (ix index) resolve(name string) string {
 	return name
 }
 
-// handler returns the state whose transitions on event a task at step takes: the step, or the nearest group
-// around it.
-func (ix index) handler(step, event string) (string, Transitions) {
-	for name := step; name != ""; name = ix.parent[name] {
-		if ts, ok := ix.all[name].On[event]; ok {
-			return name, ts
-		}
-	}
-	return "", nil
+func (ix index) exit(name string) bool {
+	return ix.all[name].Final() && ix.parent[name] != ""
 }
 
-// Events returns the events a step takes, its groups' included, sorted.
-func (m *Machine) Events(step string) []string {
-	ix := m.index()
-	events := map[string]bool{}
-	for name := step; name != ""; name = ix.parent[name] {
-		for event := range ix.all[name].On {
-			events[event] = true
+type link struct {
+	edge    Edge
+	limited bool
+	skipped []Edge
+}
+
+type path struct {
+	links []link
+	to    string
+}
+
+func (ix index) paths(state, event string) []path {
+	var out []path
+	var skipped []Edge
+	for _, t := range ix.all[state].On[event] {
+		l := link{Edge{state, event, t.Target}, t.Guard != nil, slices.Clone(skipped)}
+		if ix.exit(t.Target) {
+			for _, rest := range ix.paths(ix.parent[t.Target], t.Target) {
+				out = append(out, path{append([]link{l}, rest.links...), rest.to})
+			}
+		} else {
+			out = append(out, path{[]link{l}, ix.resolve(t.Target)})
+		}
+		if t.Guard != nil {
+			skipped = append(skipped, l.edge)
 		}
 	}
-	return slices.Sorted(maps.Keys(events))
+	return out
+}
+
+// Events returns the events a step takes, sorted.
+func (m *Machine) Events(step string) []string {
+	return slices.Sorted(maps.Keys(m.index().all[step].On))
 }
 
 // Branch reports whether the step, or a group around it, works on the task's branch.
@@ -213,79 +225,92 @@ func (m *Machine) Next(step, event string, taken map[Edge]int) (string, error) {
 	if state.Final() {
 		return "", fmt.Errorf("the task ended at %s", step)
 	}
-	from, ts := ix.handler(step, event)
-	if from == "" {
+	if _, ok := state.On[event]; !ok {
 		return "", fmt.Errorf("%s takes %s, not %q", step, strings.Join(m.Events(step), " or "), event)
 	}
-	for _, t := range ts {
-		if t.Guard == nil || taken[Edge{from, event, t.Target}] < t.Guard.Params.Max {
-			return ix.resolve(t.Target), nil
+	from := step
+	for range len(ix.all) + 1 {
+		var next string
+		for _, t := range ix.all[from].On[event] {
+			if t.Guard == nil || taken[Edge{from, event, t.Target}] < t.Guard.Params.Max {
+				next = t.Target
+				break
+			}
 		}
+		if next == "" {
+			return "", fmt.Errorf("%s %s: every limit ran out", from, event)
+		}
+		if !ix.exit(next) {
+			return ix.resolve(next), nil
+		}
+		from, event = ix.parent[next], next
 	}
-	return "", fmt.Errorf("%s %s: every limit ran out", from, event)
+	return "", fmt.Errorf("%s %s: the way out of its groups loops", step, event)
 }
 
-// Edge returns the transition a move took, and false when the machine has none that leads there.
-func (m *Machine) Edge(mv Move) (Edge, bool) {
-	ix := m.index()
-	from, ts := ix.handler(mv.From, mv.Event)
-	for _, t := range ts {
-		if ix.resolve(t.Target) == mv.To {
-			return Edge{from, mv.Event, t.Target}, true
-		}
+// Edges returns the transitions a move took, out of groups included, and false when the machine has no way there.
+func (m *Machine) Edges(mv Move) ([]Edge, bool) {
+	p, ok := m.index().path(mv)
+	if !ok {
+		return nil, false
 	}
-	return Edge{}, false
+	out := make([]Edge, len(p.links))
+	for i, l := range p.links {
+		out[i] = l.edge
+	}
+	return out, true
 }
 
 // RanOut returns the limited edges a move passed over: their limit had run out.
 func (m *Machine) RanOut(mv Move) []Edge {
-	ix := m.index()
-	from, ts := ix.handler(mv.From, mv.Event)
+	p, _ := m.index().path(mv)
 	var out []Edge
-	for _, t := range ts {
-		if ix.resolve(t.Target) == mv.To {
-			break
-		}
-		if t.Guard != nil {
-			out = append(out, Edge{from, mv.Event, t.Target})
-		}
+	for _, l := range p.links {
+		out = append(out, l.skipped...)
 	}
 	return out
 }
 
-// step is a move a task can make between steps, with the transition that makes it.
+func (ix index) path(mv Move) (path, bool) {
+	for _, p := range ix.paths(mv.From, mv.Event) {
+		if p.to == mv.To {
+			return p, true
+		}
+	}
+	return path{}, false
+}
+
 type step struct {
 	From, To string
-	Edge     Edge
-	Limited  bool
+	Edges    []Edge
+	Limited  []Edge
 }
 
 func (ix index) steps(name string) []step {
 	var out []step
-	events := map[string]bool{}
-	for at := name; at != ""; at = ix.parent[at] {
-		for event := range ix.all[at].On {
-			events[event] = true
-		}
-	}
-	for _, event := range slices.Sorted(maps.Keys(events)) {
-		from, ts := ix.handler(name, event)
-		for _, t := range ts {
-			out = append(out, step{name, ix.resolve(t.Target), Edge{from, event, t.Target}, t.Guard != nil})
+	for _, event := range slices.Sorted(maps.Keys(ix.all[name].On)) {
+		for _, p := range ix.paths(name, event) {
+			s := step{From: name, To: p.to}
+			for _, l := range p.links {
+				s.Edges = append(s.Edges, l.edge)
+				if l.limited {
+					s.Limited = append(s.Limited, l.edge)
+				}
+			}
+			out = append(out, s)
 		}
 	}
 	return out
 }
 
-// Order returns the steps a task can stand at, breadth-first from the start, events in sorted order, then any
-// step not reached; final steps come last.
+// Order returns the steps a task can stand at, breadth-first from the start; the ones that end a task come last.
 func (m *Machine) Order() []string {
 	ix := m.index()
 	var order, finals []string
 	seen := map[string]bool{}
 	visit := func(name string) {
 		state, ok := ix.all[name]
-		if !ok || seen[name] || len(state.States) > 0 {
+		if !ok || seen[name] || len(state.States) > 0 || ix.exit(name) {
 			return
 		}
 		seen[name] = true
@@ -307,16 +332,18 @@ func (m *Machine) Order() []string {
 	return append(order, finals...)
 }
 
-// Edges returns every transition the machine defines, by the order of the steps they leave from, then by event.
-func (m *Machine) Edges() []Edge {
+// Transitions returns every transition the machine defines, by the order of the steps that lead to them.
+func (m *Machine) Transitions() []Edge {
 	ix := m.index()
 	var out []Edge
 	seen := map[Edge]bool{}
 	for _, name := range m.Order() {
 		for _, s := range ix.steps(name) {
-			if !seen[s.Edge] {
-				seen[s.Edge] = true
-				out = append(out, s.Edge)
+			for _, e := range s.Edges {
+				if !seen[e] {
+					seen[e] = true
+					out = append(out, e)
+				}
 			}
 		}
 	}
@@ -337,7 +364,7 @@ func (m *Machine) Loops() []Loop {
 // Unlimited returns the cycles that pass no limited edge: the loops a task could run forever.
 func (m *Machine) Unlimited() [][]string {
 	var out [][]string
-	for _, l := range m.loops(func(s step) bool { return !s.Limited }) {
+	for _, l := range m.loops(func(s step) bool { return len(s.Limited) == 0 }) {
 		out = append(out, l.States)
 	}
 	return out
@@ -360,16 +387,12 @@ func (m *Machine) loops(keep func(step) bool) []Loop {
 			if !ok || !keep(s) {
 				continue
 			}
-			var limited []Edge
-			if s.Limited {
-				limited = []Edge{s.Edge}
-			}
 			if s.From == s.To {
-				out = append(out, Loop{States: []string{s.From, s.To}, Limited: limited})
+				out = append(out, Loop{States: []string{s.From, s.To}, Limited: s.Limited})
 				continue
 			}
 			key := [2]string{s.From, s.To}
-			between[key] = append(between[key], limited...)
+			between[key] = append(between[key], s.Limited...)
 			g.SetEdge(g.NewEdge(simple.Node(id[s.From]), simple.Node(to)))
 		}
 	}
@@ -436,22 +459,41 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		}
 		return "pipeline.states." + at
 	}
-	finals := 0
+	ends := 0
 	for _, name := range slices.Sorted(maps.Keys(ix.all)) {
 		state := ix.all[name]
 		at := path(name)
 		switch {
 		case state.Final():
-			finals++
+			if ix.parent[name] == "" {
+				ends++
+			}
 			if len(state.On) > 0 || len(state.States) > 0 || len(state.Meta.Roles) > 0 || state.Meta.By != "" {
 				add("%s is final: it has no transitions or states and nobody works at it", at)
 			}
 		case len(state.States) > 0:
-			if _, ok := state.States[state.Initial]; !ok {
-				add("%s.initial: %q is not one of its states", at, state.Initial)
+			if _, ok := state.States[state.Initial]; !ok || ix.exit(state.Initial) {
+				add("%s.initial: %q is not one of its steps", at, state.Initial)
 			}
 			if len(state.Meta.Roles) > 0 || state.Meta.By != "" {
 				add("%s.meta: a group of states has no roles or by; its steps have them", at)
+			}
+			exits := 0
+			for child, s := range state.States {
+				if s.Final() {
+					exits++
+					if _, ok := state.On[child]; !ok {
+						add("%s.on.%s: the group needs a transition for its final state %s", at, child, child)
+					}
+				}
+			}
+			if exits == 0 {
+				add("%s has no final state: a group is left through its final states", at)
+			}
+			for event := range state.On {
+				if s, ok := state.States[event]; !ok || !s.Final() {
+					add("%s.on.%s: %s is not a final state of the group; a group's transitions are named by them", at, event, event)
+				}
 			}
 		default:
 			if state.Type != "" {
@@ -471,7 +513,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 					add("%s.meta.roles: %s is not in roles", at, role)
 				}
 			}
-			if len(m.Events(name)) == 0 {
+			if len(state.On) == 0 {
 				add("%s has no transitions: a state that ends a task is type: final", at)
 			}
 		}
@@ -480,6 +522,8 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			for i, t := range ts {
 				if _, ok := ix.all[t.Target]; !ok {
 					add("%s.on.%s: %q is not a state", at, event, t.Target)
+				} else if ix.parent[t.Target] != ix.parent[name] {
+					add("%s.on.%s: %s is not in the same group; a group is left through its final states", at, event, t.Target)
 				}
 				switch {
 				case t.Guard == nil && i < len(ts)-1:
@@ -494,8 +538,8 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			}
 		}
 	}
-	if finals == 0 {
-		add("pipeline has no final state")
+	if ends == 0 {
+		add("pipeline has no final state at the top of pipeline.states")
 	}
 	if len(problems) > 0 {
 		return problems
@@ -509,13 +553,13 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			}
 		}
 	}
-	ends := map[string]bool{}
+	finished := map[string]bool{}
 	for changed := true; changed; {
 		changed = false
 		for _, name := range m.Order() {
 			for _, s := range ix.steps(name) {
-				if !ends[name] && (ends[s.To] || ix.all[s.To].Final()) {
-					ends[name], changed = true, true
+				if !finished[name] && (finished[s.To] || ix.all[s.To].Final()) {
+					finished[name], changed = true, true
 				}
 			}
 		}
@@ -524,7 +568,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		if !reached[name] {
 			add("%s is not reached from %s", path(name), m.Initial)
 		}
-		if !ends[name] && !ix.all[name].Final() {
+		if !finished[name] && !ix.all[name].Final() {
 			add("%s reaches no final state", path(name))
 		}
 	}

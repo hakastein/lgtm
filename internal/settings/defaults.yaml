@@ -46,35 +46,48 @@ pipeline:
         approval:
           meta: {by: owner}
           on:
-            APPROVED: dev
+            APPROVED: approved
             CHANGES_REQUESTED:
               - {target: design, guard: {type: limit, params: {max: 3}}}
-              - dropped
+              - rejected
+        approved: {type: final}
+        rejected: {type: final}
+      on:
+        approved: dev
+        rejected: dropped
     dev:
       initial: development
       meta: {branch: true}
-      on:
-        DESIGN_DOES_NOT_FIT:
-          - {target: plan, guard: {type: limit, params: {max: 2}}}
-          - dropped
       states:
         development:
           meta: {roles: [developer]}
-          on: {DONE: review}
+          on:
+            DONE: review
+            DESIGN_DOES_NOT_FIT: redesign
         review:
           meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check]}
           on:
-            PASS: qa
+            PASS: reviewed
             NEEDS_FIX:
               - {target: development, guard: {type: limit, params: {max: 3}}}
               - review-gate
         review-gate:
           meta: {by: owner}
           on:
-            PASS: qa
+            PASS: reviewed
             NEEDS_FIX:
               - {target: development, guard: {type: limit, params: {max: 2}}}
-              - dropped
+              - stuck
+            DESIGN_DOES_NOT_FIT: redesign
+        reviewed: {type: final}
+        redesign: {type: final}
+        stuck: {type: final}
+      on:
+        reviewed: qa
+        redesign:
+          - {target: plan, guard: {type: limit, params: {max: 2}}}
+          - dropped
+        stuck: dropped
     qa:
       meta: {roles: [qa], branch: true}
       on:
@@ -88,9 +101,6 @@ pipeline:
         PASS: landing
         NEEDS_FIX:
           - {target: dev, guard: {type: limit, params: {max: 2}}}
-          - dropped
-        DESIGN_DOES_NOT_FIT:
-          - {target: plan, guard: {type: limit, params: {max: 1}}}
           - dropped
     landing:
       meta: {by: orchestrator, branch: true}

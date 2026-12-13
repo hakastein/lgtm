@@ -226,7 +226,7 @@ func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.S
 		}
 	}
 	taken := task.Taken(m)
-	for _, e := range m.Edges() {
+	for _, e := range m.Transitions() {
 		if limit := m.Limit(e); limit > 0 && taken[e] > 0 {
 			r.Loops = append(r.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
 		}

@@ -30,7 +30,8 @@ type Visit struct {
 func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
 	taken := map[machine.Edge]int{}
 	for _, mv := range t.moves() {
-		if e, ok := m.Edge(mv); ok {
+		edges, _ := m.Edges(mv)
+		for _, e := range edges {
 			taken[e]++
 		}
 	}

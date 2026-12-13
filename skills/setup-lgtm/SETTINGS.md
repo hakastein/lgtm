@@ -43,7 +43,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `models` | the models of every agent role that names none |
 | `pipeline` | the pipeline as a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines): `initial`, `states`, and for each state `on`, `meta` and `type`. Given whole; the built-in one is in `lgtm pipeline` |
 | `pipeline.initial` | the state a new task enters |
-| `pipeline.states.<group>.states`, `.initial` | a group of steps, drawn as a box: entering the group enters its `initial`; its `on` holds for every step inside that has no transition of its own for the event; its `meta.branch` for every step inside. Groups nest; every state's name is unique in the pipeline |
+| `pipeline.states.<group>.states`, `.initial` | a group of steps, drawn as a box: entering the group enters its `initial`. A transition leads to a state of the same group; the group is left through its `type: final` states, and the group's `on`, keyed by their names, says where each leads. Its `meta.branch` holds for every step inside. Groups nest; every state's name is unique in the pipeline |
 | `pipeline.states.<step>.meta.roles` | the roles that work at the step, as a list; they all start in parallel |
 | `pipeline.states.<step>.meta.by` | who works at a step without roles: `owner` — the orchestrator brings the owner the decision; `orchestrator` — the orchestrator does it |
 | `pipeline.states.<step>.meta.branch` | `true`: the step works on the task's branch and needs a git repository |

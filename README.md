@@ -9,6 +9,7 @@ stateDiagram-v2
   direction LR
   [*] --> s0
   state "plan" as s0 {
+    direction LR
     [*] --> s1
     state "design" as s1
     s1 : architect
@@ -16,53 +17,72 @@ stateDiagram-v2
     s2 : lead, security-assessment
     state "approval" as s3
     s3 : owner
+    state "approved" as s4
+    state "rejected" as s5
     s1 --> s2 : DONE
     s2 --> s3 : DONE
-    s3 --> s1 : CHANGES_REQUESTED ≤ 3, then dropped
+    s3 --> s4 : APPROVED
+    s3 --> s1 : CHANGES_REQUESTED ≤ 3
+    s3 --> s5 : CHANGES_REQUESTED > 3
   }
-  state "dev" as s4 {
-    [*] --> s5
-    state "development" as s5
-    s5 : developer
-    state "review" as s6
-    s6 : reviewer-task, reviewer-tests, security-check, architect-check
-    state "review-gate" as s7
-    s7 : owner
-    s5 --> s6 : DONE
-    s6 --> s5 : NEEDS_FIX ≤ 3
-    s6 --> s7 : NEEDS_FIX > 3
-    s7 --> s5 : NEEDS_FIX ≤ 2, then dropped
+  state "dev" as s6 {
+    direction LR
+    [*] --> s7
+    state "development" as s7
+    s7 : developer
+    state "review" as s8
+    s8 : reviewer-task, reviewer-tests, security-check, architect-check
+    state "review-gate" as s9
+    s9 : owner
+    state "redesign" as s10
+    state "reviewed" as s11
+    state "stuck" as s12
+    s7 --> s10 : DESIGN_DOES_NOT_FIT
+    s7 --> s8 : DONE
+    s8 --> s7 : NEEDS_FIX ≤ 3
+    s8 --> s9 : NEEDS_FIX > 3
+    s8 --> s11 : PASS
+    s9 --> s10 : DESIGN_DOES_NOT_FIT
+    s9 --> s7 : NEEDS_FIX ≤ 2
+    s9 --> s12 : NEEDS_FIX > 2
+    s9 --> s11 : PASS
   }
-  state "qa" as s8
-  s8 : qa
-  state "qa-gate" as s9
-  s9 : owner
-  state "landing" as s10
-  s10 : orchestrator
-  state "done" as s12
-  s3 --> s4 : APPROVED
-  s4 --> s0 : DESIGN_DOES_NOT_FIT ≤ 2, then dropped
-  s6 --> s8 : PASS
-  s7 --> s8 : PASS
-  s8 --> s4 : FAIL ≤ 3
-  s8 --> s9 : FAIL > 3
-  s8 --> s10 : PASS
-  s9 --> s0 : DESIGN_DOES_NOT_FIT ≤ 1, then dropped
-  s9 --> s4 : NEEDS_FIX ≤ 2, then dropped
-  s9 --> s10 : PASS
-  s10 --> s12 : LANDED
+  state "qa" as s13
+  s13 : qa
+  state "qa-gate" as s14
+  s14 : owner
+  state "landing" as s15
+  s15 : orchestrator
+  state "dropped" as s16
+  state "done" as s17
+  s0 --> s6 : approved
+  s0 --> s16 : rejected
+  s6 --> s0 : redesign ≤ 2, then dropped
+  s6 --> s13 : reviewed
+  s6 --> s16 : stuck
+  s13 --> s6 : FAIL ≤ 3
+  s13 --> s14 : FAIL > 3
+  s13 --> s15 : PASS
+  s14 --> s6 : NEEDS_FIX ≤ 2, then dropped
+  s14 --> s15 : PASS
+  s15 --> s17 : LANDED
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888
   class s3 owner
-  class s7 owner
+  class s4 final
+  class s5 final
   class s9 owner
+  class s10 final
+  class s11 final
   class s12 final
+  class s14 owner
+  class s16 final
+  class s17 final
   %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
-  %% dev DESIGN_DOES_NOT_FIT → plan ≤ 2 caps 3 loops through design, design-review, approval, development, review, review-gate
+  %% dev redesign → plan ≤ 2 caps 2 loops through design, design-review, approval, development, review, review-gate
   %% review NEEDS_FIX → development ≤ 3 caps the loop development → review → development
   %% review-gate NEEDS_FIX → development ≤ 2 caps the loop development → review → review-gate → development
   %% qa FAIL → dev ≤ 3 caps 2 loops through development, review, review-gate, qa
-  %% qa-gate DESIGN_DOES_NOT_FIT → plan ≤ 1 caps 2 loops through design, design-review, approval, development, review, review-gate, qa, qa-gate
   %% qa-gate NEEDS_FIX → dev ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
 ```
 

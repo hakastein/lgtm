@@ -19,6 +19,11 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 			}
 		}
 	}
+	for name := range ix.all {
+		if _, ok := rank[name]; !ok {
+			rank[name] = len(ix.all)
+		}
+	}
 	sorted := func(states map[string]State) []string {
 		names := slices.Sorted(maps.Keys(states))
 		slices.SortStableFunc(names, func(a, b string) int { return rank[a] - rank[b] })
@@ -52,7 +57,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 					labels[i] += fmt.Sprintf(" %d/%d", taken[Edge{name, event, t.Target}], t.Guard.Params.Max)
 				case t.Guard != nil:
 					labels[i] += fmt.Sprintf(" ≤ %d", t.Guard.Params.Max)
-				case i > 0 && ix.all[t.Target].Final():
+				case i > 0 && ix.all[t.Target].Final() && ix.parent[t.Target] == "":
 					labels[i-1] += ", then " + t.Target
 					skip[i] = true
 				case i > 0 && ts[i-1].Guard != nil:
@@ -64,7 +69,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 					continue
 				}
 				drawn[t.Target] = true
-				box := common(ix, name, t.Target)
+				box := ix.parent[name]
 				inside[box] = append(inside[box], arrow{id[name], id[t.Target], labels[i]})
 			}
 		}
@@ -80,7 +85,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 			state := states[name]
 			switch {
 			case len(state.States) > 0:
-				fmt.Fprintf(&b, "%sstate \"%s\" as %s {\n", indent, name, id[name])
+				fmt.Fprintf(&b, "%sstate \"%s\" as %s {\n%s  direction LR\n", indent, name, id[name], indent)
 				draw(name, state.States, state.Initial, indent+"  ")
 				fmt.Fprintf(&b, "%s}\n", indent)
 			case state.Final() && !drawn[name]:
@@ -114,7 +119,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 		fmt.Fprintf(&b, "  %s\n", c)
 	}
 	loops := m.Loops()
-	for _, e := range m.Edges() {
+	for _, e := range m.Transitions() {
 		if m.Limit(e) == 0 {
 			continue
 		}
@@ -140,18 +145,4 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 		fmt.Fprintf(&b, "  %%%% %s ≤ %d caps %d loops through %s\n", e, m.Limit(e), len(capped), strings.Join(through, ", "))
 	}
 	return b.String()
-}
-
-// common returns the innermost group holding both states, or "" for the top of the machine.
-func common(ix index, a, b string) string {
-	above := map[string]bool{}
-	for n := ix.parent[a]; n != ""; n = ix.parent[n] {
-		above[n] = true
-	}
-	for n := ix.parent[b]; n != ""; n = ix.parent[n] {
-		if above[n] {
-			return n
-		}
-	}
-	return ""
 }

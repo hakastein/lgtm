@@ -209,30 +209,37 @@ states:
         on: {DONE: approval}
       approval:
         meta: {by: owner}
-        on: {APPROVED: build}
-  build:
+        on: {APPROVED: approved}
+      approved: {type: final}
+    on: {approved: dev}
+  dev:
     initial: development
     meta: {branch: true}
-    on:
-      DESIGN_DOES_NOT_FIT:
-        - {target: plan, guard: {type: limit, params: {max: 2}}}
-        - dropped
     states:
       development:
         meta: {roles: [developer]}
-        on: {DONE: review}
+        on: {DONE: review, DESIGN_DOES_NOT_FIT: redesign}
       review:
         meta: {roles: [reviewer]}
         on:
-          PASS: done
+          PASS: reviewed
           NEEDS_FIX:
             - {target: development, guard: {type: limit, params: {max: 3}}}
-            - dropped
+            - stuck
+      reviewed: {type: final}
+      redesign: {type: final}
+      stuck: {type: final}
+    on:
+      reviewed: done
+      redesign:
+        - {target: plan, guard: {type: limit, params: {max: 2}}}
+        - dropped
+      stuck: dropped
   done: {type: final}
   dropped: {type: final}
 `
 
-func TestEnteringAGroupEntersItsInitialStep(t *testing.T) {
+func TestAGroupIsEnteredAtItsInitialStepAndLeftThroughItsFinalStates(t *testing.T) {
 	m := parse(t, groups)
 
 	assert.Empty(t, m.Validate(anyRole))
@@ -242,39 +249,49 @@ func TestEnteringAGroupEntersItsInitialStep(t *testing.T) {
 	assert.Equal(t, "development", next)
 	assert.True(t, m.Branch("review"))
 	assert.False(t, m.Branch("approval"))
+	assert.Equal(t, []string{"design", "approval", "development", "review", "dropped", "done"}, m.Order())
 }
 
-func TestAGroupsTransitionHoldsForEveryStepInsideItAndCountsAsOne(t *testing.T) {
+func TestAWayOutOfAGroupTakesTheGroupsTransitionWithItsLimit(t *testing.T) {
 	m := parse(t, groups)
-	redesign := machine.Edge{From: "build", Event: "DESIGN_DOES_NOT_FIT", To: "plan"}
+	out := machine.Edge{From: "development", Event: "DESIGN_DOES_NOT_FIT", To: "redesign"}
+	redesign := machine.Edge{From: "dev", Event: "redesign", To: "plan"}
 
-	assert.Equal(t, []string{"DESIGN_DOES_NOT_FIT", "NEEDS_FIX", "PASS"}, m.Events("review"))
-	edge, ok := m.Edge(machine.Move{From: "review", Event: "DESIGN_DOES_NOT_FIT", To: "design"})
+	edges, ok := m.Edges(machine.Move{From: "development", Event: "DESIGN_DOES_NOT_FIT", To: "design"})
 	require.True(t, ok)
-	assert.Equal(t, redesign, edge)
+	assert.Equal(t, []machine.Edge{out, redesign}, edges)
 
 	next, err := m.Next("development", "DESIGN_DOES_NOT_FIT", map[machine.Edge]int{redesign: 1})
 	require.NoError(t, err)
 	assert.Equal(t, "design", next)
-	next, err = m.Next("review", "DESIGN_DOES_NOT_FIT", map[machine.Edge]int{redesign: 2})
+	next, err = m.Next("development", "DESIGN_DOES_NOT_FIT", map[machine.Edge]int{redesign: 2})
 	require.NoError(t, err)
 	assert.Equal(t, "dropped", next)
+	assert.Equal(t, []machine.Edge{redesign}, m.RanOut(machine.Move{From: "development", Event: "DESIGN_DOES_NOT_FIT", To: "dropped"}))
 }
 
-func TestAStepsOwnTransitionWinsOverItsGroups(t *testing.T) {
+func TestATransitionStaysInItsGroup(t *testing.T) {
 	m := parse(t, groups)
-	review := m.States["build"].States["review"]
-	review.On["DESIGN_DOES_NOT_FIT"] = machine.Transitions{{Target: "done"}}
+	m.States["dev"].States["review"].On["PASS"] = machine.Transitions{{Target: "done"}}
 
-	next, err := m.Next("review", "DESIGN_DOES_NOT_FIT", nil)
-
-	require.NoError(t, err)
-	assert.Equal(t, "done", next)
+	assert.Contains(t, m.Validate(anyRole),
+		"pipeline.states.dev.states.review.on.PASS: done is not in the same group; a group is left through its final states")
 }
 
-func TestALoopThroughAGroupsTransitionNeedsALimit(t *testing.T) {
+func TestAGroupNamesWhereEachOfItsFinalStatesLeads(t *testing.T) {
 	m := parse(t, groups)
-	m.States["build"].On["DESIGN_DOES_NOT_FIT"] = machine.Transitions{{Target: "plan"}}
+	delete(m.States["dev"].On, "stuck")
+	m.States["dev"].On["passed"] = machine.Transitions{{Target: "done"}}
+
+	assert.Subset(t, m.Validate(anyRole), []string{
+		"pipeline.states.dev.on.stuck: the group needs a transition for its final state stuck",
+		"pipeline.states.dev.on.passed: passed is not a final state of the group; a group's transitions are named by them",
+	})
+}
+
+func TestALoopThroughAGroupsWayOutNeedsALimit(t *testing.T) {
+	m := parse(t, groups)
+	m.States["dev"].On["redesign"] = machine.Transitions{{Target: "plan"}}
 
 	assert.Contains(t, m.Validate(anyRole),
 		"pipeline: the loop design → approval → development → design has no limit; give one of its transitions a limit guard")
@@ -282,18 +299,18 @@ func TestALoopThroughAGroupsTransitionNeedsALimit(t *testing.T) {
 
 func TestStateNamesAreUniqueAcrossGroups(t *testing.T) {
 	m := parse(t, groups)
-	m.States["build"].States["design"] = machine.State{Meta: machine.Meta{By: "owner"}, On: map[string]machine.Transitions{"GO": {{Target: "done"}}}}
+	m.States["dev"].States["design"] = machine.State{Meta: machine.Meta{By: "owner"}, On: map[string]machine.Transitions{"GO": {{Target: "reviewed"}}}}
 
 	assert.Contains(t, m.Validate(anyRole), "pipeline: two states are named design; a state's name is unique in the pipeline")
 }
 
-func TestMermaidDrawsAGroupAsABox(t *testing.T) {
+func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
 	m := parse(t, groups)
 
 	got := m.Mermaid("", nil)
 
-	assert.Contains(t, got, "state \"build\" as s3 {\n    [*] --> s4\n")
-	assert.Contains(t, got, "  s3 --> s0 : DESIGN_DOES_NOT_FIT ≤ 2, then dropped\n")
-	assert.Contains(t, got, "  s2 --> s3 : APPROVED\n")
-	assert.NotContains(t, got, `"dropped"`, "a final state reached only past a limit is in the labels")
+	assert.Contains(t, got, "  state \"dev\" as s")
+	assert.Regexp(t, `\n  s\d+ --> s\d+ : approved\n`, got)
+	assert.Regexp(t, `\n  s\d+ --> s\d+ : redesign ≤ 2, then dropped\n`, got)
+	assert.Regexp(t, `\n    s\d+ --> s\d+ : PASS\n`, got, "review leads to reviewed inside the box")
 }

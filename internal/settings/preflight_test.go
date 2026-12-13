@@ -26,7 +26,8 @@ roles:
   reviewer-task: {command: "git --version"}
   reviewer-comments: {file: docs/comments.md}
 pipeline:
-  review: [reviewer-task, reviewer-comments]
+  states:
+    review: {meta: {roles: [reviewer-task, reviewer-comments]}}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
@@ -49,9 +50,15 @@ roles:
   idle: {}
 orchestrator: {soul: docs/soul.md}
 pipeline:
-  design: []
-  design-review: []
-  review: [reviewer-task, idle]
+  initial: development
+  states:
+    design: null
+    design-review: null
+    approval: null
+    development: {on: {DESIGN_DOES_NOT_FIT: dropped}}
+    review: {meta: {roles: [reviewer-task, idle]}}
+    review-gate: {on: {CHANGES_REQUESTED: dropped}}
+    qa-gate: {on: {CHANGES_REQUESTED: dropped}}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)

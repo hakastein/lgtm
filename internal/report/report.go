@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/store"
 )
@@ -133,8 +134,10 @@ type Report struct {
 	Roles        []Group   `json:"roles"`
 	Models       []Group   `json:"models"`
 	Steps        []Step    `json:"steps"`
-	Sessions     []Session `json:"sessions"`
-	Drivers      []Driver  `json:"drivers"`
+	// StepOrder lists the pipeline's states; empty when the settings do not load.
+	StepOrder []string  `json:"stepOrder"`
+	Sessions  []Session `json:"sessions"`
+	Drivers   []Driver  `json:"drivers"`
 }
 
 type request struct {
@@ -144,10 +147,14 @@ type request struct {
 	cost  *float64
 }
 
-// roles are the role names a brief file name may carry.
-func Build(db *store.DB, repo string, roles []string, now time.Time) (*Report, error) {
+// Build returns the report on the run of repo, empty when repo has no run. roles are the role names a brief file
+// name may carry; m is the pipeline, nil when the settings do not load.
+func Build(db *store.DB, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
 	r := &Report{Repo: repo, Generated: now, Tasks: []Task{}, Roles: []Group{}, Models: []Group{}, Steps: []Step{},
-		Sessions: []Session{}, Drivers: []Driver{}}
+		Sessions: []Session{}, Drivers: []Driver{}, StepOrder: []string{}}
+	if m != nil {
+		r.StepOrder = m.Order()
+	}
 	run, err := db.Run(repo)
 	if err != nil || run == 0 {
 		return r, err
@@ -206,7 +213,7 @@ func Build(db *store.DB, repo string, roles []string, now time.Time) (*Report, e
 
 	tasks := map[string]*Task{}
 	for _, id := range ids {
-		tasks[id] = task(id, st.Tasks[id], now)
+		tasks[id] = task(id, st.Tasks[id], m, now)
 	}
 	roleTotals, modelTotals, stepTotals := map[string]*Group{}, map[string]*Group{}, map[string]*Step{}
 	for _, s := range sessions {
@@ -288,10 +295,14 @@ func Build(db *store.DB, repo string, roles []string, now time.Time) (*Report, e
 	}
 	slices.SortFunc(r.Roles, byCost)
 	slices.SortFunc(r.Models, byCost)
-	for _, name := range append(append([]string{}, settingsSteps...), pipeline.Gate) {
+	for _, name := range r.StepOrder {
 		if s := stepTotals[name]; s != nil {
 			r.Steps = append(r.Steps, *s)
+			delete(stepTotals, name)
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(stepTotals)) {
+		r.Steps = append(r.Steps, *stepTotals[name])
 	}
 	for _, t := range []*Totals{&r.Totals, &r.Orchestrator, &r.Unbriefed} {
 		if t.Unrecorded == nil {
@@ -306,9 +317,6 @@ func Build(db *store.DB, repo string, roles []string, now time.Time) (*Report, e
 var tokenKeys = map[string]string{"inputTokens": "input", "outputTokens": "output", "cacheReadInputTokens": "cacheRead",
 	"cacheCreationInputTokens": "cacheWrite", "cacheCreation1hInputTokens": "cacheWrite1h", "reasoningOutputTokens": "reasoning"}
 
-var settingsSteps = []string{pipeline.Design, pipeline.DesignReview, pipeline.Approval, pipeline.Development,
-	pipeline.Review, pipeline.QA, pipeline.Landing}
-
 func inherit(s *Session, all map[string]*Session, depth int) {
 	if s.Kind != "" {
 		return
@@ -322,7 +330,7 @@ func inherit(s *Session, all map[string]*Session, depth int) {
 	s.Kind, s.Task, s.Role, s.Model, s.Round = parent.Kind, parent.Task, parent.Role, parent.Model, parent.Round
 }
 
-func task(id string, t *pipeline.Task, now time.Time) *Task {
+func task(id string, t *pipeline.Task, m *machine.Machine, now time.Time) *Task {
 	out := &Task{ID: id, Step: t.Step, Round: t.Round, Visits: []Visit{}}
 	for _, v := range t.Visits {
 		end := v.Left
@@ -331,7 +339,7 @@ func task(id string, t *pipeline.Task, now time.Time) *Task {
 		}
 		ms := end.Sub(v.Entered).Milliseconds()
 		out.Visits = append(out.Visits, Visit{Step: v.Step, Round: v.Round, Outcome: v.Outcome, Entered: v.Entered, Left: v.Left, Ms: ms})
-		if v.Step == pipeline.Approval || v.Step == pipeline.Gate {
+		if m != nil && m.States[v.Step].Meta.By == machine.Owner {
 			out.OwnerMs += ms
 		}
 	}

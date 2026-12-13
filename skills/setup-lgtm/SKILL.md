@@ -43,10 +43,10 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose a complete pipeline for this repository from what step 3 found and what lgtm provides. Fit it to what the repository's commits change: seat the roles that kind of change needs, add the owner's or new roles for it, and leave a step empty where it has no work. Show the owner:
+Propose a complete pipeline for this repository from what step 3 found and what lgtm provides. Fit it to what the repository's commits change: seat the roles that kind of change needs, add the owner's or new roles for it, and remove a step that has no work there, leading its transitions around it. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
-- the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul when the owner's memory or instructions say how they want to be spoken to; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
+- the diagram `lgtm pipeline` draws from the proposed settings, with: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul when the owner's memory or instructions say how they want to be spoken to; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
 - proposed roles or skills that neither the owner nor lgtm has yet, for rules and recurring issues recorded in memory or instructions: agents ignore memory easily, so rules that must hold belong in a role, a role's skill, or a mandatory tool check;
 - the limits: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles stop;
 - the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.

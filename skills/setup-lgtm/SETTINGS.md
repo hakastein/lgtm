@@ -13,7 +13,7 @@ The settings are one set of keys, filled from these layers, each over the ones b
 `lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order.
 
 ```
-lgtm check --set 'pipeline.design-review=[lead]'
+lgtm check --set 'pipeline.states.design-review.meta.roles=[lead]'
 lgtm task T-1 --set limits.claude.seven_day=80 -f fast-lane.yaml
 ```
 
@@ -21,8 +21,9 @@ Settings given this way stay with the run or the task: every later `lgtm` call a
 
 - `lgtm config [--task <ID>]` prints the merged settings, or what is wrong with them. `sources` names, for every setting that is not built in, the file, `run` or `task <ID>` that set it.
 - `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills and the orchestrator's soul are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, every harness in `hooks` sends `lgtm hook` events whose session journals give requests, and every window `limits` names is read from its harness. It names the run's directory and the orchestrator's soul.
+- `lgtm pipeline [--task <ID>]` draws the pipeline as a Mermaid flowchart: a dashed transition has a limit, the comments list every loop with the limits on it; with a task, its step and how often it took each limited transition.
 - `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database, one run per directory: a repository's main tree, so a linked worktree belongs to the run of its main tree, or outside git the run's directory.
-- Outside git a task goes through design and approval. Development and every step after it work on the task's branch and its diff, so `lgtm task` and `lgtm advance` refuse to enter them and say so; after `git init` in the run's directory the task goes on.
+- Outside git a task goes up to the first step with `branch`. Such a step works on the task's branch and its diff, so `lgtm task` and `lgtm advance` refuse to enter it and say so; after `git init` in the run's directory the task goes on.
 - `lgtm hook <driver>` records a hook event of a harness session in a directory with a run; `lgtm report` reads the sessions' journals into the same database.
 - `lgtm limits` prints the subscription windows `limits` names against their limits. The hooks read the windows from the harnesses themselves, at most once a minute.
 
@@ -40,7 +41,14 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 |---|---|
 | `skill-dirs` | the directories the harness reads skills from; role files and skills are looked up there |
 | `models` | the models of every agent role that names none |
-| `pipeline.<step>` | the roles that work at the step, as a list; the steps are `design`, `design-review`, `development`, `review`, `qa`. an empty list skips the step |
+| `pipeline` | the pipeline as a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines): `initial`, `states`, and for each state `on`, `meta` and `type`. The built-in one is in `lgtm pipeline` |
+| `pipeline.initial` | the state a new task enters |
+| `pipeline.states.<step>.meta.roles` | the roles that work at the step, as a list; they all start in parallel |
+| `pipeline.states.<step>.meta.by` | who works at a step without roles: `owner` — the orchestrator brings the owner the decision; `orchestrator` — the orchestrator does it |
+| `pipeline.states.<step>.meta.branch` | `true`: the step works on the task's branch and needs a git repository |
+| `pipeline.states.<step>.on.<EVENT>` | where the event leads: a state, `{target, guard}`, or a list of them tried in order, the first whose guard holds taken. Events are the verdicts of the roles' answers: `DONE`, `PASS`, `NEEDS_FIX`, `FAIL` |
+| `guard: {type: limit, params: {max: <n>}}` | the transition is taken while the task has taken it fewer than `n` times; after it comes the transition taken once the limit runs out. Every loop of the pipeline needs one; the counts of a task never reset |
+| `pipeline.states.<step>.type` | `final` for a step a task ends at: built in, `done` and `dropped` |
 | `roles.<name>` | what a role is, under any name. Built in: `architect`, `lead`, `security-assessment`, `developer`, `reviewer-task`, `reviewer-tests`, `security-check`, `architect-check`, `writer`, `qa` |
 | `roles.<name>.file` | the role's instructions: an absolute or `~` path, a path in the repository, or a file of the `lgtm` skill. `lgtm task` prints it as an absolute path |
 | `roles.<name>.assignment` | what tells this role apart from others sharing its file: a reviewer's pass, security's assessment or check |
@@ -54,6 +62,5 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `orchestrator.soul` | how the orchestrator speaks with the owner, a SOUL.md: its voice, language and wording. Found the way `roles.<name>.file` is; the `SOUL.md` of the `lgtm` skill unless set |
 | `hooks` | the harnesses that send `lgtm hook` events, by the drivers of `lgtm hook --help`; `lgtm report` counts only their sessions, and `lgtm check` checks their events |
 | `limits.<harness>.<window>` | the percent of a subscription window at which roles on the harness stop: `lgtm task` and `lgtm advance` print them under `held` until the window resets. From 10 percent below, the orchestrator's prompt hook tells it of the window. Windows: `five_hour`, `seven_day`, and what `lgtm limits` names |
-| `review-rounds` | how many review rounds a task gets; after the last one a `BLOCKING` finding or a `FAIL` goes to the owner, `MINOR` findings let the task go on; 3 unless set |
 | `prices` | the LiteLLM price list the report prices requests by: an `https` URL, downloaded at most once a day into the user's cache directory, or a file. LiteLLM's own list unless set |
 | `description` | on any role or tool: what it is for, in its author's words |

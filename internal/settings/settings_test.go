@@ -31,7 +31,7 @@ func TestLoadGivesDefaultRolesTheTopLevelModels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, s.Roles, 10)
 	assert.Equal(t, []string{"sonnet high"}, s.Roles["architect"].Models)
-	assert.Equal(t, []string{"lead", "security-assessment"}, s.Pipeline["design-review"])
+	assert.Equal(t, []string{"lead", "security-assessment"}, s.Pipeline.States["design-review"].Meta.Roles)
 	assert.Equal(t, "pass: tests", s.Roles["reviewer-tests"].Assignment)
 }
 
@@ -44,8 +44,10 @@ roles:
   reviewer-task: {command: "review {brief}"}
   reviewer-comments: {file: docs/agents/comments.md}
 pipeline:
-  design-review: []
-  review: [reviewer-task, reviewer-comments, security-check]
+  states:
+    design: {on: {DONE: approval}}
+    design-review: null
+    review: {meta: {roles: [reviewer-task, reviewer-comments, security-check]}}
 tools:
   mytool: {for: [reviewer-comments, orchestrator], check: "true"}
 `)
@@ -67,7 +69,6 @@ func TestTheLocalFileChangesAndRemovesRepositoryEntries(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
-review-rounds: 3
 tools:
   teamtool: {for: [developer], check: "false"}
   linter: {for: [developer], check: lint --version}
@@ -84,7 +85,6 @@ tools:
 	assert.NotContains(t, s.Tools, "teamtool")
 	assert.Equal(t, "mylint --version", s.Tools["linter"].Check)
 	assert.Equal(t, []string{"developer"}, s.Tools["linter"].For)
-	assert.Equal(t, 3, s.ReviewRounds)
 	assert.Equal(t, filepath.Join(repo, settings.LocalFileName), s.Sources["tools.linter.check"])
 	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["tools.linter.for"])
 }
@@ -97,10 +97,9 @@ roles:
   developer: {helpers: [ghost], harness: codex}
   lead: {}
 pipeline:
-  development: [developer]
-  standup: [lead]
-  qa: [qa, tester]
-review-rounds: 0
+  states:
+    standup: {meta: {roles: [lead]}}
+    qa: {meta: {roles: [qa, tester]}}
 limits:
   claude: {seven_day: 120}
 tools:
@@ -113,11 +112,10 @@ tools:
 	for _, want := range []string{
 		"roles.architect has both models and command",
 		"roles.developer.helpers: ghost is not in roles",
-		"pipeline.standup is not a step",
-		"pipeline.qa: tester is not in roles",
+		"pipeline.states.standup has no transitions",
+		"pipeline.states.qa.meta.roles: tester is not in roles",
 		"roles.lead needs models or command",
 		`for "nobody"`,
-		"review-rounds is at least 1",
 		"roles.developer.harness is for a command role",
 		"limits.claude.seven_day is a percent of the window",
 	} {
@@ -176,10 +174,11 @@ roles:
   summarizer: {file: docs/summarizer.md}
   unused: {file: docs/unused.md}
 pipeline:
-  development: [developer, developer-second]
+  states:
+    development: {meta: {roles: [developer, developer-second]}}
 `)
 	_, err := settings.Load(configDir, repo)
-	assert.ErrorContains(t, err, "pipeline.development: developer-second is not in roles")
+	assert.ErrorContains(t, err, "pipeline.states.development.meta.roles: developer-second is not in roles")
 
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
@@ -203,11 +202,11 @@ func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\nlimits: {claude: {seven_day: 95}}\n")
 
 	s, err := settings.Load(configDir, repo,
-		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"design-review": []}, "limits": {"claude": {"five_hour": 90}}}`)},
+		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"states": {"design-review": {"meta": {"roles": ["lead"]}}}}, "limits": {"claude": {"five_hour": 90}}}`)},
 		settings.Layer{Source: "task T-1", Doc: []byte("roles: {architect: {models: [opus high]}}\nlimits: {claude: {seven_day: 80}}\n")})
 
 	require.NoError(t, err)
-	assert.Empty(t, s.Pipeline["design-review"])
+	assert.Equal(t, []string{"lead"}, s.Pipeline.States["design-review"].Meta.Roles)
 	assert.Equal(t, []string{"opus high"}, s.Roles["architect"].Models)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
 	assert.Equal(t, "run", s.Sources["limits.claude.five_hour"])
@@ -226,16 +225,16 @@ func TestSourcesAreDerived(t *testing.T) {
 func TestValuesMergeFilesAndPairsOverTheValuesBefore(t *testing.T) {
 	dir := t.TempDir()
 	extra := filepath.Join(dir, "fast.yaml")
-	write(t, extra, "pipeline: {design-review: [lead]}\nlimits: {codex: {seven_day: 90}}\n")
+	write(t, extra, "pipeline: {states: {design-review: {meta: {roles: [lead]}}}}\nlimits: {codex: {seven_day: 90}}\n")
 
 	doc, err := settings.Values([]byte(`{"limits": {"claude": {"seven_day": 95}}, "models": ["opus high"]}`),
-		[]string{extra}, []string{"limits.claude.seven_day=80", "pipeline.review=[reviewer-task, reviewer-tests]"})
+		[]string{extra}, []string{"limits.claude.seven_day=80", "pipeline.states.review.meta.roles=[reviewer-task, reviewer-tests]"})
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
 		"models": ["opus high"],
 		"limits": {"claude": {"seven_day": 80}, "codex": {"seven_day": 90}},
-		"pipeline": {"design-review": ["lead"], "review": ["reviewer-task", "reviewer-tests"]}
+		"pipeline": {"states": {"design-review": {"meta": {"roles": ["lead"]}}, "review": {"meta": {"roles": ["reviewer-task", "reviewer-tests"]}}}}
 	}`, string(doc))
 }
 
@@ -243,4 +242,18 @@ func TestValuesRefuseAPairWithoutAValue(t *testing.T) {
 	_, err := settings.Values(nil, nil, []string{"limits.claude.seven_day"})
 
 	require.ErrorContains(t, err, "want key=value")
+}
+
+func TestTheDocsDrawTheBuiltInPipeline(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n")
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	diagram := "```mermaid\n" + s.Pipeline.Mermaid("", nil) + "```\n"
+
+	for _, doc := range []string{"../../README.md", "../../skills/lgtm/SKILL.md"} {
+		text, err := os.ReadFile(doc)
+		require.NoError(t, err)
+		assert.Contains(t, string(text), diagram, "%s: paste the output of lgtm pipeline", doc)
+	}
 }

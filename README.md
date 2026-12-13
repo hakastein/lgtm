@@ -2,24 +2,64 @@
 
 A development pipeline that agents run and you control.
 
-You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, development, review, QA and landing, launching a fresh agent for every role. Which roles work at each step, on which models, with which tools and skills — that is your settings file. The order of steps and the checks before a run are code, so they hold on the tenth task the same as on the first.
+You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
-```
-          architect        lead                       developer     reviewer-task     qa
-                     security-assessment             + writer       reviewer-tests
-                                                                    security-check
-                                                                    architect-check
-              │              │               you          │              │            │
-              ▼              ▼                ▼           ▼              ▼            ▼
-task ────▶ design ──▶ design-review ──▶ approval ──▶ development ──▶ review ──────▶ qa ────▶ landing
-              ▲                             │             ▲              │            │
-              └───────── changes ───────────┘             └──────────────┴────────────┘
-                                                          fix: until the review rounds run out
+```mermaid
+flowchart LR
+  start(( )) --> s0
+  s0["design<br/>architect"]
+  s1["design-review<br/>lead, security-assessment"]
+  s2{{"approval<br/>owner"}}
+  s3["development<br/>developer"]
+  s4["review<br/>reviewer-task, reviewer-tests, security-check, architect-check"]
+  s5{{"review-gate<br/>owner"}}
+  s6["qa<br/>qa"]
+  s7{{"qa-gate<br/>owner"}}
+  s8(["landing"])
+  s9(("dropped"))
+  s10(("done"))
+  s0 -->|"DONE"| s1
+  s1 -->|"DONE"| s2
+  s2 -->|"APPROVED"| s3
+  s2 -.->|"CHANGES_REQUESTED ≤ 3"| s0
+  s2 -->|"CHANGES_REQUESTED"| s9
+  s3 -.->|"DESIGN_DOES_NOT_FIT ≤ 2"| s0
+  s3 -->|"DESIGN_DOES_NOT_FIT"| s9
+  s3 -->|"DONE"| s4
+  s4 -.->|"NEEDS_FIX ≤ 3"| s3
+  s4 -->|"NEEDS_FIX"| s5
+  s4 -->|"PASS"| s6
+  s5 -.->|"CHANGES_REQUESTED ≤ 1"| s0
+  s5 -->|"CHANGES_REQUESTED"| s9
+  s5 -.->|"NEEDS_FIX ≤ 2"| s3
+  s5 -->|"NEEDS_FIX"| s9
+  s5 -->|"PASS"| s6
+  s6 -.->|"FAIL ≤ 3"| s3
+  s6 -->|"FAIL"| s7
+  s6 -->|"PASS"| s8
+  s7 -.->|"CHANGES_REQUESTED ≤ 1"| s0
+  s7 -->|"CHANGES_REQUESTED"| s9
+  s7 -.->|"NEEDS_FIX ≤ 2"| s3
+  s7 -->|"NEEDS_FIX"| s9
+  s7 -->|"PASS"| s8
+  s8 -->|"LANDED"| s10
+  %% loop design → design-review → approval → design: approval CHANGES_REQUESTED → design ≤ 3
+  %% loop design → design-review → approval → development → design: development DESIGN_DOES_NOT_FIT → design ≤ 2
+  %% loop design → design-review → approval → development → review → review-gate → design: review-gate CHANGES_REQUESTED → design ≤ 1
+  %% loop design → design-review → approval → development → review → review-gate → qa → qa-gate → design: qa-gate CHANGES_REQUESTED → design ≤ 1
+  %% loop design → design-review → approval → development → review → qa → qa-gate → design: qa-gate CHANGES_REQUESTED → design ≤ 1
+  %% loop development → review → development: review NEEDS_FIX → development ≤ 3
+  %% loop development → review → review-gate → development: review-gate NEEDS_FIX → development ≤ 2
+  %% loop development → review → review-gate → qa → development: qa FAIL → development ≤ 3
+  %% loop development → review → review-gate → qa → qa-gate → development: qa-gate NEEDS_FIX → development ≤ 2
+  %% loop development → review → qa → development: qa FAIL → development ≤ 3
+  %% loop development → review → qa → qa-gate → development: qa-gate NEEDS_FIX → development ≤ 2
 ```
 
 ## Why
 
-- **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a list in your settings.
+- **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a state machine in your settings.
+- **No endless loops.** Every loop of the pipeline passes a transition with a limit; `lgtm` refuses a pipeline with a loop that has none. A dashed arrow above is such a transition: review sends the work back to development three times, then the owner decides at `review-gate`.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
 - **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
@@ -92,8 +132,15 @@ orchestrator:
   soul: ~/.config/lgtm/SOUL.md          # how the orchestrator speaks with you
 
 pipeline:
-  design-review: [security-assessment]  # the built-in lead is not seated
-  review: [reviewer-task, reviewer-comments, security-check, architect-check]
+  states:
+    design-review:
+      meta: {roles: [security-assessment]}     # the built-in lead is not seated
+    review:
+      meta: {roles: [reviewer-task, reviewer-comments, security-check, architect-check]}
+      on:
+        NEEDS_FIX:                             # five rounds of fixes, then the owner decides
+          - {target: development, guard: {type: limit, params: {max: 5}}}
+          - review-gate
 
 roles:
   architect:
@@ -151,8 +198,9 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's settings |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
-| `lgtm task <id>` | prints the step a task stands at and the roles to launch; `-f` and `--set` give settings for the task |
-| `lgtm advance <id> <outcome>` | moves a task: `pass`, `fix` or `change` |
+| `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
+| `lgtm task <id>` | prints the step a task stands at, the roles to launch and the events the step takes; `-f` and `--set` give settings for the task |
+| `lgtm advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step |
 | `lgtm status` | prints the step of every task |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
 | `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session; `--json` prints it |

@@ -1,6 +1,5 @@
 skill-dirs: [~/.claude/skills, .claude/skills]
 models: [sonnet high]
-review-rounds: 3
 prices: ~/prices/litellm.json
 hooks: [claude, codex]
 
@@ -13,8 +12,15 @@ orchestrator:
   soul: ~/.config/lgtm/SOUL.md
 
 pipeline:
-  design-review: [security-assessment]
-  review: [reviewer-task, reviewer-comments, security-check, architect-check]
+  states:
+    design-review:
+      meta: {roles: [security-assessment]}
+    review:
+      meta: {roles: [reviewer-task, reviewer-comments, security-check, architect-check]}
+      on:
+        NEEDS_FIX:
+          - {target: development, guard: {type: limit, params: {max: 5}}}
+          - review-gate
 
 roles:
   architect:

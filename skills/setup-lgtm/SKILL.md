@@ -20,7 +20,7 @@ Run `lgtm config`. No file of [SETTINGS.md](SETTINGS.md) exists: this is the fir
 
 ## 2. Announce
 
-The first setup: say so in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will ask, what you will write. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them. Offer to have subagents read the owner's session history for the problems of step 4, and ask which harnesses' history to read and on which model; the owner may tell their problems instead.
+The first setup: say so in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will ask, what you will write. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
 
 A change: name the settings files found and ask what the owner wants to change. Their answer decides which of steps 3–5 the change needs; tell the owner those steps, a short line each.
 
@@ -33,28 +33,33 @@ Find what the setup needs and the starting point lacks:
 - the host you run in: a harness itself, or an application that runs several harnesses and launches agents in them. The environment, the parent processes and the paths your skills load from tell them apart;
 - every agent harness installed: whether it is logged in, the models it offers, how the orchestrator launches an agent in it — a child agent of the host, or a command;
 - the directories each harness reads skills from, and every skill in them;
-- every tool the owner's skills and instructions call;
+- the owner's agent memory and instructions: rules, model preferences, existing workflows and roles;
+- every tool the owner's skills, memory and instructions call;
 - the hooks already set in each harness;
 - the repository's CI config: check commands, the tracker, branch rules.
 
-If the owner agreed to the history, launch one subagent per harness they named, on the model they named, with [history.md](history.md), the harness's journal directory and the skills and tools found. Their answers go to step 4.
-
-The step ends when every harness, skill and tool you found has a line in the inventory.
+The step ends when every harness, skill, tool and relevant rule from memory and instructions has a line in the inventory.
 
 ## 4. Ask why
 
-Ask the owner what they want lgtm for: what goes wrong in their work with agents now, what they want to stop doing by hand.
+Ask the owner what they want lgtm for: which parts of their workflow they want the pipeline to run, and what they want to change or stop doing by hand.
 
-Put your own guesses beside the question: the problems the inventory and the history point to, each with what you saw and the part of lgtm that answers it, with its row of [PRINCIPLES.md](PRINCIPLES.md). The owner may not know it hurts: a tool their instructions demand and agents skip, a logged-in harness no agent works in, a rule repeated session after session, a run whose cost nobody sees. The owner confirms, drops or adds; the settings follow from that list.
+Beside the question, list what you found in their skills, memory, instructions and harnesses that fits into the [pipeline](../lgtm/SKILL.md), and where each piece lands:
+
+- orchestration, coding, review, testing or writing skills and rules → `orchestrator.skills`, `roles.<name>.skills`, or a role of its own;
+- tools their skills, memory or instructions call → `tools.<name>` (where agents skip it until checked) or a `command` role;
+- installed harnesses and model rules from memory or instructions → role performers, `models`, or multi-model roles.
+
+Every item must name a specific skill, memory entry, instruction, tool or harness from step 3 and the setting that integrates it; leave built-in pipeline behaviour to [PRINCIPLES.md](PRINCIPLES.md). The owner confirms, drops or adds; the settings follow from that list.
 
 ## 5. Propose
 
 Show the owner:
 
-- each problem on the owner's list, and the settings that close it;
-- the inventory whole: every harness with its models, every skill, every tool;
+- each item the owner confirmed in step 4, and the settings that carry it;
+- the inventory whole: every harness with its models, every skill, every tool, and the memory or instruction rules that apply;
 - the diagram from the [pipeline](../lgtm/SKILL.md) with the proposed settings: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills; a `description` for each entry;
-- the hooks: what they give — the report of time, tokens and cost by task, role and model, and whether the orchestrator called `lgtm`; what they cost — a command on every prompt and every turn end of every session of the harness. For each harness, the file and the events they go in, and its driver in `hooks`.
+- the hooks (optional): what they give — the report of time, tokens and cost by task, role and model, and whether the orchestrator called `lgtm`; what they cost — a command on every prompt and every turn end of every session of the harness. For each harness, the file and the events they go in, and its driver in `hooks`.
 
 A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced; a tool agents reach for whenever they need it stays out of the settings.
 

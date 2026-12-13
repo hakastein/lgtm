@@ -89,6 +89,7 @@ models: [sonnet high]
 
 orchestrator:
   skills: [leading-our-runs]            # how you want a run led, as a skill of yours
+  soul: ~/.config/lgtm/SOUL.md          # how the orchestrator speaks with you
 
 pipeline:
   design-review: [security-assessment]  # the built-in lead is not seated
@@ -147,7 +148,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Command | Does |
 |---|---|
-| `lgtm check` | tells whether the pipeline can start: role files, skills, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
+| `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's settings |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
 | `lgtm task <id>` | prints the step a task stands at and the roles to launch; `-f` and `--set` give settings for the task |

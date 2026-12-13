@@ -53,6 +53,6 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `orchestrator.skills` | skills the orchestrator loads: how the owner wants the run led — branches, limits, what goes into the tracker |
 | `hooks` | the harnesses that send `lgtm hook` events, by the drivers of `lgtm hook --help`; `lgtm report` counts only their sessions, and `lgtm check` checks their events |
 | `limits.<harness>.<window>` | the percent of a subscription window at which roles on the harness stop: `lgtm task` and `lgtm advance` print them under `held` until the window resets. From 10 percent below, the orchestrator's prompt hook tells it of the window. Windows: `five_hour`, `seven_day`, and what `lgtm limits` names |
-| `review-rounds` | how many review rounds a task gets before the owner decides; 2 unless set |
+| `review-rounds` | how many review rounds a task gets; after the last one a `BLOCKING` finding or a `FAIL` goes to the owner, `MINOR` findings let the task go on; 3 unless set |
 | `prices` | the LiteLLM price list the report prices requests by: an `https` URL, downloaded at most once a day into the user's cache directory, or a file. LiteLLM's own list unless set |
 | `description` | on any role or tool: what it is for, in its author's words |

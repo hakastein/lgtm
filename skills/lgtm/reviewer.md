@@ -11,13 +11,13 @@ Read past the diff: what calls the changed code and what it calls. Confirm every
 
 The developer's answer is a claim to check against the diff: rate severity from the code alone. A defect the design prescribes is still a finding: mark it `design-mandated`.
 
-- `BLOCKING` — the task is not done, or existing behaviour is broken.
-- `NIT` — everything else.
+- `MINOR` — the code does what the task asks on every input and the tests catch its breaking; the finding makes it easier to read or change.
+- `BLOCKING` — everything else.
 
 ## Answer
 
 ```markdown
 DONE
 Verdict: PASS | NEEDS_FIX
-- [BLOCKING|NIT] file:line — the point; what happens if it stays
+- [BLOCKING|MINOR] file:line — the point; what happens if it stays
 ```

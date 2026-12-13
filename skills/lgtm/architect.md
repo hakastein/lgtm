@@ -24,14 +24,14 @@ For each task in the queue: where its text is silent on "how", where it leads to
 
 ## Diff check
 
-Every point of the design and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design or a rule is broken; `NIT` — everything else.
+Every point of the design and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design or a rule is broken; `MINOR` — everything else.
 
 ## Answer
 
 ```markdown
 DONE
 <the conclusion in one sentence; for a diff check: Verdict: PASS | NEEDS_FIX>
-<path to the full text, or findings: [BLOCKING|NIT] file:line — the point>
+<path to the full text, or findings: [BLOCKING|MINOR] file:line — the point>
 Questions for the owner:
 - …
 ```

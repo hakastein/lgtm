@@ -46,7 +46,7 @@ type Settings struct {
 	Tools    map[string]Tool     `json:"tools,omitempty" yaml:"tools,omitempty"`
 	// Orchestrator is what the orchestrator itself works with.
 	Orchestrator Orchestrator `json:"orchestrator,omitzero" yaml:"orchestrator,omitempty"`
-	// ReviewRounds is how many review rounds a task gets before the owner decides.
+	// ReviewRounds is how many review rounds a task gets before it stands at gate.
 	ReviewRounds int `json:"review-rounds" yaml:"review-rounds"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
 	Prices string   `json:"prices" yaml:"prices"`

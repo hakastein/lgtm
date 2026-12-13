@@ -102,8 +102,7 @@ func (db *DB) SaveSubscription(driver string, checked time.Time, limits *agent.L
 	return err
 }
 
-// Caller reports whether the session of the harness has called lgtm in the run. Only the orchestrator calls lgtm,
-// so this tells the orchestrator's session from the roles'.
+// Caller reports whether the session of the harness has called lgtm in the run.
 func (db *DB) Caller(run int64, driver, session string) (bool, error) {
 	var n int
 	err := db.QueryRow("SELECT count(*) FROM calls WHERE run = ? AND driver = ? AND session = ?", run, driver, session).Scan(&n)

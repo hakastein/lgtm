@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/gofrs/flock v0.13.2
-	github.com/hakastein/smith v0.7.2-0.20261213154947-9a26c21a00c6
+	github.com/hakastein/smith v0.7.2-0.20261213155931-e2c2c59aa170
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	go.yaml.in/yaml/v3 v3.0.6

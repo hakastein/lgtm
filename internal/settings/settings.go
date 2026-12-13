@@ -126,7 +126,7 @@ func Load(configDir, repo string) (*Settings, error) {
 		}
 	}
 	if !found {
-		return nil, fmt.Errorf("no settings: none of %s exists", strings.Join(Paths(configDir, repo), ", "))
+		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
 	}
 
 	var s Settings

@@ -53,7 +53,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, asks what you want lgtm for, proposes the pipeline, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose and runs `lgtm check`.
+1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, proposes the pipeline for this repository, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose and runs `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:

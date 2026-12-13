@@ -13,9 +13,6 @@ import (
 	"github.com/hakastein/lgtm/internal/settings"
 )
 
-// Steps a task goes through. The settings seat roles at design, design-review,
-// development, review and qa; approval and landing belong to the owner and the
-// orchestrator; gate waits for the owner's decision; done is the end.
 const (
 	Design       = "design"
 	DesignReview = "design-review"

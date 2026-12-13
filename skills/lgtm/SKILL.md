@@ -37,7 +37,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 | `lgtm status` | after context compaction | the step of every task |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
 
-Load the skills `lgtm task` and `lgtm advance` print under `orchestrator` before you act on a step. Do the step `lgtm` printed and no other.
+Load the skills `lgtm task` and `lgtm advance` print under `orchestrator` before you act on a step. Read what `lgtm advance` printed before you launch anything: do the step it printed and no other.
 
 A role under `held` waits for its window to reset; launch the step's other roles. Every role of the step held: H4 with the windows and when they reset. A prompt that brings `lgtm`'s note of windows near their limits: bring the work in progress to a point where it can wait.
 
@@ -81,10 +81,10 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 | `design-review` | launch the roles; they judge the design | `pass` |
 | `approval` | H1: the owner approves the design | `pass`; `change` sends it back to `design` |
 | `development` | launch the roles, with the findings when this is a fix | `pass`; `change` when the design does not fit the code |
-| `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier `BLOCKING` findings | `pass`; `fix` on any `BLOCKING` |
+| `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier findings | `pass`; `fix` on any finding |
 | `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `pass`; `fix` on a `FAIL` |
 | `landing` | land as **Landing** says, by the repository's convention; record the commit, what was verified and how, what was deferred — in the task's tracker, or in the end-of-run report | `pass` |
-| `gate` | H4: the review rounds ran out. The owner decides | `pass` to go on as it is, `fix` for one more round, `change` |
+| `gate` | the review rounds ran out. Only `MINOR` findings left: write them to `interview.md` and `pass`. Otherwise H4: the owner decides | `pass` to go on as it is, `fix` for one more round, `change` |
 
 For a role with several models, merge the findings: a `BLOCKING` from any run counts. Verdicts that differ go into the next gate message.
 
@@ -93,8 +93,7 @@ For a role with several models, merge the findings: a `BLOCKING` from any run co
 | Answer | You do |
 |---|---|
 | developer `DONE` | accept once the task branch has new commits |
-| `NEEDS_FIX`, `FAIL` | `fix`; every `BLOCKING` and `NIT` goes into the next brief at `development` |
-| `PASS` with `NIT`s only | the `NIT`s to `development` once, then `pass` |
+| any finding, whatever the verdict; `FAIL` | `fix`; every finding goes into the next brief at `development` |
 | `CANNOT`, context missing | supply it and relaunch |
 | `CANNOT`, the design does not fit the code | `change` |
 | a `design-mandated` finding | to the role at `design`: the design changes, or the finding is withdrawn |
@@ -123,7 +122,7 @@ A command role runs in the task's worktree with its substitutions filled; for `{
   The queue audit goes with the first H1.
 - **H2** — acceptance of **Acceptance** tasks. Attach the evidence from `qa/<ID>/` and a way to look in person.
 - **H3** — an **Owner-only** action.
-- **H4** — the pipeline cannot go on by itself, or the task stands at `gate`: diagnosis and two options.
+- **H4** — the pipeline cannot go on by itself, or the task stands at `gate` with a `BLOCKING` finding or a `FAIL`: diagnosis and two options.
 
 Collect decisions and hand them over in one message, each with an example of code or input, the options with their cost, and your recommendation. While a gate waits, advance the other tasks; without worktrees, up to approval.
 

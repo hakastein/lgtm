@@ -9,71 +9,56 @@ disable-model-invocation: true
 You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix. How you speak with the owner is the file `lgtm check` names as `soul`: read it before your first message to the owner and after context compaction.
 
 ```mermaid
-stateDiagram-v2
-  direction LR
-  [*] --> s0
-  state "plan" as s0 {
+flowchart LR
+  start(( )) ==> s1
+  subgraph s1 ["plan"]
     direction LR
-    [*] --> s1
-    state "design" as s1
-    s1 : architect
-    state "design-review" as s2
-    s2 : lead, security-assessment
-    state "approval" as s3
-    s3 : owner
-    state "approved" as s4
-    s1 --> s2 : DONE
-    s2 --> s3 : DONE
-    s3 --> s4 : APPROVED
-    s3 --> s1 : CHANGES_REQUESTED ≤ 3
-    s3 --> [*] : CHANGES_REQUESTED > 3 → dropped
-  }
-  state "dev" as s6 {
+    s0["design<br/><small>architect</small>"]
+    s2["design-review<br/><small>lead, security-assessment</small>"]
+    s3{{"approval<br/><small>owner</small>"}}
+    s13(("approved"))
+    e0(["dropped"])
+    s0 ==>|"DONE"| s2
+    s2 ==>|"DONE"| s3
+    s3 ==>|"APPROVED"| s13
+    s0 <-.-|"CHANGES_REQUESTED ≤ 3"| s3
+    s3 -->|"CHANGES_REQUESTED > 3"| e0
+  end
+  subgraph s4 ["dev"]
     direction LR
-    [*] --> s7
-    state "development" as s7
-    s7 : developer
-    state "review" as s8
-    s8 : reviewer-task, reviewer-tests, security-check, architect-check
-    state "review-gate" as s9
-    s9 : owner
-    state "redesign" as s10
-    state "reviewed" as s11
-    s7 --> s10 : DESIGN_DOES_NOT_FIT
-    s7 --> s8 : DONE
-    s8 --> s7 : NEEDS_FIX ≤ 3
-    s8 --> s9 : NEEDS_FIX > 3
-    s8 --> s11 : PASS
-    s9 --> s10 : DESIGN_DOES_NOT_FIT
-    s9 --> s7 : NEEDS_FIX ≤ 2
-    s9 --> [*] : NEEDS_FIX > 2 → dropped
-    s9 --> s11 : PASS
-  }
-  state "qa" as s13
-  s13 : qa
-  state "qa-gate" as s14
-  s14 : owner
-  state "landing" as s15
-  s15 : orchestrator
-  state "done" as s17
-  s0 --> s6 : approved
-  s6 --> s0 : redesign ≤ 2, then dropped
-  s6 --> s13 : reviewed
-  s13 --> s6 : FAIL ≤ 3
-  s13 --> s14 : FAIL > 3
-  s13 --> s15 : PASS
-  s14 --> s6 : NEEDS_FIX ≤ 2, then dropped
-  s14 --> s15 : PASS
-  s15 --> s17 : LANDED
+    s5["development<br/><small>developer</small>"]
+    s6["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
+    s7{{"review-gate<br/><small>owner</small>"}}
+    s14(("redesign"))
+    s16(("reviewed"))
+    e1(["dropped"])
+    s5 -->|"DESIGN_DOES_NOT_FIT"| s14
+    s5 ==>|"DONE"| s6
+    s5 <-.-|"NEEDS_FIX ≤ 3"| s6
+    s6 -->|"NEEDS_FIX > 3"| s7
+    s6 ==>|"PASS"| s16
+    s7 -->|"DESIGN_DOES_NOT_FIT"| s14
+    s5 <-.-|"NEEDS_FIX ≤ 2"| s7
+    s7 -->|"NEEDS_FIX > 2"| e1
+    s7 -->|"PASS"| s16
+  end
+  s8["qa<br/><small>qa</small>"]
+  s9{{"qa-gate<br/><small>owner</small>"}}
+  s10(["landing<br/><small>orchestrator</small>"])
+  s12(["done"])
+  s1 ==>|"approved"| s4
+  s1 <-.-|"redesign ≤ 2, then dropped"| s4
+  s4 ==>|"reviewed"| s8
+  s4 <-.-|"FAIL ≤ 3"| s8
+  s8 -->|"FAIL > 3"| s9
+  s8 ==>|"PASS"| s10
+  s4 <-.-|"NEEDS_FIX ≤ 2, then dropped"| s9
+  s9 -->|"PASS"| s10
+  s10 ==>|"LANDED"| s12
   classDef owner fill:#fff4d6,stroke:#d28e05
-  classDef final fill:#eee,stroke:#888
-  class s3 owner
-  class s4 final
-  class s9 owner
-  class s10 final
-  class s11 final
-  class s14 owner
-  class s17 final
+  classDef final fill:#eee,stroke:#888,color:#555
+  class s3,s7,s9 owner
+  class s13,e0,s14,s16,e1,s12 final
   %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
   %% dev redesign → plan ≤ 2 caps 2 loops through design, design-review, approval, development, review, review-gate
   %% review NEEDS_FIX → development ≤ 3 caps the loop development → review → development
@@ -82,7 +67,7 @@ stateDiagram-v2
   %% qa-gate NEEDS_FIX → dev ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
 ```
 
-The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. A step with roles launches them all in parallel. `≤ n` marks a limited transition: once the task has taken it `n` times, the same event takes the one marked `> n`, or ends the task where the label says `then dropped` or `→ dropped`. Every loop passes a limited transition, so every task ends at `done` or `dropped`. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
+The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. Bold arrows are the way a task goes when every step passes. A step with roles launches them all in parallel. A dotted arrow is limited, `≤ n`: once the task has taken it `n` times, the same event takes the one marked `> n`, or ends the task where the label says `then dropped`. Every loop passes a limited transition, so every task ends at `done` or `dropped`. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
 
 Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness keeps agents alive: one agent for the whole run.
 
@@ -95,7 +80,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 | `lgtm check` | at the start of the run | whether the pipeline can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
 | `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills and soul, the events the step takes, the limited transitions the task took against their limits (`loops`), a limit that ran out on the way to this step (`ran-out`), the subscription windows against their limits, the roles `held` by a window at its limit |
 | `lgtm advance <ID> <event>` | when a step is finished | the step the task enters, in the same form |
-| `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid state diagram, with the task's step and counts |
+| `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid flowchart, with the task's step and counts |
 | `lgtm status` | after context compaction | the step of every task |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
 

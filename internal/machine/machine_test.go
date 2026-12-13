@@ -189,11 +189,13 @@ func TestMermaidDrawsTheTaskWithItsCounts(t *testing.T) {
 	plain := m.Mermaid("", nil)
 	task := m.Mermaid("review", map[machine.Edge]int{back: 1})
 
-	assert.Contains(t, plain, "s1 --> s0 : NEEDS_FIX ≤ 2\n  s1 --> s2 : NEEDS_FIX > 2")
+	assert.Contains(t, plain, "  s0 <-.-|\"NEEDS_FIX ≤ 2\"| s1\n  s1 -->|\"NEEDS_FIX > 2\"| s2\n", "a limited way back is dotted")
+	assert.Contains(t, plain, "  s0 ==>|\"DONE\"| s1\n", "the main path is bold")
+	assert.Contains(t, plain, "  s1 ==>|\"PASS\"| s3\n")
 	assert.Contains(t, plain, "%% qa FAIL → development ≤ 1 caps the loop development → review → qa → development")
 	assert.NotContains(t, plain, "current")
-	assert.Contains(t, task, "s1 --> s0 : NEEDS_FIX 1/2")
-	assert.Contains(t, task, "s3 --> s0 : FAIL 0/1")
+	assert.Contains(t, task, `s0 <-.-|"NEEDS_FIX 1/2"| s1`)
+	assert.Contains(t, task, `s0 <-.-|"FAIL 0/1"| s3`)
 	assert.Contains(t, task, "class s1 current")
 	assert.Contains(t, task, "class s2 owner")
 }
@@ -309,10 +311,10 @@ func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
 
 	got := m.Mermaid("", nil)
 
-	assert.Contains(t, got, "  state \"dev\" as s")
-	assert.Regexp(t, `\n  s\d+ --> s\d+ : approved\n`, got)
-	assert.Regexp(t, `\n  s\d+ --> s\d+ : redesign ≤ 2, then dropped\n`, got)
-	assert.Contains(t, got, "\n    s6 --> [*] : NEEDS_FIX > 3 → dropped\n", "a way out to the end of the task ends the box")
-	assert.Contains(t, got, "\n    s6 --> [*] : PASS → done\n")
+	assert.Contains(t, got, "  subgraph s3 [\"dev\"]\n")
+	assert.Contains(t, got, "\n  s1 ==>|\"approved\"| s3\n", "the top of the pipeline joins the boxes")
+	assert.Contains(t, got, "\n  s1 <-.-|\"redesign ≤ 2, then dropped\"| s3\n")
+	assert.Contains(t, got, "\n    e0([\"dropped\"])\n", "a way out to the end of the task gets its own end inside the box")
+	assert.Contains(t, got, "\n    s5 -->|\"NEEDS_FIX > 3\"| e0\n")
 	assert.NotContains(t, got, `"stuck"`)
 }

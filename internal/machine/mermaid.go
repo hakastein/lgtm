@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Mermaid returns the machine as Mermaid state diagram source. The state named at is highlighted when it exists;
+// Mermaid returns the machine as Mermaid flowchart source. The state named at is highlighted when it exists;
 // a non-nil taken puts the task's counts on the limited transitions in place of their limits.
 func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 	ix := m.index()
@@ -24,20 +24,15 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 			rank[name] = len(ix.all)
 		}
 	}
-	sorted := func(states map[string]State) []string {
-		names := slices.Sorted(maps.Keys(states))
+	sorted := func(names []string) []string {
+		names = slices.Sorted(slices.Values(names))
 		slices.SortStableFunc(names, func(a, b string) int { return rank[a] - rank[b] })
 		return names
 	}
 	id := map[string]string{}
-	var number func(states map[string]State)
-	number = func(states map[string]State) {
-		for _, name := range sorted(states) {
-			id[name] = fmt.Sprintf("s%d", len(id))
-			number(states[name].States)
-		}
+	for _, name := range sorted(slices.Collect(maps.Keys(ix.all))) {
+		id[name] = fmt.Sprintf("s%d", len(id))
 	}
-	number(m.States)
 
 	ends := map[string]string{}
 	for name := range ix.all {
@@ -46,14 +41,37 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 			ends[name] = ts[0].Target
 		}
 	}
-	type arrow struct{ from, to, label string }
-	inside := map[string][]arrow{}
+
+	// The main path is the shortest way to the end of a task by first, unlimited transitions; it is drawn bold.
+	main := map[Edge]bool{}
+	from := map[string]step{}
+	for queue := []string{m.Start()}; len(queue) > 0; queue = queue[1:] {
+		if s := ix.all[queue[0]]; s.Final() && ix.parent[queue[0]] == "" {
+			for at := queue[0]; at != m.Start(); at = from[at].From {
+				for _, e := range from[at].Edges {
+					main[e] = true
+				}
+			}
+			break
+		}
+		for _, s := range ix.steps(queue[0]) {
+			if _, seen := from[s.To]; s.Plain && !seen && s.To != m.Start() {
+				from[s.To] = s
+				queue = append(queue, s.To)
+			}
+		}
+	}
+	inside := map[string][]string{}
+	nodes := map[string][]string{}
 	drawn := map[string]bool{}
-	all := slices.Sorted(maps.Keys(ix.all))
-	slices.SortStableFunc(all, func(a, b string) int { return rank[a] - rank[b] })
-	for _, name := range all {
+	local := map[string]string{}
+	for _, name := range sorted(slices.Collect(maps.Keys(ix.all))) {
 		state := ix.all[name]
+		box := ix.parent[name]
 		for _, event := range slices.Sorted(maps.Keys(state.On)) {
+			if _, ok := ends[event]; ok && len(state.States) > 0 {
+				continue
+			}
 			ts := state.On[event]
 			labels := make([]string, len(ts))
 			skip := make([]bool, len(ts))
@@ -72,65 +90,88 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 				}
 			}
 			for i, t := range ts {
-				if _, ok := ends[event]; ok && len(state.States) > 0 {
-					continue
-				}
-				if end, ok := ends[t.Target]; ok {
-					inside[ix.parent[name]] = append(inside[ix.parent[name]], arrow{id[name], "[*]", labels[i] + " → " + end})
-					continue
-				}
 				if skip[i] {
 					continue
 				}
-				drawn[t.Target] = true
-				box := ix.parent[name]
-				inside[box] = append(inside[box], arrow{id[name], id[t.Target], labels[i]})
+				to := id[t.Target]
+				end, toEnd := ends[t.Target]
+				if toEnd {
+					key := box + "\x00" + end
+					if local[key] == "" {
+						local[key] = fmt.Sprintf("e%d", len(local))
+						nodes[box] = append(nodes[box], local[key]+`(["`+end+`"])`)
+					}
+					to = local[key]
+				} else {
+					drawn[t.Target] = true
+				}
+				// A back arrow written from its target keeps dagre from turning the boxes around.
+				back := !toEnd && rank[t.Target] <= rank[name]
+				var line string
+				switch {
+				case t.Guard != nil && back:
+					line = fmt.Sprintf("%s <-.-|%q| %s", to, labels[i], id[name])
+				case t.Guard != nil:
+					line = fmt.Sprintf("%s -.->|%q| %s", id[name], labels[i], to)
+				case back:
+					line = fmt.Sprintf("%s <--|%q| %s", to, labels[i], id[name])
+				case main[Edge{name, event, t.Target}]:
+					line = fmt.Sprintf("%s ==>|%q| %s", id[name], labels[i], to)
+				default:
+					line = fmt.Sprintf("%s -->|%q| %s", id[name], labels[i], to)
+				}
+				inside[box] = append(inside[box], line)
 			}
 		}
 	}
 
 	var b strings.Builder
-	b.WriteString("stateDiagram-v2\n  direction LR\n")
-	var classes []string
-	var draw func(box string, states map[string]State, initial, indent string)
-	draw = func(box string, states map[string]State, initial, indent string) {
-		fmt.Fprintf(&b, "%s[*] --> %s\n", indent, id[initial])
-		for _, name := range sorted(states) {
+	b.WriteString("flowchart LR\n")
+	var owners, finals []string
+	var draw func(box string, states map[string]State, indent string)
+	draw = func(box string, states map[string]State, indent string) {
+		for _, name := range sorted(slices.Collect(maps.Keys(states))) {
 			state := states[name]
 			switch {
 			case len(state.States) > 0:
-				fmt.Fprintf(&b, "%sstate \"%s\" as %s {\n%s  direction LR\n", indent, name, id[name], indent)
-				draw(name, state.States, state.Initial, indent+"  ")
-				fmt.Fprintf(&b, "%s}\n", indent)
+				fmt.Fprintf(&b, "%ssubgraph %s [\"%s\"]\n%s  direction LR\n", indent, id[name], name, indent)
+				draw(name, state.States, indent+"  ")
+				fmt.Fprintf(&b, "%send\n", indent)
 			case state.Final() && (!drawn[name] || ends[name] != ""):
+			case state.Final() && ix.parent[name] != "":
+				fmt.Fprintf(&b, "%s%s((\"%s\"))\n", indent, id[name], name)
+				finals = append(finals, id[name])
+			case state.Final():
+				fmt.Fprintf(&b, "%s%s([\"%s\"])\n", indent, id[name], name)
+				finals = append(finals, id[name])
+			case state.Meta.By == Owner:
+				fmt.Fprintf(&b, "%s%s{{\"%s<br/><small>owner</small>\"}}\n", indent, id[name], name)
+				owners = append(owners, id[name])
+			case state.Meta.By == Orchestrator:
+				fmt.Fprintf(&b, "%s%s([\"%s<br/><small>orchestrator</small>\"])\n", indent, id[name], name)
 			default:
-				fmt.Fprintf(&b, "%sstate \"%s\" as %s\n", indent, name, id[name])
-				if len(state.Meta.Roles) > 0 {
-					fmt.Fprintf(&b, "%s%s : %s\n", indent, id[name], strings.Join(state.Meta.Roles, ", "))
-				}
-				if state.Meta.By != "" {
-					fmt.Fprintf(&b, "%s%s : %s\n", indent, id[name], state.Meta.By)
-				}
-				if state.Meta.By == Owner {
-					classes = append(classes, fmt.Sprintf("class %s owner", id[name]))
-				}
-				if state.Final() {
-					classes = append(classes, fmt.Sprintf("class %s final", id[name]))
-				}
+				fmt.Fprintf(&b, "%s%s[\"%s<br/><small>%s</small>\"]\n", indent, id[name], name, strings.Join(state.Meta.Roles, ", "))
 			}
 		}
-		for _, a := range inside[box] {
-			fmt.Fprintf(&b, "%s%s --> %s : %s\n", indent, a.from, a.to, a.label)
+		for _, n := range nodes[box] {
+			fmt.Fprintf(&b, "%s%s\n", indent, n)
+			finals = append(finals, strings.SplitN(n, "(", 2)[0])
+		}
+		for _, line := range inside[box] {
+			fmt.Fprintf(&b, "%s%s\n", indent, line)
 		}
 	}
-	draw("", m.States, m.Initial, "  ")
-	b.WriteString("  classDef owner fill:#fff4d6,stroke:#d28e05\n  classDef final fill:#eee,stroke:#888\n")
-	if _, ok := ix.all[at]; ok {
-		b.WriteString("  classDef current stroke-width:4px,stroke:#338ced\n")
-		classes = append(classes, fmt.Sprintf("class %s current", id[at]))
+	fmt.Fprintf(&b, "  start(( )) ==> %s\n", id[m.Initial])
+	draw("", m.States, "  ")
+	b.WriteString("  classDef owner fill:#fff4d6,stroke:#d28e05\n  classDef final fill:#eee,stroke:#888,color:#555\n")
+	if len(owners) > 0 {
+		fmt.Fprintf(&b, "  class %s owner\n", strings.Join(owners, ","))
 	}
-	for _, c := range classes {
-		fmt.Fprintf(&b, "  %s\n", c)
+	if len(finals) > 0 {
+		fmt.Fprintf(&b, "  class %s final\n", strings.Join(finals, ","))
+	}
+	if _, ok := ix.all[at]; ok {
+		fmt.Fprintf(&b, "  classDef current stroke-width:4px,stroke:#338ced\n  class %s current\n", id[at])
 	}
 	loops := m.Loops()
 	for _, e := range m.Transitions() {

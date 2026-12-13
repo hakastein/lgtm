@@ -284,14 +284,17 @@ type step struct {
 	From, To string
 	Edges    []Edge
 	Limited  []Edge
+	// Plain: every transition of the step is the first one tried for its event, with no limit.
+	Plain bool
 }
 
 func (ix index) steps(name string) []step {
 	var out []step
 	for _, event := range slices.Sorted(maps.Keys(ix.all[name].On)) {
 		for _, p := range ix.paths(name, event) {
-			s := step{From: name, To: p.to}
+			s := step{From: name, To: p.to, Plain: true}
 			for _, l := range p.links {
+				s.Plain = s.Plain && !l.limited && len(l.skipped) == 0
 				s.Edges = append(s.Edges, l.edge)
 				if l.limited {
 					s.Limited = append(s.Limited, l.edge)

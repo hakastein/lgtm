@@ -9,7 +9,8 @@ import (
 	"github.com/hakastein/smith/agent"
 )
 
-// An empty task is the run's own patch.
+// Override returns the patch lgtm set saved for the task of the run, or for the run itself when task is empty. It
+// returns nil and no error when there is none.
 func (db *DB) Override(run int64, task string) ([]byte, error) {
 	var patch string
 	err := db.QueryRow("SELECT patch FROM overrides WHERE run = ? AND task = ?", run, task).Scan(&patch)
@@ -19,6 +20,7 @@ func (db *DB) Override(run int64, task string) ([]byte, error) {
 	return []byte(patch), err
 }
 
+// OverriddenTasks returns the tasks of the run that have a patch of their own, sorted.
 func (db *DB) OverriddenTasks(run int64) ([]string, error) {
 	rows, err := db.Query("SELECT task FROM overrides WHERE run = ? AND task != '' ORDER BY task", run)
 	if err != nil {
@@ -36,6 +38,8 @@ func (db *DB) OverriddenTasks(run int64) ([]string, error) {
 	return out, rows.Err()
 }
 
+// SetOverride replaces the patch of the task of the run, or of the run itself when task is empty. A nil patch
+// removes it.
 func (db *DB) SetOverride(run int64, task string, patch []byte) error {
 	if patch == nil {
 		_, err := db.Exec("DELETE FROM overrides WHERE run = ? AND task = ?", run, task)
@@ -46,13 +50,19 @@ func (db *DB) SetOverride(run int64, task string, patch []byte) error {
 	return err
 }
 
+// Subscription is the last reading of a harness's subscription windows.
 type Subscription struct {
-	Driver  string
+	// Driver names the harness.
+	Driver string
+	// Checked is when the windows were last asked for, whether or not the harness answered.
 	Checked time.Time
-	Limits  *agent.Limits
-	Error   string
+	// Limits are the windows of the last reading that succeeded; nil before the first one.
+	Limits *agent.Limits
+	// Error is why the last reading failed; empty when it succeeded.
+	Error string
 }
 
+// Subscription returns the last reading of the harness; its zero Checked means the harness was never read.
 func (db *DB) Subscription(driver string) (Subscription, error) {
 	sub := Subscription{Driver: driver}
 	var checked, limits string
@@ -73,7 +83,8 @@ func (db *DB) Subscription(driver string) (Subscription, error) {
 	return sub, nil
 }
 
-// A failed reading keeps the windows read before.
+// SaveSubscription records a reading of the harness made at checked: the windows it got, or the failure. A failed
+// reading keeps the windows of the last one that succeeded.
 func (db *DB) SaveSubscription(driver string, checked time.Time, limits *agent.Limits, failure error) error {
 	if failure != nil {
 		_, err := db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, '', ?)
@@ -91,7 +102,8 @@ func (db *DB) SaveSubscription(driver string, checked time.Time, limits *agent.L
 	return err
 }
 
-// The session that called lgtm in the run is its orchestrator.
+// Caller reports whether the session of the harness has called lgtm in the run. Only the orchestrator calls lgtm,
+// so this tells the orchestrator's session from the roles'.
 func (db *DB) Caller(run int64, driver, session string) (bool, error) {
 	var n int
 	err := db.QueryRow("SELECT count(*) FROM calls WHERE run = ? AND driver = ? AND session = ?", run, driver, session).Scan(&n)

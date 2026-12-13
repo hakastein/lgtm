@@ -56,6 +56,8 @@ type payload struct {
 	Cwd          string `json:"cwd"`
 }
 
+// Hook records the hook event data that the harness of driver sent, and returns the event as recorded. It returns
+// nil and no error when the session works in no directory with a run: such events are not kept.
 func Hook(db *store.DB, driver string, data []byte, now time.Time) (*store.Event, error) {
 	if _, err := get(driver); err != nil {
 		return nil, err

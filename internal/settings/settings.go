@@ -45,16 +45,23 @@ type Settings struct {
 	// ReviewRounds is how many review rounds a task gets before the owner decides.
 	ReviewRounds int `json:"review-rounds" yaml:"review-rounds"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
-	Prices string                        `json:"prices" yaml:"prices"`
-	Hooks  []string                      `json:"hooks,omitempty" yaml:"hooks,omitempty"`
+	Prices string   `json:"prices" yaml:"prices"`
+	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
+	// Limits maps a harness to its subscription windows, and each window to the percent of it at which roles on
+	// the harness stop. Window names are the harness's own, such as five_hour and seven_day.
 	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty"`
 	// Overridden lists the repository's entries the local file replaces or removes.
-	Overridden []string       `json:"overridden,omitempty" yaml:"overridden,omitempty"`
-	Overrides  map[string]any `json:"overrides,omitempty" yaml:"overrides,omitempty"`
+	Overridden []string `json:"overridden,omitempty" yaml:"overridden,omitempty"`
+	// Overrides holds the patches Load applied over the files, keyed by Override.Scope. Settings files cannot set it.
+	Overrides map[string]any `json:"overrides,omitempty" yaml:"overrides,omitempty"`
 }
 
+// Override is a JSON Merge Patch over the settings files, kept outside them: for a whole run or for one task.
 type Override struct {
+	// Scope names what the patch is for, as lgtm config shows it: "run" or "task <ID>".
+
 	Scope string
+	// Patch is the JSON document of the patch.
 	Patch []byte
 }
 
@@ -64,8 +71,10 @@ type Role struct {
 	Assignment string   `json:"assignment,omitempty" yaml:"assignment,omitempty"`
 	Models     []string `json:"models,omitempty" yaml:"models,omitempty"`
 	Command    string   `json:"command,omitempty" yaml:"command,omitempty"`
-	Harness    string   `json:"harness,omitempty" yaml:"harness,omitempty"`
-	Skills     []string `json:"skills,omitempty" yaml:"skills,omitempty"`
+	// Harness is the harness a command role runs in, by its driver name; its subscription is the one the role
+	// spends. A role with Models runs in the orchestrator's harness and leaves it empty.
+	Harness string   `json:"harness,omitempty" yaml:"harness,omitempty"`
+	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	// Helpers are roles this role hands parts of its work to while it works.
 	Helpers []string `json:"helpers,omitempty" yaml:"helpers,omitempty"`
 	// Tools is derived: the tools whose For names this role or all.
@@ -97,6 +106,12 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
+// Load reads the settings of the repository repo with the personal settings under configDir.
+//
+// It merges the built-in defaults, then each settings file that exists, then each override in order, every one as a
+// JSON Merge Patch (RFC 7396) over the result so far, and validates what comes out. Load fails when no settings file
+// exists, when a file or an override does not parse, or when the merged settings are invalid; the error lists every
+// problem found.
 func Load(configDir, repo string, overrides ...Override) (*Settings, error) {
 	base := map[string]any{}
 	if err := yaml.Unmarshal(defaults, &base); err != nil {

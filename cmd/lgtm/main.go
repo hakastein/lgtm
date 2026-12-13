@@ -163,6 +163,8 @@ func scopeOf(task string) string {
 	return "task " + task
 }
 
+// overridesOf returns the run's override and the task's, in the order Load applies them. With run 0 there are none;
+// with no task, only the run's.
 func overridesOf(db *store.DB, run int64, task string) ([]settings.Override, error) {
 	var out []settings.Override
 	if run == 0 {
@@ -371,6 +373,8 @@ type run struct {
 	state    *pipeline.State
 }
 
+// openRun starts the run of the working directory, or opens it, with the settings that hold for task: the files
+// with the run's override, and the task's when task is set.
 func openRun(task string) (*run, error) {
 	root, git, err := repoRoot()
 	if err != nil {
@@ -463,8 +467,12 @@ func hookCmd() *cobra.Command {
 	}
 }
 
+// promptEvent is the hook event of an arriving prompt in Claude Code and Codex. Both add the additionalContext of
+// its output to the session's context; Antigravity CLI has no such event.
 const promptEvent = "UserPromptSubmit"
 
+// hook records the event on stdin, starts the background reading of journals and of subscription windows, and on
+// a prompt in the orchestrator's session returns the warning on windows near their limits for its context.
 func hook(driver string, stdin io.Reader) (string, error) {
 	payload, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	if err != nil {
@@ -522,6 +530,8 @@ func runSettings(db *store.DB, run int64, task string) (*settings.Settings, erro
 	return loadAt(repo, overrides...)
 }
 
+// harnesses returns the harnesses whose windows the run watches: those the run's settings limit and those any
+// task's override adds.
 func harnesses(db *store.DB, run int64) ([]string, error) {
 	tasks, err := db.OverriddenTasks(run)
 	if err != nil {
@@ -540,6 +550,7 @@ func harnesses(db *store.DB, run int64) ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
+// limitsMaxAge is how old a reading of the windows may be before lgtm asks the harness again.
 const limitsMaxAge = time.Minute
 
 func refreshCmd() *cobra.Command {
@@ -764,6 +775,8 @@ func load(overrides ...settings.Override) (*settings.Settings, error) {
 	return loadAt(root, overrides...)
 }
 
+// loadAt loads the settings of the repository root with the overrides and checks every harness they name against
+// the drivers lgtm has.
 func loadAt(root string, overrides ...settings.Override) (*settings.Settings, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {

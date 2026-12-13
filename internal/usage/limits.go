@@ -16,10 +16,15 @@ import (
 	"github.com/hakastein/lgtm/internal/store"
 )
 
-// The orchestrator hears about a window from this many percent below its limit.
+// Margin is how many percentage points below its limit a window counts as near it.
 const Margin = 10
 
-// Without wait, a refresh already running makes this one a no-op.
+// Refresh asks each of the harnesses for its subscription windows, unless its last reading is younger than maxAge,
+// and records the readings in db, failed ones included.
+//
+// Readings are serialized across processes. With wait, Refresh waits for one already running; without it, Refresh
+// returns at once and leaves the harnesses to the one running. The error is a database or lock failure, or a harness
+// lgtm has no driver for; a harness that does not answer is a failed reading.
 func Refresh(db *store.DB, harnesses []string, now time.Time, maxAge time.Duration, wait bool) error {
 	lock := flock.New(db.Path + ".limits.lock")
 	if wait {
@@ -50,16 +55,24 @@ func Refresh(db *store.DB, harnesses []string, now time.Time, maxAge time.Durati
 	return nil
 }
 
+// Reading is one window of a harness's subscription against the limit the settings give it.
 type Reading struct {
 	Harness, Window string
-	Used, Limit     float64
-	ResetsAt        time.Time
-	Unread          string
+	// Used and Limit are percents of the window.
+	Used, Limit float64
+	// ResetsAt is when the window resets; zero when the harness does not say.
+	ResetsAt time.Time
+	// Unread says why the window has no reading; empty when Used holds one.
+	Unread string
 }
 
-func (r Reading) Near() bool    { return r.Unread == "" && r.Used >= r.Limit-Margin }
+// Near reports whether the window is read and within Margin of its limit or past it.
+func (r Reading) Near() bool { return r.Unread == "" && r.Used >= r.Limit-Margin }
+
+// Reached reports whether the window is read and at its limit or past it.
 func (r Reading) Reached() bool { return r.Unread == "" && r.Used >= r.Limit }
 
+// String formats the reading for the orchestrator and the owner: "claude seven_day 87% of 95%, resets …".
 func (r Reading) String() string {
 	if r.Unread != "" {
 		return fmt.Sprintf("%s %s: %s", r.Harness, r.Window, r.Unread)
@@ -71,6 +84,8 @@ func (r Reading) String() string {
 	return line
 }
 
+// Readings returns a Reading for every window s.Limits names, sorted by harness and window, from the last reading
+// of each harness in db. It reads no harness itself; Refresh does.
 func Readings(db *store.DB, s *settings.Settings) ([]Reading, error) {
 	var out []Reading
 	for _, harness := range slices.Sorted(maps.Keys(s.Limits)) {
@@ -108,6 +123,8 @@ func windowOf(sub store.Subscription, name string) (agent.Window, bool) {
 	return w, ok
 }
 
+// Held returns why roles on the harness wait: its windows at their limits, joined by "; ". It returns an empty
+// string when none is.
 func Held(readings []Reading, harness string) string {
 	var reached []string
 	for _, r := range readings {
@@ -118,6 +135,8 @@ func Held(readings []Reading, harness string) string {
 	return strings.Join(reached, "; ")
 }
 
+// Warning returns the note for the orchestrator's context on the windows near their limits, or an empty string
+// when none is.
 func Warning(readings []Reading) string {
 	var lines []string
 	for _, r := range readings {

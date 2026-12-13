@@ -62,19 +62,26 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) 
 	out, err = lgtm(sub, "task", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "step: design")
+	assert.Contains(t, out, "events:\n  - DONE")
 	for _, want := range []string{"step: design-review", "step: approval"} {
-		out, err = lgtm(dir, "advance", "T-1", "pass")
+		out, err = lgtm(dir, "advance", "T-1", "DONE")
 		require.NoError(t, err, out)
 		assert.Contains(t, out, want)
 	}
 
-	out, err = lgtm(sub, "advance", "T-1", "pass")
+	out, err = lgtm(sub, "advance", "T-1", "APPROVED")
 	require.Error(t, err)
 	assert.Contains(t, out, "git")
 
 	out, err = lgtm(dir, "status")
 	require.NoError(t, err, out)
-	assert.Equal(t, "T-1\tapproval", strings.TrimSpace(out))
+	assert.Equal(t, "T-1\tapproval\tround 1", strings.TrimSpace(out))
+
+	out, err = lgtm(dir, "pipeline", "--task", "T-1")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "flowchart LR")
+	assert.Contains(t, out, `-.->|"CHANGES_REQUESTED 0 of 3"|`)
+	assert.Contains(t, out, "class s2 current")
 }
 
 func TestCheckRunsToolChecksInItsOwnShell(t *testing.T) {

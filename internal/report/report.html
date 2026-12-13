@@ -179,7 +179,7 @@
 
 <script>
 // Every screen is a hash route and every link a plain anchor, so back and forward work; data comes from /api/report.
-const stepOrder = ['design', 'design-review', 'approval', 'development', 'review', 'qa', 'landing', 'gate'];
+let stepOrder = [];
 const kindName = {role: 'role', orchestrator: 'orchestrator', unbriefed: 'no brief'};
 // Unrecorded holds the journal's usage field names; the tokens object uses its own.
 const tokenKinds = [
@@ -225,7 +225,8 @@ async function load() {
   const r = await fetch('api/report', {cache: 'no-store'});
   if (!r.ok) throw new Error(`api/report: ${r.status} ${(await r.text()).trim()}`);
   data = await r.json();
-  for (const k of ['tasks', 'roles', 'models', 'steps', 'sessions', 'drivers']) data[k] ||= [];
+  for (const k of ['tasks', 'roles', 'models', 'steps', 'sessions', 'drivers', 'stepOrder']) data[k] ||= [];
+  stepOrder = data.stepOrder;
 }
 
 // ---- formatting
@@ -305,7 +306,7 @@ const costWidth = list => list.some(t => t.unpriced) ? '180px' : '84px';
 // ---- pieces
 
 const cssVar = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const stepVar = s => { const i = stepOrder.indexOf(s); return i < 0 ? '--c0' : `--c${i + 1}`; };
+const stepVar = s => { const i = stepOrder.indexOf(s); return i < 0 || i >= 8 ? '--c0' : `--c${i + 1}`; };
 const swatch = v => h('span', {class: 'sw', style: `background:var(${v})`});
 // rolePalette gives each role of a list a categorical slot by name; roles past the eighth share the neutral one.
 function rolePalette(sessions) {
@@ -584,7 +585,7 @@ const pages = {
       head('Tasks', plural(list.length, 'task')),
       card('', table(`minmax(140px,1.4fr) minmax(110px,.9fr) 56px 64px 84px 76px 76px 76px 76px ${costWidth(list)}`,
         ['task', 'step', 'round', 'visits', 'sessions', 'approval & gate', 'active', 'wait', 'tokens', 'cost'],
-        list.map(t => ({key: t.id, href: go.task(t.id), sort: [t.id, t.step === 'done' ? 99 : stepOrder.indexOf(t.step), t.round, t.visits.length, t.sessions, t.ownerMs, t.activeMs, t.waitMs, tokSum(t), t.cost],
+        list.map(t => ({key: t.id, href: go.task(t.id), sort: [t.id, stepOrder.includes(t.step) ? stepOrder.indexOf(t.step) : 99, t.round, t.visits.length, t.sessions, t.ownerMs, t.activeMs, t.waitMs, tokSum(t), t.cost],
           cells: [h('span', {class: 'mono trunc', title: t.id}, t.id), h('span', {}, stepTag(t.step)), numCell(t.round), numCell(t.visits.length), numCell(t.sessions),
             durCell(t.ownerMs), durCell(t.activeMs), durCell(t.waitMs), tokAll(t), cost(t)]})),
         {empty: 'No tasks', min: '1000px'})),

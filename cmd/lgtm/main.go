@@ -22,6 +22,7 @@ import (
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
 
+	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/report"
@@ -40,7 +41,7 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(configCmd(), checkCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
+	root.AddCommand(configCmd(), checkCmd(), pipelineCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -139,6 +140,38 @@ func sourceOf(task string) string {
 	return "task " + task
 }
 
+func pipelineCmd() *cobra.Command {
+	var task string
+	c := &cobra.Command{
+		Use:   "pipeline",
+		Short: "Print the pipeline as a Mermaid flowchart, its loops with their limits; with --task, the task's step and the limited transitions it took",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if task == "" {
+				s, err := load()
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprint(cmd.OutOrStdout(), s.Pipeline.Mermaid("", nil))
+				return err
+			}
+			r, err := openRun(task, values{})
+			if err != nil {
+				return err
+			}
+			defer r.db.Close()
+			t, ok := r.state.Tasks[task]
+			if !ok {
+				return fmt.Errorf("task %s has not started", task)
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), r.settings.Pipeline.Mermaid(t.Step, t.Taken()))
+			return err
+		},
+	}
+	c.Flags().StringVar(&task, "task", "", "with the step and the counts of this task")
+	return c
+}
+
 func layersOf(db *store.DB, run int64, task string) ([]settings.Layer, error) {
 	if run == 0 {
 		return nil, nil
@@ -162,11 +195,15 @@ func layersOf(db *store.DB, run int64, task string) ([]settings.Layer, error) {
 
 // report is what the orchestrator needs to know about a task at its step.
 type taskReport struct {
-	Task         string                   `yaml:"task"`
-	Step         string                   `yaml:"step"`
-	Round        int                      `yaml:"round,omitempty"`
-	From         string                   `yaml:"from,omitempty"`
-	Outcomes     string                   `yaml:"outcomes,omitempty"`
+	Task   string   `yaml:"task"`
+	Step   string   `yaml:"step"`
+	Round  int      `yaml:"round,omitempty"`
+	By     string   `yaml:"by,omitempty"`
+	Events []string `yaml:"events,omitempty"`
+	// RanOut are the limited transitions the task passed over to reach its step.
+	RanOut []string `yaml:"ran-out,omitempty"`
+	// Loops are the limited transitions the task took, against their limits.
+	Loops        []string                 `yaml:"loops,omitempty"`
 	Orchestrator settings.Orchestrator    `yaml:"orchestrator,omitempty"`
 	Roles        map[string]settings.Role `yaml:"roles,omitempty"`
 	// Helpers are the roles the step's roles hand parts of their work to.
@@ -175,33 +212,35 @@ type taskReport struct {
 	Held    map[string]string        `yaml:"held,omitempty"`
 }
 
-var outcomesOf = map[string]string{
-	pipeline.Design:       "pass",
-	pipeline.DesignReview: "pass",
-	pipeline.Approval:     "pass, change",
-	pipeline.Development:  "pass, change",
-	pipeline.Review:       "pass, fix",
-	pipeline.QA:           "pass, fix",
-	pipeline.Landing:      "pass",
-	pipeline.Gate:         "pass, fix, change",
-}
-
 func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
-	r := taskReport{Task: id, Step: task.Step, Round: task.Round, From: task.From,
-		Outcomes: outcomesOf[task.Step], Orchestrator: s.Orchestrator}
+	m := &s.Pipeline
+	state := m.States[task.Step]
+	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
+		Orchestrator: s.Orchestrator}
 	if r.Orchestrator.Soul != "" {
 		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
+	}
+	if last, ok := task.Last(); ok {
+		for _, e := range m.RanOut(last.From, last.Event, last.To) {
+			r.RanOut = append(r.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
+		}
+	}
+	taken := task.Taken()
+	for _, e := range m.Edges() {
+		if limit := m.Limit(e); limit > 0 && taken[e] > 0 {
+			r.Loops = append(r.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
+		}
 	}
 	for _, reading := range readings {
 		r.Limits = append(r.Limits, reading.String())
 	}
-	if names := s.Pipeline[task.Step]; len(names) > 0 {
+	if names := state.Meta.Roles; len(names) > 0 {
 		r.Roles = map[string]settings.Role{}
 		for _, name := range names {
 			r.Roles[name] = withRoleFile(s, repo, name)
 		}
 	}
-	for queue := slices.Clone(s.Pipeline[task.Step]); len(queue) > 0; queue = queue[1:] {
+	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
 		for _, name := range s.Roles[queue[0]].Helpers {
 			if _, ok := r.Helpers[name]; ok {
 				continue
@@ -260,7 +299,7 @@ func taskCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
-			task := r.state.Task(args[0], r.settings)
+			task := r.state.Task(args[0], &r.settings.Pipeline)
 			if err := r.needGit(args[0], task); err != nil {
 				return err
 			}
@@ -283,9 +322,9 @@ func taskCmd() *cobra.Command {
 
 func advanceCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "advance <id> <outcome>",
-		Short: "Move a task by the outcome of its step and print the step it enters",
-		Long:  "Outcomes: pass — the step is finished; fix — review or qa found something for the developer; change — the design has to change.",
+		Use:   "advance <id> <event>",
+		Short: "Move a task by the event its step ended with and print the step it enters",
+		Long:  "The events a step takes are the ones lgtm task prints under events.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := openRun(args[0], values{})
@@ -293,7 +332,7 @@ func advanceCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
-			task, err := r.state.Advance(args[0], args[1], r.settings)
+			task, err := r.state.Advance(args[0], args[1], &r.settings.Pipeline)
 			if err != nil {
 				return err
 			}
@@ -334,9 +373,6 @@ func statusCmd() *cobra.Command {
 				line := fmt.Sprintf("%s\t%s", id, task.Step)
 				if task.Round > 0 {
 					line += fmt.Sprintf("\tround %d", task.Round)
-				}
-				if task.From != "" {
-					line += "\tfrom " + task.From
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), line)
 			}
@@ -386,7 +422,7 @@ func openRun(task string, v values) (*run, error) {
 }
 
 func (r *run) needGit(id string, task *pipeline.Task) error {
-	if r.git || !pipeline.NeedsGit(task.Step) {
+	if r.git || !r.settings.Pipeline.States[task.Step].Meta.Branch {
 		return nil
 	}
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
@@ -633,16 +669,18 @@ func reportCmd() *cobra.Command {
 			}
 			defer db.Close()
 			var roles []string
+			var m *machine.Machine
 			if s, err := load(); err == nil {
 				for name := range s.Roles {
 					roles = append(roles, name)
 				}
+				m = &s.Pipeline
 			}
 			build := func() (*report.Report, error) {
 				if err := usage.Ingest(db, true); err != nil {
 					return nil, err
 				}
-				return report.Build(db, main, roles, time.Now())
+				return report.Build(db, main, roles, m, time.Now())
 			}
 			if asJSON {
 				r, err := build()
@@ -718,7 +756,7 @@ func checkCmd() *cobra.Command {
 			if git {
 				fmt.Fprintf(out, "ok    run: %s\n", main)
 			} else {
-				fmt.Fprintf(out, "--    run: %s, not in a git repository: a task stops before %s\n", main, pipeline.Development)
+				fmt.Fprintf(out, "--    run: %s, not in a git repository: a task stops before a step that works on its branch\n", main)
 			}
 			if err := usage.Ingest(db, true); err != nil {
 				return err

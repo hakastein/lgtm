@@ -12,9 +12,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 )
+
+func builtin(t *testing.T) *machine.Machine {
+	t.Helper()
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
+	s, err := settings.Load(t.TempDir(), repo)
+	require.NoError(t, err)
+	return &s.Pipeline
+}
 
 func open(t *testing.T) *store.DB {
 	t.Helper()
@@ -28,11 +38,11 @@ func TestTheStateSurvivesAReload(t *testing.T) {
 	db := open(t)
 	run, err := db.StartRun("/repo", time.Now())
 	require.NoError(t, err)
-	s := &settings.Settings{ReviewRounds: 2, Pipeline: map[string][]string{"design": {"architect"}, "development": {"developer"}}}
+	m := builtin(t)
 	st, err := db.State(run)
 	require.NoError(t, err)
-	st.Task("T-1", s)
-	task, err := st.Advance("T-1", "pass", s)
+	st.Task("T-1", m)
+	task, err := st.Advance("T-1", "DONE", m)
 	require.NoError(t, err)
 	require.NoError(t, db.SaveTask(run, "T-1", task))
 
@@ -40,9 +50,9 @@ func TestTheStateSurvivesAReload(t *testing.T) {
 
 	require.NoError(t, err)
 	got := reloaded.Tasks["T-1"]
-	assert.Equal(t, "approval", got.Step)
+	assert.Equal(t, "design-review", got.Step)
 	require.Len(t, got.Visits, 2)
-	assert.Equal(t, "pass", got.Visits[0].Outcome)
+	assert.Equal(t, "DONE", got.Visits[0].Outcome)
 	assert.WithinDuration(t, task.Visits[1].Entered, got.Visits[1].Entered, time.Millisecond)
 	assert.True(t, got.Visits[1].Left.IsZero())
 }
@@ -79,7 +89,7 @@ func TestARunAndEachOfItsTasksKeepTheirValues(t *testing.T) {
 	db := open(t)
 	run, err := db.StartRun("/repo", time.Now())
 	require.NoError(t, err)
-	require.NoError(t, db.SetValues(run, "", []byte(`{"review-rounds": 3}`)))
+	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["sonnet high"]}`)))
 	require.NoError(t, db.SetValues(run, "T-1", []byte(`{"models": ["opus high"]}`)))
 	require.NoError(t, db.SetValues(run, "T-2", []byte(`{}`)))
 	require.NoError(t, db.SetValues(run, "T-2", nil))
@@ -89,7 +99,7 @@ func TestARunAndEachOfItsTasksKeepTheirValues(t *testing.T) {
 	tasks, err := db.TasksWithValues(run)
 	require.NoError(t, err)
 
-	assert.JSONEq(t, `{"review-rounds": 3}`, string(runDoc))
+	assert.JSONEq(t, `{"models": ["sonnet high"]}`, string(runDoc))
 	assert.Equal(t, []string{"T-1"}, tasks)
 }
 
@@ -111,6 +121,48 @@ func TestADatabaseOfLgtm040OpensWithItsRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), run)
 	assert.NoError(t, db.SetValues(run, "", []byte(`{}`)))
+}
+
+func TestATaskOfLgtm040GoesOnWithEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	schema, err := os.ReadFile("migrations/00001_runs_and_usage.sql")
+	require.NoError(t, err)
+	old, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = old.Exec(string(schema) + `PRAGMA user_version = 1;
+INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
+INSERT INTO tasks (run, id, step, round, from_step) VALUES (1, 'T-1', 'gate', 2, 'review');
+INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALUES
+  (1, 'T-1', 0, 'design', 0, '', '', 'pass'),
+  (1, 'T-1', 1, 'design-review', 0, '', '', 'pass'),
+  (1, 'T-1', 2, 'approval', 0, '', '', 'pass'),
+  (1, 'T-1', 3, 'development', 0, '', '', 'pass'),
+  (1, 'T-1', 4, 'review', 1, '', '', 'fix'),
+  (1, 'T-1', 5, 'development', 1, '', '', 'pass'),
+  (1, 'T-1', 6, 'review', 2, '', '', 'fix'),
+  (1, 'T-1', 7, 'gate', 2, '', '', '');`)
+	require.NoError(t, err)
+	require.NoError(t, old.Close())
+
+	db, err := store.Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	st, err := db.State(1)
+	require.NoError(t, err)
+
+	task := st.Tasks["T-1"]
+	assert.Equal(t, "review-gate", task.Step)
+	assert.Equal(t, 1, task.Round)
+	var outcomes []string
+	for _, v := range task.Visits {
+		outcomes = append(outcomes, v.Step+" "+v.Outcome)
+	}
+	assert.Equal(t, []string{"design DONE", "design-review DONE", "approval APPROVED", "development DONE",
+		"review NEEDS_FIX", "development DONE", "review NEEDS_FIX", "review-gate "}, outcomes)
+	assert.Equal(t, 2, task.Visits[6].Round)
+	next, err := st.Advance("T-1", "NEEDS_FIX", builtin(t))
+	require.NoError(t, err)
+	assert.Equal(t, "development", next.Step)
 }
 
 func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {

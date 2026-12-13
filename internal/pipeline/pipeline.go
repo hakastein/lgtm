@@ -1,47 +1,19 @@
-// Package pipeline keeps where each task of a run stands and moves it from one
-// step to the next.
 package pipeline
 
 import (
-	"errors"
 	"fmt"
-	"slices"
 	"sort"
-	"strings"
 	"time"
 
-	"github.com/hakastein/lgtm/internal/settings"
+	"github.com/hakastein/lgtm/internal/machine"
 )
-
-const (
-	Design       = "design"
-	DesignReview = "design-review"
-	Approval     = "approval"
-	Development  = "development"
-	Review       = "review"
-	QA           = "qa"
-	Landing      = "landing"
-	Gate         = "gate"
-	Done         = "done"
-)
-
-// Outcomes of a step.
-const (
-	Pass   = "pass"   // the step is finished, go on
-	Fix    = "fix"    // review or qa found something for the developer
-	Change = "change" // the design has to change
-)
-
-var Outcomes = []string{Pass, Fix, Change}
 
 // Task is where one task stands.
 type Task struct {
 	Step string
-	// Round counts the review rounds the task has entered.
+	// Round counts the task's entries into Step, this one included.
 	Round int
-	// From is the step a gate was reached from.
-	From string
-	// Visits are the steps the task entered, the current one last.
+	// Visits are the steps the task entered, the current one last; a final step gets no visit.
 	Visits []Visit
 }
 
@@ -52,6 +24,30 @@ type Visit struct {
 	Entered time.Time
 	Left    time.Time
 	Outcome string
+}
+
+// Taken counts the transitions the task took, keyed by edge.
+func (t *Task) Taken() map[machine.Edge]int {
+	taken := map[machine.Edge]int{}
+	for i := 1; i < len(t.Visits); i++ {
+		taken[machine.Edge{From: t.Visits[i-1].Step, Event: t.Visits[i-1].Outcome, To: t.Visits[i].Step}]++
+	}
+	if n := len(t.Visits); n > 0 && t.Visits[n-1].Outcome != "" {
+		taken[machine.Edge{From: t.Visits[n-1].Step, Event: t.Visits[n-1].Outcome, To: t.Step}]++
+	}
+	return taken
+}
+
+// Last returns the transition that brought the task to its step, and false for a task at its first step.
+func (t *Task) Last() (machine.Edge, bool) {
+	n := len(t.Visits)
+	if n > 0 && t.Visits[n-1].Outcome != "" {
+		return machine.Edge{From: t.Visits[n-1].Step, Event: t.Visits[n-1].Outcome, To: t.Step}, true
+	}
+	if n < 2 {
+		return machine.Edge{}, false
+	}
+	return machine.Edge{From: t.Visits[n-2].Step, Event: t.Visits[n-2].Outcome, To: t.Step}, true
 }
 
 // State is every task of the run.
@@ -77,145 +73,46 @@ func (st *State) IDs() []string {
 	return ids
 }
 
-// Task returns the task, entering it at its first step when it is new.
-func (st *State) Task(id string, s *settings.Settings) *Task {
+// Task returns the task, entering it at the initial step when it is new.
+func (st *State) Task(id string, m *machine.Machine) *Task {
 	if task, ok := st.Tasks[id]; ok {
 		return task
 	}
 	task := &Task{}
-	task.enter(forward(Design, s), st.Now())
+	task.enter(m.Initial, m, st.Now())
 	st.Tasks[id] = task
 	return task
 }
 
-// Advance moves the task by the outcome of its current step.
-func (st *State) Advance(id, outcome string, s *settings.Settings) (*Task, error) {
+// Advance moves the task by the event its step ended with.
+func (st *State) Advance(id, event string, m *machine.Machine) (*Task, error) {
 	task, ok := st.Tasks[id]
 	if !ok {
 		return nil, fmt.Errorf("task %s has not started", id)
 	}
-	next, err := task.next(outcome, s)
+	next, err := m.Next(task.Step, event, task.Taken())
 	if err != nil {
 		return nil, fmt.Errorf("task %s: %w", id, err)
 	}
 	now := st.Now()
 	if n := len(task.Visits); n > 0 {
-		task.Visits[n-1].Left, task.Visits[n-1].Outcome = now, outcome
+		task.Visits[n-1].Left, task.Visits[n-1].Outcome = now, event
 	}
-	if next == Gate {
-		task.From = task.Step
-	} else if task.Step == Gate {
-		task.From = ""
-	}
-	task.enter(next, now)
+	task.enter(next, m, now)
 	return task, nil
 }
 
-func (t *Task) enter(step string, now time.Time) {
-	switch step {
-	case Review:
-		t.Round++
-	case Design:
-		t.Round = 0 // a changed design is reviewed from the first round
-	}
+func (t *Task) enter(step string, m *machine.Machine, now time.Time) {
 	t.Step = step
-	if step != Done {
-		t.Visits = append(t.Visits, Visit{Step: step, Round: t.Round, Entered: now})
+	if m.States[step].Final() {
+		t.Round = 0
+		return
 	}
-}
-
-func (t *Task) next(outcome string, s *settings.Settings) (string, error) {
-	hasDesign := len(s.Pipeline[Design]) > 0
-	toDeveloper := func() string {
-		if t.Round >= s.ReviewRounds {
-			return Gate
+	t.Round = 1
+	for _, v := range t.Visits {
+		if v.Step == step {
+			t.Round++
 		}
-		return forward(Development, s)
 	}
-	refuse := func(allowed ...string) (string, error) {
-		return "", fmt.Errorf("%s takes %s, not %q", t.Step, strings.Join(allowed, " or "), outcome)
-	}
-
-	switch t.Step {
-	case Design, DesignReview:
-		if outcome == Pass {
-			return forward(after(t.Step), s), nil
-		}
-		return refuse(Pass)
-	case Approval:
-		switch outcome {
-		case Pass:
-			return forward(Development, s), nil
-		case Change:
-			return Design, nil
-		}
-		return refuse(Pass, Change)
-	case Development:
-		switch {
-		case outcome == Pass:
-			return forward(Review, s), nil
-		case outcome == Change && hasDesign:
-			return Design, nil
-		case hasDesign:
-			return refuse(Pass, Change)
-		}
-		return refuse(Pass)
-	case Review, QA:
-		switch outcome {
-		case Pass:
-			return forward(after(t.Step), s), nil
-		case Fix:
-			return toDeveloper(), nil
-		}
-		return refuse(Pass, Fix)
-	case Landing:
-		if outcome == Pass {
-			return Done, nil
-		}
-		return refuse(Pass)
-	case Gate:
-		switch {
-		case outcome == Pass:
-			return forward(after(t.From), s), nil
-		case outcome == Fix:
-			return forward(Development, s), nil
-		case outcome == Change && hasDesign:
-			return Design, nil
-		case hasDesign:
-			return refuse(Pass, Fix, Change)
-		}
-		return refuse(Pass, Fix)
-	}
-	return "", errors.New("the task is done")
-}
-
-var order = []string{Design, DesignReview, Approval, Development, Review, QA, Landing}
-
-// NeedsGit reports whether the step works on the task's branch: development and every step after it.
-func NeedsGit(step string) bool {
-	return step == Gate || slices.Index(order, step) >= slices.Index(order, Development)
-}
-
-func after(step string) string {
-	return order[slices.Index(order, step)+1]
-}
-
-// forward returns step, or the first step after it that has something to do:
-// a seated step needs roles, approval needs a design.
-func forward(step string, s *settings.Settings) string {
-	for {
-		switch step {
-		case Design, DesignReview, Development, Review, QA:
-			if len(s.Pipeline[step]) > 0 {
-				return step
-			}
-		case Approval:
-			if len(s.Pipeline[Design]) > 0 {
-				return step
-			}
-		default:
-			return step
-		}
-		step = after(step)
-	}
+	t.Visits = append(t.Visits, Visit{Step: step, Round: t.Round, Entered: now})
 }

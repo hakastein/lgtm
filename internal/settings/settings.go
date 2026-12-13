@@ -22,6 +22,8 @@ import (
 	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/knadh/koanf/v2"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/hakastein/lgtm/internal/machine"
 )
 
 const (
@@ -32,22 +34,17 @@ const (
 //go:embed defaults.yaml
 var defaults []byte
 
-// Steps are the steps of the pipeline, in order.
-var Steps = []string{"design", "design-review", "development", "review", "qa"}
-
 type Settings struct {
 	// SkillDirs are the directories the harness reads skills from.
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
 	// Models is the model of every agent role that names none.
 	Models []string `json:"models,omitempty" yaml:"models,omitempty"`
-	// Roles is the catalogue of roles; Pipeline seats them at steps.
-	Roles    map[string]Role     `json:"roles" yaml:"roles"`
-	Pipeline map[string][]string `json:"pipeline" yaml:"pipeline"`
-	Tools    map[string]Tool     `json:"tools,omitempty" yaml:"tools,omitempty"`
+	// Roles is the catalogue of roles; the states of Pipeline seat them.
+	Roles    map[string]Role `json:"roles" yaml:"roles"`
+	Pipeline machine.Machine `json:"pipeline" yaml:"pipeline"`
+	Tools    map[string]Tool `json:"tools,omitempty" yaml:"tools,omitempty"`
 	// Orchestrator is what the orchestrator itself works with.
 	Orchestrator Orchestrator `json:"orchestrator,omitzero" yaml:"orchestrator,omitempty"`
-	// ReviewRounds is how many review rounds a task gets before it stands at gate.
-	ReviewRounds int `json:"review-rounds" yaml:"review-rounds"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
 	Prices string   `json:"prices" yaml:"prices"`
 	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
@@ -129,6 +126,15 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		}
 		if layer.Exists("sources") {
 			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
+		}
+		// A pipeline is one machine: a layer's pipeline replaces the one before it instead of patching it.
+		if layer.Exists("pipeline") {
+			merged.Delete("pipeline")
+			for key := range sources {
+				if strings.HasPrefix(key, "pipeline.") {
+					delete(sources, key)
+				}
+			}
 		}
 		for _, key := range layer.Keys() {
 			sources[key] = source
@@ -227,18 +233,13 @@ func (s *Settings) validate() error {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
+	problems = s.Pipeline.Validate(func(name string) bool { _, ok := s.Roles[name]; return ok })
 	seated := map[string]bool{}
-	for step, names := range s.Pipeline {
-		if !slices.Contains(Steps, step) {
-			add("pipeline.%s is not a step; steps are %s", step, strings.Join(Steps, ", "))
-			continue
-		}
-		for _, name := range names {
-			if _, ok := s.Roles[name]; !ok {
-				add("pipeline.%s: %s is not in roles", step, name)
-				continue
+	for _, state := range s.Pipeline.States {
+		for _, name := range state.Meta.Roles {
+			if _, ok := s.Roles[name]; ok {
+				seated[name] = true
 			}
-			seated[name] = true
 		}
 	}
 	for queue := slices.Sorted(maps.Keys(seated)); len(queue) > 0; queue = queue[1:] {
@@ -300,9 +301,6 @@ func (s *Settings) validate() error {
 				add("limits.%s.%s is a percent of the window, above 0 and at most 100", harness, window)
 			}
 		}
-	}
-	if s.ReviewRounds < 1 {
-		add("review-rounds is at least 1")
 	}
 	if s.Prices == "" {
 		add("prices names no price list")

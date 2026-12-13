@@ -90,13 +90,16 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	run, err := db.StartRun(repo, t0)
 	require.NoError(t, err)
 
-	s := &settings.Settings{ReviewRounds: 2, Pipeline: map[string][]string{"design": {"architect"}, "development": {"developer"}}}
+	s, err := settings.Load(t.TempDir(), repo)
+	require.NoError(t, err)
 	st := pipeline.NewState(nil)
 	clock := t0
 	st.Now = func() time.Time { return clock }
-	st.Task("T-1", s)
+	st.Task("T-1", &s.Pipeline)
 	clock = t0.Add(10 * time.Minute)
-	task, err := st.Advance("T-1", "pass", s)
+	_, err = st.Advance("T-1", "DONE", &s.Pipeline)
+	require.NoError(t, err)
+	task, err := st.Advance("T-1", "DONE", &s.Pipeline)
 	require.NoError(t, err)
 	require.NoError(t, db.SaveTask(run, "T-1", task))
 
@@ -132,7 +135,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	require.NoError(t, db.Call(run, t0, "task", "T-1", "claude", "orch"))
 	require.NoError(t, usage.Ingest(db, true))
 
-	r, err := report.Build(db, repo, []string{"reviewer-task", "reviewer-tests"}, t0.Add(time.Hour))
+	r, err := report.Build(db, repo, []string{"reviewer-task", "reviewer-tests"}, &s.Pipeline, t0.Add(time.Hour))
 	require.NoError(t, err)
 
 	require.Len(t, r.Sessions, 3)

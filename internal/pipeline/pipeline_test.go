@@ -52,51 +52,69 @@ func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
 	assert.ErrorContains(t, err, "the task ended at done")
 }
 
-func TestFindingsLoopThroughDevelopmentUntilTheLimitRunsOut(t *testing.T) {
+func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *testing.T) {
 	st, m := pipeline.NewState(nil), builtin(t)
+	back := machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}
 
-	task := walk(t, st, m, toReview...)
+	walk(t, st, m, toReview...)
 	for range 3 {
-		task = walk(t, st, m, "NEEDS_FIX", "DONE")
+		walk(t, st, m, "NEEDS_FIX", "DONE")
 	}
-	assert.Equal(t, "review", task.Step)
-	assert.Equal(t, 4, task.Round)
-
-	task = walk(t, st, m, "NEEDS_FIX")
-
+	task := walk(t, st, m, "NEEDS_FIX")
 	assert.Equal(t, "review-gate", task.Step)
 	last, ok := task.Last()
 	require.True(t, ok)
-	back := machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}
-	assert.Equal(t, []machine.Edge{back}, m.RanOut(last.From, last.Event, last.To))
-	assert.Equal(t, 3, task.Taken()[back])
+	assert.Equal(t, []machine.Edge{back}, m.RanOut(last))
+
+	task = walk(t, st, m, "NEEDS_FIX", "DONE")
+	assert.Equal(t, "review", task.Step)
+	assert.Zero(t, task.Taken(m)[back], "the owner's decision starts the limit anew")
+	for range 3 {
+		task = walk(t, st, m, "NEEDS_FIX", "DONE")
+	}
+	assert.Equal(t, "review-gate", walk(t, st, m, "NEEDS_FIX").Step)
 }
 
-func TestAChangedDesignKeepsTheCountsOfItsLoops(t *testing.T) {
+func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
+	st, m := pipeline.NewState(nil), builtin(t)
+
+	task := walk(t, st, m, "DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT")
+	assert.Equal(t, "review-gate", task.Step)
+
+	assert.Equal(t, "design", walk(t, st, m, "REDESIGN").Step)
+}
+
+func TestAFailedQAStartsDevelopmentOverWithReview(t *testing.T) {
 	st, m := pipeline.NewState(nil), builtin(t)
 
 	walk(t, st, m, toReview...)
-	walk(t, st, m, "NEEDS_FIX", "DONE", "NEEDS_FIX", "DESIGN_DOES_NOT_FIT")
-	task := walk(t, st, m, "DONE", "DONE", "APPROVED", "DONE", "NEEDS_FIX")
-
+	task := walk(t, st, m, "PASS", "FAIL")
 	assert.Equal(t, "development", task.Step)
-	assert.Equal(t, 3, task.Taken()[machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}])
-	assert.Equal(t, "review-gate", walk(t, st, m, "DONE", "NEEDS_FIX").Step)
+	assert.Equal(t, "review", walk(t, st, m, "DONE").Step)
+
+	for range 2 {
+		walk(t, st, m, "PASS", "FAIL", "DONE")
+	}
+	task = walk(t, st, m, "PASS", "FAIL")
+	assert.Equal(t, "qa-gate", task.Step)
+
+	assert.Equal(t, "development", walk(t, st, m, "NEEDS_FIX").Step)
 }
 
-func TestEveryLoopEndsTheTask(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+func TestEachPhaseEndsATaskItsOwnWay(t *testing.T) {
+	for _, c := range []struct {
+		events []string
+		want   string
+	}{
+		{[]string{"DONE", "DONE", "REJECTED"}, "rejected"},
+		{[]string{"DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT", "REJECTED"}, "rejected"},
+		{[]string{"DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT", "ABANDONED"}, "abandoned"},
+		{[]string{"DONE", "DONE", "APPROVED", "DONE", "PASS", "FAIL", "DONE", "PASS", "FAIL", "DONE", "PASS", "FAIL", "DONE", "PASS", "FAIL", "ABANDONED"}, "abandoned"},
+	} {
+		st, m := pipeline.NewState(nil), builtin(t)
 
-	task := walk(t, st, m, "DONE", "DONE")
-	for task.Step == "approval" {
-		task = walk(t, st, m, "CHANGES_REQUESTED")
-		if task.Step == "design" {
-			task = walk(t, st, m, "DONE", "DONE")
-		}
+		assert.Equal(t, c.want, walk(t, st, m, c.events...).Step, c.events)
 	}
-
-	assert.Equal(t, "dropped", task.Step)
-	assert.Equal(t, 3, task.Taken()[machine.Edge{From: "approval", Event: "CHANGES_REQUESTED", To: "design"}])
 }
 
 func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {

@@ -339,7 +339,10 @@ func task(id string, t *pipeline.Task, m *machine.Machine, now time.Time) *Task 
 		}
 		ms := end.Sub(v.Entered).Milliseconds()
 		out.Visits = append(out.Visits, Visit{Step: v.Step, Round: v.Round, Outcome: v.Outcome, Entered: v.Entered, Left: v.Left, Ms: ms})
-		if m != nil && m.States[v.Step].Meta.By == machine.Owner {
+		if m == nil {
+			continue
+		}
+		if state, _ := m.State(v.Step); state.Meta.By == machine.Owner {
 			out.OwnerMs += ms
 		}
 	}

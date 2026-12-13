@@ -164,7 +164,7 @@ func pipelineCmd() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("task %s has not started", task)
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), r.settings.Pipeline.Mermaid(t.Step, t.Taken()))
+			_, err = fmt.Fprint(cmd.OutOrStdout(), r.settings.Pipeline.Mermaid(t.Step, t.Taken(&r.settings.Pipeline)))
 			return err
 		},
 	}
@@ -214,19 +214,19 @@ type taskReport struct {
 
 func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
 	m := &s.Pipeline
-	state := m.States[task.Step]
+	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator}
 	if r.Orchestrator.Soul != "" {
 		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
 	}
 	if last, ok := task.Last(); ok {
-		for _, e := range m.RanOut(last.From, last.Event, last.To) {
+		for _, e := range m.RanOut(last) {
 			r.RanOut = append(r.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
 		}
 	}
-	taken := task.Taken()
-	for _, e := range m.Edges() {
+	taken := task.Taken(m)
+	for _, e := range m.Transitions() {
 		if limit := m.Limit(e); limit > 0 && taken[e] > 0 {
 			r.Loops = append(r.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
 		}
@@ -422,7 +422,7 @@ func openRun(task string, v values) (*run, error) {
 }
 
 func (r *run) needGit(id string, task *pipeline.Task) error {
-	if r.git || !r.settings.Pipeline.States[task.Step].Meta.Branch {
+	if r.git || !r.settings.Pipeline.Branch(task.Step) {
 		return nil
 	}
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)

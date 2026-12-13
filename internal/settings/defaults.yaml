@@ -32,64 +32,77 @@ roles:
     file: qa.md
 
 pipeline:
-  initial: design
+  initial: plan
   states:
-    design:
-      meta: {roles: [architect]}
-      on: {DONE: design-review}
-    design-review:
-      meta: {roles: [lead, security-assessment]}
-      on: {DONE: approval}
-    approval:
-      meta: {by: owner}
-      on:
-        APPROVED: development
-        CHANGES_REQUESTED:
-          - {target: design, guard: {type: limit, params: {max: 3}}}
-          - dropped
-    development:
-      meta: {roles: [developer], branch: true}
-      on:
-        DONE: review
-        DESIGN_DOES_NOT_FIT:
-          - {target: design, guard: {type: limit, params: {max: 2}}}
-          - dropped
-    review:
-      meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check], branch: true}
-      on:
-        PASS: qa
-        NEEDS_FIX:
-          - {target: development, guard: {type: limit, params: {max: 3}}}
-          - review-gate
-    review-gate:
-      meta: {by: owner, branch: true}
-      on:
-        PASS: qa
-        NEEDS_FIX:
-          - {target: development, guard: {type: limit, params: {max: 2}}}
-          - dropped
-        CHANGES_REQUESTED:
-          - {target: design, guard: {type: limit, params: {max: 1}}}
-          - dropped
-    qa:
-      meta: {roles: [qa], branch: true}
-      on:
-        PASS: landing
-        FAIL:
-          - {target: development, guard: {type: limit, params: {max: 3}}}
-          - qa-gate
-    qa-gate:
-      meta: {by: owner, branch: true}
-      on:
-        PASS: landing
-        NEEDS_FIX:
-          - {target: development, guard: {type: limit, params: {max: 2}}}
-          - dropped
-        CHANGES_REQUESTED:
-          - {target: design, guard: {type: limit, params: {max: 1}}}
-          - dropped
-    landing:
-      meta: {by: orchestrator, branch: true}
-      on: {LANDED: done}
+    plan:
+      initial: design
+      states:
+        design:
+          meta: {roles: [architect]}
+          on: {DONE: design-review}
+        design-review:
+          meta: {roles: [lead, security-assessment]}
+          on: {DONE: approval}
+        approval:
+          meta: {by: owner}
+          on: {APPROVED: approved, CHANGES_REQUESTED: design, REJECTED: rejected}
+        approved: {type: final}
+        rejected: {type: final}
+      on: {approved: build, rejected: rejected}
+    build:
+      initial: development
+      meta: {branch: true}
+      states:
+        development:
+          meta: {roles: [developer]}
+          on: {DONE: review, DESIGN_DOES_NOT_FIT: review-gate}
+        review:
+          meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check]}
+          on:
+            PASS: reviewed
+            NEEDS_FIX:
+              - {target: development, guard: {type: limit, params: {max: 3}}}
+              - review-gate
+        review-gate:
+          meta: {by: owner}
+          on:
+            PASS: reviewed
+            NEEDS_FIX: development
+            REDESIGN: redesign
+            REJECTED: rejected
+            ABANDONED: abandoned
+        reviewed: {type: final}
+        redesign: {type: final}
+        rejected: {type: final}
+        abandoned: {type: final}
+      on: {reviewed: verify, redesign: plan, rejected: rejected, abandoned: abandoned}
+    verify:
+      initial: qa
+      meta: {branch: true}
+      states:
+        qa:
+          meta: {roles: [qa]}
+          on:
+            PASS: verified
+            FAIL:
+              - {target: failed, guard: {type: limit, params: {max: 3}}}
+              - qa-gate
+        qa-gate:
+          meta: {by: owner}
+          on: {PASS: verified, NEEDS_FIX: failed, ABANDONED: abandoned}
+        verified: {type: final}
+        failed: {type: final}
+        abandoned: {type: final}
+      on: {verified: release, failed: build, abandoned: abandoned}
+    release:
+      initial: landing
+      meta: {branch: true}
+      states:
+        landing:
+          meta: {by: orchestrator}
+          on: {LANDED: landed}
+        landed: {type: final}
+      on: {landed: done}
     done: {type: final}
-    dropped: {type: final}
+    rejected: {type: final}
+    abandoned: {type: final}

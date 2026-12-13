@@ -1,112 +1,24 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
+	"github.com/gofrs/flock"
+	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 )
 
-const version = 2
-
-const schema = `
-CREATE TABLE runs (
-  id      INTEGER PRIMARY KEY,
-  repo    TEXT NOT NULL UNIQUE,
-  started TEXT NOT NULL
-);
-CREATE TABLE tasks (
-  run       INTEGER NOT NULL REFERENCES runs(id),
-  id        TEXT NOT NULL,
-  step      TEXT NOT NULL,
-  round     INTEGER NOT NULL,
-  from_step TEXT NOT NULL,
-  PRIMARY KEY (run, id)
-);
-CREATE TABLE visits (
-  run     INTEGER NOT NULL,
-  task    TEXT NOT NULL,
-  seq     INTEGER NOT NULL,
-  step    TEXT NOT NULL,
-  round   INTEGER NOT NULL,
-  entered TEXT NOT NULL,
-  left_at TEXT NOT NULL,
-  outcome TEXT NOT NULL,
-  PRIMARY KEY (run, task, seq),
-  FOREIGN KEY (run, task) REFERENCES tasks(run, id)
-);
-CREATE TABLE calls (
-  id      INTEGER PRIMARY KEY,
-  run     INTEGER NOT NULL REFERENCES runs(id),
-  time    TEXT NOT NULL,
-  command TEXT NOT NULL,
-  task    TEXT NOT NULL,
-  driver  TEXT NOT NULL,
-  session TEXT NOT NULL
-);
-CREATE TABLE events (
-  id      INTEGER PRIMARY KEY,
-  time    TEXT NOT NULL,
-  driver  TEXT NOT NULL,
-  payload BLOB NOT NULL,
-  run     INTEGER NOT NULL REFERENCES runs(id),
-  event   TEXT NOT NULL,
-  session TEXT NOT NULL,
-  journal TEXT NOT NULL,
-  cwd     TEXT NOT NULL
-);
-CREATE TABLE sessions (
-  journal    TEXT PRIMARY KEY,
-  driver     TEXT NOT NULL,
-  run        INTEGER NOT NULL REFERENCES runs(id),
-  id         TEXT NOT NULL DEFAULT '',
-  parent     TEXT NOT NULL DEFAULT '',
-  prompt     TEXT NOT NULL DEFAULT '',
-  first      TEXT NOT NULL DEFAULT '',
-  last       TEXT NOT NULL DEFAULT '',
-  next       INTEGER NOT NULL DEFAULT 0,
-  unrecorded TEXT NOT NULL DEFAULT '',
-  error      TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE requests (
-  journal        TEXT NOT NULL REFERENCES sessions(journal),
-  id             TEXT NOT NULL,
-  time           TEXT NOT NULL,
-  model          TEXT NOT NULL,
-  input          INTEGER NOT NULL,
-  output         INTEGER NOT NULL,
-  cache_read     INTEGER NOT NULL,
-  cache_write    INTEGER NOT NULL,
-  cache_write_1h INTEGER NOT NULL,
-  reasoning      INTEGER NOT NULL,
-  cost           REAL,
-  PRIMARY KEY (journal, id)
-);
-CREATE TABLE prompts (
-  journal TEXT NOT NULL REFERENCES sessions(journal),
-  time    TEXT NOT NULL,
-  PRIMARY KEY (journal, time)
-);
-CREATE TABLE settings_values (
-  run   INTEGER NOT NULL REFERENCES runs(id),
-  task  TEXT NOT NULL,
-  doc   TEXT NOT NULL,
-  PRIMARY KEY (run, task)
-);
-CREATE TABLE subscriptions (
-  driver  TEXT PRIMARY KEY,
-  checked TEXT NOT NULL,
-  limits  TEXT NOT NULL,
-  error   TEXT NOT NULL
-);
-CREATE INDEX events_run ON events(run, driver);
-CREATE INDEX sessions_run ON sessions(run);
-`
+//go:embed migrations/*.sql
+var migrations embed.FS
 
 // Fixed-width UTC: the text sorts as the time.
 const TimeFormat = "2006-01-02T15:04:05.000Z"
@@ -153,45 +65,37 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	var v int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+	if err := migrate(db, path); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	switch v {
-	case version:
-	case 0:
-		if err := create(db); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-	default:
-		db.Close()
-		return nil, fmt.Errorf("%s has schema version %d, this lgtm writes version %d: remove the file", path, v, version)
 	}
 	return &DB{DB: db, Path: path}, nil
 }
 
-func create(db *sql.DB) error {
-	tx, err := db.Begin()
+func migrate(db *sql.DB, path string) error {
+	lock := flock.New(path + ".migrate.lock")
+	if err := lock.Lock(); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	dir, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	var v int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+	p, err := goose.NewProvider(goose.DialectSQLite3, db, dir)
+	if err != nil {
 		return err
 	}
-	if v == version {
-		return nil
-	}
-	if _, err := tx.Exec(schema); err != nil {
+	ctx := context.Background()
+	current, last, err := p.GetVersions(ctx)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
-		return err
+	if current > last {
+		return fmt.Errorf("schema version %d is newer than this lgtm knows (%d): update lgtm", current, last)
 	}
-	return tx.Commit()
+	_, err = p.Up(ctx)
+	return err
 }
 
 func (db *DB) RunRepo(run int64) (string, error) {

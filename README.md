@@ -20,7 +20,7 @@ stateDiagram-v2
     s2 --> s3 : DONE
     s3 --> s1 : CHANGES_REQUESTED ≤ 3, then dropped
   }
-  state "build" as s4 {
+  state "dev" as s4 {
     [*] --> s5
     state "development" as s5
     s5 : developer
@@ -28,26 +28,27 @@ stateDiagram-v2
     s6 : reviewer-task, reviewer-tests, security-check, architect-check
     state "review-gate" as s7
     s7 : owner
-    state "qa" as s8
-    s8 : qa
-    state "qa-gate" as s9
-    s9 : owner
     s5 --> s6 : DONE
     s6 --> s5 : NEEDS_FIX ≤ 3
     s6 --> s7 : NEEDS_FIX > 3
-    s6 --> s8 : PASS
     s7 --> s5 : NEEDS_FIX ≤ 2, then dropped
-    s7 --> s8 : PASS
-    s8 --> s5 : FAIL ≤ 3
-    s8 --> s9 : FAIL > 3
-    s9 --> s5 : NEEDS_FIX ≤ 2, then dropped
   }
+  state "qa" as s8
+  s8 : qa
+  state "qa-gate" as s9
+  s9 : owner
   state "landing" as s10
   s10 : orchestrator
   state "done" as s12
   s3 --> s4 : APPROVED
   s4 --> s0 : DESIGN_DOES_NOT_FIT ≤ 2, then dropped
+  s6 --> s8 : PASS
+  s7 --> s8 : PASS
+  s8 --> s4 : FAIL ≤ 3
+  s8 --> s9 : FAIL > 3
   s8 --> s10 : PASS
+  s9 --> s0 : DESIGN_DOES_NOT_FIT ≤ 1, then dropped
+  s9 --> s4 : NEEDS_FIX ≤ 2, then dropped
   s9 --> s10 : PASS
   s10 --> s12 : LANDED
   classDef owner fill:#fff4d6,stroke:#d28e05
@@ -57,11 +58,12 @@ stateDiagram-v2
   class s9 owner
   class s12 final
   %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
-  %% build DESIGN_DOES_NOT_FIT → plan ≤ 2 caps 7 loops through design, design-review, approval, development, review, review-gate, qa, qa-gate
+  %% dev DESIGN_DOES_NOT_FIT → plan ≤ 2 caps 3 loops through design, design-review, approval, development, review, review-gate
   %% review NEEDS_FIX → development ≤ 3 caps the loop development → review → development
   %% review-gate NEEDS_FIX → development ≤ 2 caps the loop development → review → review-gate → development
-  %% qa FAIL → development ≤ 3 caps 2 loops through development, review, review-gate, qa
-  %% qa-gate NEEDS_FIX → development ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
+  %% qa FAIL → dev ≤ 3 caps 2 loops through development, review, review-gate, qa
+  %% qa-gate DESIGN_DOES_NOT_FIT → plan ≤ 1 caps 2 loops through design, design-review, approval, development, review, review-gate, qa, qa-gate
+  %% qa-gate NEEDS_FIX → dev ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
 ```
 
 ## Why

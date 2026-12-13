@@ -120,3 +120,20 @@ func TestEveryStepIsTimedFromEntryToEvent(t *testing.T) {
 	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
 	assert.Equal(t, pipeline.Visit{Step: "development", Round: 1, Entered: clock}, task.Visits[3])
 }
+
+func TestAFailedQAStartsDevelopmentOverWithReview(t *testing.T) {
+	st, m := pipeline.NewState(nil), builtin(t)
+
+	walk(t, st, m, toReview...)
+	task := walk(t, st, m, "PASS", "FAIL")
+	assert.Equal(t, "development", task.Step)
+	assert.Equal(t, "review", walk(t, st, m, "DONE").Step)
+
+	for range 2 {
+		task = walk(t, st, m, "PASS", "FAIL", "DONE")
+	}
+	task = walk(t, st, m, "PASS", "FAIL")
+
+	assert.Equal(t, "qa-gate", task.Step)
+	assert.Equal(t, 3, task.Taken(m)[machine.Edge{From: "qa", Event: "FAIL", To: "dev"}])
+}

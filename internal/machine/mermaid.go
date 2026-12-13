@@ -11,17 +11,57 @@ import (
 // a non-nil taken puts the task's counts on the limited transitions in place of their limits.
 func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 	ix := m.index()
+
+	type cost struct{ owners, steps int }
+	less := func(a, b cost) bool { return a.owners < b.owners || a.owners == b.owners && a.steps < b.steps }
+	best := map[string]cost{m.Start(): {}}
+	from := map[string]step{}
+	for changed := true; changed; {
+		changed = false
+		for at, c := range best {
+			if ix.all[at].Final() {
+				continue
+			}
+			for _, s := range ix.steps(at) {
+				next := cost{c.owners, c.steps + 1}
+				if ix.all[s.To].Meta.By == Owner {
+					next.owners++
+				}
+				if old, seen := best[s.To]; s.Plain && (!seen || less(next, old)) {
+					best[s.To], from[s.To], changed = next, s, true
+				}
+			}
+		}
+	}
+	end := ""
+	for _, name := range m.Order() {
+		if ix.all[name].Final() && ix.parent[name] == "" {
+			if c, ok := best[name]; ok && (end == "" || c.steps > best[end].steps) {
+				end = name
+			}
+		}
+	}
+	main := map[Edge]bool{}
+	var path []string
+	for at := end; at != "" && at != m.Start(); at = from[at].From {
+		path = append([]string{at}, path...)
+		for _, e := range from[at].Edges {
+			main[e] = true
+		}
+	}
+	path = append([]string{m.Start()}, path...)
+
 	rank := map[string]int{}
-	for i, name := range m.Order() {
+	for i, name := range append(path, m.Order()...) {
 		for n := name; n != ""; n = ix.parent[n] {
-			if r, ok := rank[n]; !ok || i < r {
+			if _, ok := rank[n]; !ok {
 				rank[n] = i
 			}
 		}
 	}
 	for name := range ix.all {
 		if _, ok := rank[name]; !ok {
-			rank[name] = len(ix.all)
+			rank[name] = len(ix.all) + len(path)
 		}
 	}
 	sorted := func(names []string) []string {
@@ -36,31 +76,14 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 
 	ends := map[string]string{}
 	for name := range ix.all {
-		if ts := ix.all[ix.parent[name]].On[name]; ix.exit(name) && len(ts) == 1 && ts[0].Guard == nil &&
-			ix.all[ts[0].Target].Final() && ix.parent[ts[0].Target] == "" {
-			ends[name] = ts[0].Target
+		group := ix.parent[name]
+		if ts := ix.all[group].On[display(name)]; ix.exit(name) && len(ts) == 1 && ts[0].Guard == nil {
+			if target := ix.key(ix.parent[group], ts[0].Target); ix.all[target].Final() && ix.parent[target] == "" {
+				ends[name] = target
+			}
 		}
 	}
 
-	// The main path is the shortest way to the end of a task by first, unlimited transitions; it is drawn bold.
-	main := map[Edge]bool{}
-	from := map[string]step{}
-	for queue := []string{m.Start()}; len(queue) > 0; queue = queue[1:] {
-		if s := ix.all[queue[0]]; s.Final() && ix.parent[queue[0]] == "" {
-			for at := queue[0]; at != m.Start(); at = from[at].From {
-				for _, e := range from[at].Edges {
-					main[e] = true
-				}
-			}
-			break
-		}
-		for _, s := range ix.steps(queue[0]) {
-			if _, seen := from[s.To]; s.Plain && !seen && s.To != m.Start() {
-				from[s.To] = s
-				queue = append(queue, s.To)
-			}
-		}
-	}
 	inside := map[string][]string{}
 	nodes := map[string][]string{}
 	drawn := map[string]bool{}
@@ -69,7 +92,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 		state := ix.all[name]
 		box := ix.parent[name]
 		for _, event := range slices.Sorted(maps.Keys(state.On)) {
-			if _, ok := ends[event]; ok && len(state.States) > 0 {
+			if _, ok := ends[name+"/"+event]; ok && len(state.States) > 0 {
 				continue
 			}
 			ts := state.On[event]
@@ -82,7 +105,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 					labels[i] += fmt.Sprintf(" %d/%d", taken[Edge{name, event, t.Target}], t.Guard.Params.Max)
 				case t.Guard != nil:
 					labels[i] += fmt.Sprintf(" ≤ %d", t.Guard.Params.Max)
-				case i > 0 && ix.all[t.Target].Final() && ix.parent[t.Target] == "":
+				case i > 0 && ix.all[ix.key(box, t.Target)].Final() && ix.parent[ix.key(box, t.Target)] == "":
 					labels[i-1] += ", then " + t.Target
 					skip[i] = true
 				case i > 0 && ts[i-1].Guard != nil:
@@ -93,20 +116,21 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 				if skip[i] {
 					continue
 				}
-				to := id[t.Target]
-				end, toEnd := ends[t.Target]
+				target := ix.key(box, t.Target)
+				to := id[target]
+				end, toEnd := ends[target]
 				if toEnd {
 					key := box + "\x00" + end
 					if local[key] == "" {
 						local[key] = fmt.Sprintf("e%d", len(local))
-						nodes[box] = append(nodes[box], local[key]+`(["`+end+`"])`)
+						nodes[box] = append(nodes[box], local[key]+`(["`+display(end)+`"])`)
 					}
 					to = local[key]
 				} else {
-					drawn[t.Target] = true
+					drawn[target] = true
 				}
 				// A back arrow written from its target keeps dagre from turning the boxes around.
-				back := !toEnd && rank[t.Target] <= rank[name]
+				back := !toEnd && !ix.all[target].Final() && rank[target] <= rank[name]
 				var line string
 				switch {
 				case t.Guard != nil && back:
@@ -114,7 +138,7 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 				case t.Guard != nil:
 					line = fmt.Sprintf("%s -.->|%q| %s", id[name], labels[i], to)
 				case back:
-					line = fmt.Sprintf("%s <--|%q| %s", to, labels[i], id[name])
+					line = fmt.Sprintf("%s <---|%q| %s", to, labels[i], id[name])
 				case main[Edge{name, event, t.Target}]:
 					line = fmt.Sprintf("%s ==>|%q| %s", id[name], labels[i], to)
 				default:
@@ -130,16 +154,20 @@ func (m *Machine) Mermaid(at string, taken map[Edge]int) string {
 	var owners, finals []string
 	var draw func(box string, states map[string]State, indent string)
 	draw = func(box string, states map[string]State, indent string) {
-		for _, name := range sorted(slices.Collect(maps.Keys(states))) {
-			state := states[name]
+		var keys []string
+		for name := range states {
+			keys = append(keys, ix.key(box, name))
+		}
+		for _, name := range sorted(keys) {
+			state := ix.all[name]
 			switch {
 			case len(state.States) > 0:
-				fmt.Fprintf(&b, "%ssubgraph %s [\"%s\"]\n%s  direction LR\n", indent, id[name], name, indent)
+				fmt.Fprintf(&b, "%ssubgraph %s [\"%s\"]\n%s  direction LR\n", indent, id[name], display(name), indent)
 				draw(name, state.States, indent+"  ")
 				fmt.Fprintf(&b, "%send\n", indent)
 			case state.Final() && (!drawn[name] || ends[name] != ""):
 			case state.Final() && ix.parent[name] != "":
-				fmt.Fprintf(&b, "%s%s((\"%s\"))\n", indent, id[name], name)
+				fmt.Fprintf(&b, "%s%s((\"%s\"))\n", indent, id[name], display(name))
 				finals = append(finals, id[name])
 			case state.Final():
 				fmt.Fprintf(&b, "%s%s([\"%s\"])\n", indent, id[name], name)

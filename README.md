@@ -12,61 +12,71 @@ flowchart LR
     s0["design<br/><small>architect</small>"]
     s2["design-review<br/><small>lead, security-assessment</small>"]
     s3{{"approval<br/><small>owner</small>"}}
-    s13(("approved"))
-    e0(["dropped"])
+    s20(("approved"))
+    e0(["rejected"])
     s0 ==>|"DONE"| s2
     s2 ==>|"DONE"| s3
-    s3 ==>|"APPROVED"| s13
-    s0 <-.-|"CHANGES_REQUESTED ≤ 3"| s3
-    s3 -->|"CHANGES_REQUESTED > 3"| e0
+    s3 ==>|"APPROVED"| s20
+    s0 <---|"CHANGES_REQUESTED"| s3
+    s3 -->|"REJECTED"| e0
   end
-  subgraph s4 ["dev"]
+  subgraph s4 ["build"]
     direction LR
     s5["development<br/><small>developer</small>"]
     s6["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
-    s7{{"review-gate<br/><small>owner</small>"}}
-    s14(("redesign"))
-    s16(("reviewed"))
-    e1(["dropped"])
-    s5 -->|"DESIGN_DOES_NOT_FIT"| s14
+    s12{{"review-gate<br/><small>owner</small>"}}
+    s17(("redesign"))
+    s19(("reviewed"))
+    e2(["abandoned"])
+    e3(["rejected"])
+    s5 -->|"DESIGN_DOES_NOT_FIT"| s12
     s5 ==>|"DONE"| s6
     s5 <-.-|"NEEDS_FIX ≤ 3"| s6
-    s6 -->|"NEEDS_FIX > 3"| s7
-    s6 ==>|"PASS"| s16
-    s7 -->|"DESIGN_DOES_NOT_FIT"| s14
-    s5 <-.-|"NEEDS_FIX ≤ 2"| s7
-    s7 -->|"NEEDS_FIX > 2"| e1
-    s7 -->|"PASS"| s16
+    s6 -->|"NEEDS_FIX > 3"| s12
+    s6 ==>|"PASS"| s19
+    s12 -->|"ABANDONED"| e2
+    s5 <---|"NEEDS_FIX"| s12
+    s12 -->|"PASS"| s19
+    s12 -->|"REDESIGN"| s17
+    s12 -->|"REJECTED"| e3
   end
-  s8["qa<br/><small>qa</small>"]
-  s9{{"qa-gate<br/><small>owner</small>"}}
-  s10(["landing<br/><small>orchestrator</small>"])
-  s12(["done"])
+  subgraph s8 ["verify"]
+    direction LR
+    s7["qa<br/><small>qa</small>"]
+    s13{{"qa-gate<br/><small>owner</small>"}}
+    s24(("failed"))
+    s25(("verified"))
+    e4(["abandoned"])
+    s7 -.->|"FAIL ≤ 3"| s24
+    s7 -->|"FAIL > 3"| s13
+    s7 ==>|"PASS"| s25
+    s13 -->|"ABANDONED"| e4
+    s13 -->|"NEEDS_FIX"| s24
+    s13 -->|"PASS"| s25
+  end
+  subgraph s10 ["release"]
+    direction LR
+    s9(["landing<br/><small>orchestrator</small>"])
+    e1(["done"])
+    s9 ==>|"LANDED"| e1
+  end
   s1 ==>|"approved"| s4
-  s1 <-.-|"redesign ≤ 2, then dropped"| s4
+  s1 <---|"redesign"| s4
   s4 ==>|"reviewed"| s8
-  s4 <-.-|"FAIL ≤ 3"| s8
-  s8 -->|"FAIL > 3"| s9
-  s8 ==>|"PASS"| s10
-  s4 <-.-|"NEEDS_FIX ≤ 2, then dropped"| s9
-  s9 -->|"PASS"| s10
-  s10 ==>|"LANDED"| s12
+  s4 <---|"failed"| s8
+  s8 ==>|"verified"| s10
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s7,s9 owner
-  class s13,e0,s14,s16,e1,s12 final
-  %% approval CHANGES_REQUESTED → design ≤ 3 caps the loop design → design-review → approval → design
-  %% dev redesign → plan ≤ 2 caps 2 loops through design, design-review, approval, development, review, review-gate
+  class s3,s12,s13 owner
+  class s20,e0,s17,s19,e2,e3,s24,s25,e4,e1 final
   %% review NEEDS_FIX → development ≤ 3 caps the loop development → review → development
-  %% review-gate NEEDS_FIX → development ≤ 2 caps the loop development → review → review-gate → development
-  %% qa FAIL → dev ≤ 3 caps 2 loops through development, review, review-gate, qa
-  %% qa-gate NEEDS_FIX → dev ≤ 2 caps 2 loops through development, review, review-gate, qa, qa-gate
+  %% qa FAIL → failed ≤ 3 caps 3 loops through development, review-gate, review, qa
 ```
 
 ## Why
 
 - **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a state machine in your settings.
-- **No endless loops.** Every loop of the pipeline passes a transition with a limit; `lgtm` refuses a pipeline with a loop that has none. Above, `NEEDS_FIX ≤ 3` is such a transition: review sends the work back to development three times, then the owner decides at `review-gate`.
+- **No endless loops, and no stop you did not ask for.** A loop goes round by itself only up to its limit, then the task stops for you: above, review sends the work back to development three times, then you decide at `review-gate` — more rounds, a new design, or the end of the task. Your decision starts the limits anew. `lgtm` refuses a pipeline with a loop that passes neither a limit nor you.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
 - **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.

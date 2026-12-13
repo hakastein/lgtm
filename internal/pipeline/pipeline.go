@@ -26,10 +26,14 @@ type Visit struct {
 	Outcome string
 }
 
-// Taken counts the transitions of m the task took, keyed by edge.
+// Taken counts the transitions of m the task took since the owner last decided at an owner step, keyed by edge:
+// the owner's decision starts every limit anew.
 func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
 	taken := map[machine.Edge]int{}
 	for _, mv := range t.moves() {
+		if from, _ := m.State(mv.From); from.Meta.By == machine.Owner {
+			clear(taken)
+		}
 		edges, _ := m.Edges(mv)
 		for _, e := range edges {
 			taken[e]++

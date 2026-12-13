@@ -80,7 +80,8 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) 
 	out, err = lgtm(dir, "pipeline", "--task", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "flowchart LR")
-	assert.Contains(t, out, `s0 <-.-|"CHANGES_REQUESTED 0/3"| s3`)
+	assert.Contains(t, out, `s0 <---|"CHANGES_REQUESTED"| s3`)
+	assert.Contains(t, out, `s5 <-.-|"NEEDS_FIX 0/3"| s6`)
 	assert.Contains(t, out, "class s3 current")
 }
 

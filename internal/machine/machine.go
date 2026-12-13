@@ -117,21 +117,37 @@ type index struct {
 	dups   []string
 }
 
+// Final states of different groups may share a name, so theirs is keyed "<group>/<name>".
 func (m *Machine) index() index {
 	ix := index{all: map[string]State{}, parent: map[string]string{}}
 	var walk func(parent string, states map[string]State)
 	walk = func(parent string, states map[string]State) {
 		for _, name := range slices.Sorted(maps.Keys(states)) {
-			if _, ok := ix.all[name]; ok {
+			key := name
+			if states[name].Final() && parent != "" {
+				key = parent + "/" + name
+			}
+			if _, ok := ix.all[key]; ok {
 				ix.dups = append(ix.dups, name)
 				continue
 			}
-			ix.all[name], ix.parent[name] = states[name], parent
-			walk(name, states[name].States)
+			ix.all[key], ix.parent[key] = states[name], parent
+			walk(key, states[name].States)
 		}
 	}
 	walk("", m.States)
 	return ix
+}
+
+func (ix index) key(parent, name string) string {
+	if s, ok := ix.all[parent+"/"+name]; ok && parent != "" && s.Final() {
+		return parent + "/" + name
+	}
+	return name
+}
+
+func display(key string) string {
+	return key[strings.LastIndex(key, "/")+1:]
 }
 
 // State returns the state of the name at any depth.
@@ -149,7 +165,7 @@ func (ix index) resolve(name string) string {
 		if !ok || len(s.States) == 0 {
 			return name
 		}
-		name = s.Initial
+		name = ix.key(name, s.Initial)
 	}
 	return name
 }
@@ -174,12 +190,12 @@ func (ix index) paths(state, event string) []path {
 	var skipped []Edge
 	for _, t := range ix.all[state].On[event] {
 		l := link{Edge{state, event, t.Target}, t.Guard != nil, slices.Clone(skipped)}
-		if ix.exit(t.Target) {
-			for _, rest := range ix.paths(ix.parent[t.Target], t.Target) {
+		if target := ix.key(ix.parent[state], t.Target); ix.exit(target) {
+			for _, rest := range ix.paths(ix.parent[target], t.Target) {
 				out = append(out, path{append([]link{l}, rest.links...), rest.to})
 			}
 		} else {
-			out = append(out, path{[]link{l}, ix.resolve(t.Target)})
+			out = append(out, path{[]link{l}, ix.resolve(target)})
 		}
 		if t.Guard != nil {
 			skipped = append(skipped, l.edge)
@@ -240,10 +256,11 @@ func (m *Machine) Next(step, event string, taken map[Edge]int) (string, error) {
 		if next == "" {
 			return "", fmt.Errorf("%s %s: every limit ran out", from, event)
 		}
-		if !ix.exit(next) {
-			return ix.resolve(next), nil
+		target := ix.key(ix.parent[from], next)
+		if !ix.exit(target) {
+			return ix.resolve(target), nil
 		}
-		from, event = ix.parent[next], next
+		from, event = ix.parent[target], next
 	}
 	return "", fmt.Errorf("%s %s: the way out of its groups loops", step, event)
 }
@@ -364,10 +381,12 @@ func (m *Machine) Loops() []Loop {
 	return m.loops(func(step) bool { return true })
 }
 
-// Unlimited returns the cycles that pass no limited edge: the loops a task could run forever.
+// Unlimited returns the cycles that pass no limited edge and no owner step: the loops a task could run forever.
 func (m *Machine) Unlimited() [][]string {
+	ix := m.index()
+	byOwner := func(name string) bool { return ix.all[name].Meta.By == Owner }
 	var out [][]string
-	for _, l := range m.loops(func(s step) bool { return len(s.Limited) == 0 }) {
+	for _, l := range m.loops(func(s step) bool { return len(s.Limited) == 0 && !byOwner(s.From) && !byOwner(s.To) }) {
 		out = append(out, l.States)
 	}
 	return out
@@ -450,13 +469,13 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 	}
 	ix := m.index()
 	for _, name := range ix.dups {
-		add("pipeline: two states are named %s; a state's name is unique in the pipeline", name)
+		add("pipeline: two states are named %s; a step's or a group's name is unique in the pipeline", name)
 	}
 	if _, ok := m.States[m.Initial]; !ok {
 		add("pipeline.initial: %q is not a state at the top of pipeline.states", m.Initial)
 	}
 	path := func(name string) string {
-		at := name
+		at := display(name)
 		for p := ix.parent[name]; p != ""; p = ix.parent[p] {
 			at = p + ".states." + at
 		}
@@ -475,7 +494,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 				add("%s is final: it has no transitions or states and nobody works at it", at)
 			}
 		case len(state.States) > 0:
-			if _, ok := state.States[state.Initial]; !ok || ix.exit(state.Initial) {
+			if s, ok := state.States[state.Initial]; !ok || s.Final() {
 				add("%s.initial: %q is not one of its steps", at, state.Initial)
 			}
 			if len(state.Meta.Roles) > 0 || state.Meta.By != "" {
@@ -523,10 +542,16 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		for _, event := range slices.Sorted(maps.Keys(state.On)) {
 			ts := state.On[event]
 			for i, t := range ts {
-				if _, ok := ix.all[t.Target]; !ok {
-					add("%s.on.%s: %q is not a state", at, event, t.Target)
-				} else if ix.parent[t.Target] != ix.parent[name] {
-					add("%s.on.%s: %s is not in the same group; a group is left through its final states", at, event, t.Target)
+				siblings := m.States
+				if p := ix.parent[name]; p != "" {
+					siblings = ix.all[p].States
+				}
+				if _, ok := siblings[t.Target]; !ok {
+					if _, elsewhere := ix.all[t.Target]; elsewhere {
+						add("%s.on.%s: %s is not in the same group; a group is left through its final states", at, event, t.Target)
+					} else {
+						add("%s.on.%s: %q is not a state", at, event, t.Target)
+					}
 				}
 				switch {
 				case t.Guard == nil && i < len(ts)-1:
@@ -535,6 +560,8 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 					add("%s.on.%s: guard %q is not a guard; the guard is %s", at, event, t.Guard.Type, LimitGuard)
 				case t.Guard != nil && t.Guard.Params.Max < 1:
 					add("%s.on.%s: the limit to %s needs params.max of at least 1", at, event, t.Target)
+				case t.Guard != nil && state.Meta.By == Owner:
+					add("%s.on.%s: the owner decides at %s, so its transitions take no limit", at, event, display(name))
 				case t.Guard != nil && i == len(ts)-1:
 					add("%s.on.%s: the limit to %s needs a transition after it, taken once the limit runs out", at, event, t.Target)
 				}
@@ -576,7 +603,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		}
 	}
 	for _, cycle := range m.Unlimited() {
-		add("pipeline: the loop %s has no limit; give one of its transitions a limit guard", strings.Join(cycle, " → "))
+		add("pipeline: the loop %s has no limit; give one of its transitions a limit guard, or lead it through an owner step", strings.Join(cycle, " → "))
 	}
 	return problems
 }

@@ -48,8 +48,8 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `pipeline.states.<step>.meta.by` | who works at a step without roles: `owner` — the orchestrator brings the owner the decision; `orchestrator` — the orchestrator does it |
 | `pipeline.states.<step>.meta.branch` | `true`: the step works on the task's branch and needs a git repository |
 | `pipeline.states.<step>.on.<EVENT>` | where the event leads: a state, `{target, guard}`, or a list of them tried in order, the first whose guard holds taken. Events are the verdicts of the roles' answers: `DONE`, `PASS`, `NEEDS_FIX`, `FAIL` |
-| `guard: {type: limit, params: {max: <n>}}` | the transition is taken while the task has taken it fewer than `n` times; after it comes the transition taken once the limit runs out. Every loop of the pipeline needs one; the counts of a task never reset |
-| `pipeline.states.<step>.type` | `final` for a step a task ends at: built in, `done` and `dropped` |
+| `guard: {type: limit, params: {max: <n>}}` | the transition is taken while the task has taken it fewer than `n` times since the owner last decided at a `by: owner` step; after it comes the transition taken once the limit runs out, as a rule to a step of the owner. Every loop of the pipeline passes a limit or a step of the owner; a step of the owner takes no limit |
+| `pipeline.states.<step>.type` | `final` for a state a task ends at: built in, `done`, `rejected` and `abandoned`; inside a group, a way out of it, named in its group only |
 | `roles.<name>` | what a role is, under any name. Built in: `architect`, `lead`, `security-assessment`, `developer`, `reviewer-task`, `reviewer-tests`, `security-check`, `architect-check`, `writer`, `qa` |
 | `roles.<name>.file` | the role's instructions: an absolute or `~` path, a path in the repository, or a file of the `lgtm` skill. `lgtm task` prints it as an absolute path |
 | `roles.<name>.assignment` | what tells this role apart from others sharing its file: a reviewer's pass, security's assessment or check |

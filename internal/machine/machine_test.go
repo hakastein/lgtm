@@ -106,7 +106,7 @@ states:
 `)
 
 	assert.Equal(t, []string{
-		"pipeline: the loop design → development → review → qa → design has no limit; give one of its transitions a limit guard",
+		"pipeline: the loop design → development → review → qa → design has no limit; give one of its transitions a limit guard, or lead it through an owner step",
 	}, m.Validate(anyRole))
 }
 
@@ -178,7 +178,7 @@ states:
 	assert.ElementsMatch(t, []string{
 		"pipeline.states.lost is not reached from a",
 		"pipeline.states.b reaches no final state",
-		"pipeline: the loop b → b has no limit; give one of its transitions a limit guard",
+		"pipeline: the loop b → b has no limit; give one of its transitions a limit guard, or lead it through an owner step",
 	}, m.Validate(anyRole))
 }
 
@@ -189,15 +189,15 @@ func TestMermaidDrawsTheTaskWithItsCounts(t *testing.T) {
 	plain := m.Mermaid("", nil)
 	task := m.Mermaid("review", map[machine.Edge]int{back: 1})
 
-	assert.Contains(t, plain, "  s0 <-.-|\"NEEDS_FIX ≤ 2\"| s1\n  s1 -->|\"NEEDS_FIX > 2\"| s2\n", "a limited way back is dotted")
-	assert.Contains(t, plain, "  s0 ==>|\"DONE\"| s1\n", "the main path is bold")
-	assert.Contains(t, plain, "  s1 ==>|\"PASS\"| s3\n")
+	assert.Contains(t, plain, "  s0 ==>|\"DONE\"| s1\n  s0 <-.-|\"NEEDS_FIX ≤ 2\"| s1\n", "the main path is bold, a limited way back dotted")
+	assert.Contains(t, plain, "  s1 -->|\"NEEDS_FIX > 2\"| s4\n")
+	assert.Contains(t, plain, "  s4 -->|\"PASS\"| s3\n")
 	assert.Contains(t, plain, "%% qa FAIL → development ≤ 1 caps the loop development → review → qa → development")
 	assert.NotContains(t, plain, "current")
 	assert.Contains(t, task, `s0 <-.-|"NEEDS_FIX 1/2"| s1`)
-	assert.Contains(t, task, `s0 <-.-|"FAIL 0/1"| s3`)
+	assert.Contains(t, task, `s0 <-.-|"FAIL 0/1"| s2`)
 	assert.Contains(t, task, "class s1 current")
-	assert.Contains(t, task, "class s2 owner")
+	assert.Contains(t, task, "class s4 owner")
 }
 
 const groups = `
@@ -294,16 +294,19 @@ func TestAGroupNamesWhereEachOfItsFinalStatesLeads(t *testing.T) {
 func TestALoopThroughAGroupsWayOutNeedsALimit(t *testing.T) {
 	m := parse(t, groups)
 	m.States["dev"].On["redesign"] = machine.Transitions{{Target: "plan"}}
+	approval := m.States["plan"].States["approval"]
+	approval.Meta.By = machine.Orchestrator
+	m.States["plan"].States["approval"] = approval
 
 	assert.Contains(t, m.Validate(anyRole),
-		"pipeline: the loop design → approval → development → design has no limit; give one of its transitions a limit guard")
+		"pipeline: the loop design → approval → development → design has no limit; give one of its transitions a limit guard, or lead it through an owner step")
 }
 
 func TestStateNamesAreUniqueAcrossGroups(t *testing.T) {
 	m := parse(t, groups)
 	m.States["dev"].States["design"] = machine.State{Meta: machine.Meta{By: "owner"}, On: map[string]machine.Transitions{"GO": {{Target: "reviewed"}}}}
 
-	assert.Contains(t, m.Validate(anyRole), "pipeline: two states are named design; a state's name is unique in the pipeline")
+	assert.Contains(t, m.Validate(anyRole), "pipeline: two states are named design; a step's or a group's name is unique in the pipeline")
 }
 
 func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
@@ -317,4 +320,26 @@ func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
 	assert.Contains(t, got, "\n    e0([\"dropped\"])\n", "a way out to the end of the task gets its own end inside the box")
 	assert.Contains(t, got, "\n    s5 -->|\"NEEDS_FIX > 3\"| e0\n")
 	assert.NotContains(t, got, `"stuck"`)
+}
+
+func TestALoopThroughTheOwnerNeedsNoLimitAndTheOwnerTakesNone(t *testing.T) {
+	m := parse(t, groups)
+	m.States["dev"].On["redesign"] = machine.Transitions{{Target: "plan"}}
+	assert.Empty(t, m.Validate(anyRole), "approval is the owner's: the owner decides how often the loop goes round")
+
+	m.States["plan"].States["approval"].On["APPROVED"] = machine.Transitions{
+		{Target: "approved", Guard: &machine.Guard{Type: "limit", Params: machine.Params{Max: 2}}}, {Target: "approved"}}
+	assert.Contains(t, m.Validate(anyRole), "pipeline.states.plan.states.approval.on.APPROVED: the owner decides at approval, so its transitions take no limit")
+}
+
+func TestGroupsShareTheNamesOfTheirWaysOut(t *testing.T) {
+	m := parse(t, groups)
+	m.States["plan"].States["stuck"] = machine.State{Type: "final"}
+	m.States["plan"].States["approval"].On["REJECTED"] = machine.Transitions{{Target: "stuck"}}
+	m.States["plan"].On["stuck"] = machine.Transitions{{Target: "dropped"}}
+
+	assert.Empty(t, m.Validate(anyRole))
+	next, err := m.Next("approval", "REJECTED", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "dropped", next)
 }

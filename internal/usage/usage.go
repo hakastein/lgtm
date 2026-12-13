@@ -2,14 +2,13 @@ package usage
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"slices"
-	"syscall"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/hakastein/smith/agent"
 	"github.com/hakastein/smith/drivers/antigravity"
 	"github.com/hakastein/smith/drivers/claude"
@@ -88,22 +87,15 @@ func Caller() (driver, session string) {
 
 // Without wait, an ingest already running makes this one a no-op: what it missed waits for the next ingest.
 func Ingest(db *store.DB, wait bool) error {
-	lock, err := os.OpenFile(db.Path+".ingest.lock", os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	how := syscall.LOCK_EX
-	if !wait {
-		how |= syscall.LOCK_NB
-	}
-	if err := syscall.Flock(int(lock.Fd()), how); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil
+	lock := flock.New(db.Path + ".ingest.lock")
+	if wait {
+		if err := lock.Lock(); err != nil {
+			return err
 		}
+	} else if locked, err := lock.TryLock(); err != nil || !locked {
 		return err
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer lock.Unlock()
 
 	catalogs := map[int64]prices.Catalog{}
 	catalogOf := func(run int64) (prices.Catalog, error) {

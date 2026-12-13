@@ -2,16 +2,27 @@
 
 | Order | Path | Holds |
 |---|---|---|
-| 1 | `~/.config/lgtm/lgtm.yaml` | what one person uses in every repository: their models, tools, habits |
+| 1 | the personal file, `~/.config/lgtm/lgtm.yaml` on Linux | what one person uses in every repository: their models, tools, habits |
 | 2 | `<repo>/lgtm.yaml` | what the team agreed for this repository; in git |
 | 3 | `<repo>/lgtm.local.yaml` | where one person departs from the team in this repository; kept out of git |
+
+`<repo>` is the work tree the working directory is in. Outside git it is the run's directory: the nearest of the working directory and its parents that holds `lgtm.yaml`, `lgtm.local.yaml` or `.lgtm/`, or the working directory itself when none does. These are the files a run keeps where it was set up and started, so an agent working in a subdirectory belongs to the same run, and a directory nobody set up starts a run of its own.
 
 Each file is a JSON Merge Patch (RFC 7396) over the ones before it, and the first over the built-in roles and pipeline: maps merge key by key, a list or a value replaces, `null` removes a key.
 
 - `lgtm config` prints the merged settings, or what is wrong with them. `overridden` names the repository's entries the local file replaces or removes.
-- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and every harness in `hooks` sends `lgtm hook` events whose session journals give requests.
-- `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database `$XDG_DATA_HOME/lgtm/lgtm.db` (`~/.local/share/lgtm/lgtm.db`), one run per repository; a linked worktree belongs to the run of its main tree.
-- `lgtm hook <driver>` records a hook event of a harness session in a repository with a run; `lgtm report` reads the sessions' journals into the same database.
+- `lgtm check` tells whether the pipeline can start and exits 1 on a failed check: every role's file and skills are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, and every harness in `hooks` sends `lgtm hook` events whose session journals give requests. It names the run's directory.
+- `lgtm task`, `lgtm advance` and `lgtm status` keep the step of every task, with the time it entered and left each step, in the database, one run per directory: a repository's main tree, so a linked worktree belongs to the run of its main tree, or outside git the run's directory.
+- Outside git a task goes through design and approval. Development and every step after it work on the task's branch and its diff, so `lgtm task` and `lgtm advance` refuse to enter them and say so; after `git init` in the run's directory the task goes on.
+- `lgtm hook <driver>` records a hook event of a harness session in a directory with a run; `lgtm report` reads the sessions' journals into the same database.
+
+| File | Linux | macOS | Windows |
+|---|---|---|---|
+| personal settings | `$XDG_CONFIG_HOME/lgtm/lgtm.yaml` (`~/.config/lgtm/lgtm.yaml`) | `~/Library/Application Support/lgtm/lgtm.yaml` | `%AppData%\lgtm\lgtm.yaml` |
+| database | `$XDG_DATA_HOME/lgtm/lgtm.db` (`~/.local/share/lgtm/lgtm.db`) | as on Linux | `$XDG_DATA_HOME\lgtm\lgtm.db` when set, else `%LocalAppData%\lgtm\lgtm.db` |
+| price list cache | `$XDG_CACHE_HOME/lgtm/prices.json` (`~/.cache/lgtm/prices.json`) | `~/Library/Caches/lgtm/prices.json` | `%LocalAppData%\lgtm\prices.json` |
+
+These are the directories of Go's `os.UserConfigDir` and `os.UserCacheDir`; the database goes where the XDG data directory or Windows' local application data is, the convention of `gh` and other Go CLIs. Harnesses keep their session journals where they do on that system, `%USERPROFILE%\.claude\projects` for Claude Code on Windows; `lgtm hook` takes the path from the hook event.
 
 A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 
@@ -27,7 +38,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `roles.<name>.command` | the role is a command — a review tool, another harness's CLI — and its output is the role's answer. `{brief}`, `{task}`, `{design}`, `{diff}` are file paths, `{worktree}` the task's working tree, `{target}` the target branch |
 | `roles.<name>.skills` | skills the agent loads before starting |
 | `roles.<name>.helpers` | roles this role hands parts of its work to while it works, as a list; a helper needs no seat in `pipeline`. Built in: the `developer`'s helper is the `writer` |
-| `tools.<name>` | a tool mandatory for the roles in `for` (roles, `orchestrator`, or `all` for every agent role); `check` is a shell command that exits 0 when the tool is ready; `skill` is the skill that teaches it. `lgtm config` lists each role's tools under the role and adds their skills to the role's |
+| `tools.<name>` | a tool mandatory for the roles in `for` (roles, `orchestrator`, or `all` for every agent role); `check` is a shell command that exits 0 when the tool is ready, run by the POSIX shell built into `lgtm` the same way on every system, Windows included; `skill` is the skill that teaches it. `lgtm config` lists each role's tools under the role and adds their skills to the role's |
 | `orchestrator.skills` | skills the orchestrator loads: how the owner wants the run led — branches, limits, what goes into the tracker |
 | `hooks` | the harnesses that send `lgtm hook` events, by the drivers of `lgtm hook --help`; `lgtm check` checks their events |
 | `review-rounds` | how many review rounds a task gets before the owner decides; 2 unless set |

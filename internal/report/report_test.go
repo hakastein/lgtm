@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
+	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/report"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
@@ -72,9 +73,13 @@ func toJSON(v any) string {
 }
 
 func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
-	repo := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o755))
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
+	repo, err := repo.Main(dir)
+	require.NoError(t, err)
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("APPDATA", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
 		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
@@ -107,7 +112,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	)
 	role := filepath.Join(projects, "orch", "subagents", "agent-r1.jsonl")
 	writeJournal(t, role,
-		prompt("orch", 3, "Follow the brief at "+repo+"/.lgtm/briefs/T-1-reviewer-task-opus high-2.md"),
+		prompt("orch", 3, "Follow the brief at "+filepath.Join(repo, ".lgtm", "briefs", "T-1-reviewer-task-opus high-2.md")),
 		answer("orch", 4, "r1a", "claude-opus-5-5", 500, 20),
 		spawned("orch", 4, "x1"),
 	)
@@ -116,12 +121,12 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 		answer("orch", 4.5, "x1a", "claude-opus-5-5", 300, 10),
 	)
 
-	recorded, err := usage.Hook(db, "claude", []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"orch","transcript_path":"`+main+`","cwd":"`+repo+`"}`), t0)
+	recorded, err := usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main, "cwd": repo})), t0)
 	require.NoError(t, err)
 	assert.True(t, recorded)
 	elsewhere := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(elsewhere, ".git"), 0o755))
-	recorded, err = usage.Hook(db, "claude", []byte(`{"hook_event_name":"Stop","session_id":"x","transcript_path":"/x.jsonl","cwd":"`+elsewhere+`"}`), t0)
+	recorded, err = usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x.jsonl", "cwd": elsewhere})), t0)
 	require.NoError(t, err)
 	assert.False(t, recorded, "a session outside every run is not recorded")
 	require.NoError(t, db.Call(run, t0, "task", "T-1", "claude", "orch"))

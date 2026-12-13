@@ -1,7 +1,8 @@
-// Command lgtm reads the lgtm settings of the repository it runs in.
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"syscall"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
@@ -128,6 +131,9 @@ func taskCmd() *cobra.Command {
 			}
 			defer r.db.Close()
 			task := r.state.Task(args[0], r.settings)
+			if err := r.needGit(args[0], task); err != nil {
+				return err
+			}
 			if err := r.db.SaveTask(r.id, args[0], task); err != nil {
 				return err
 			}
@@ -153,6 +159,9 @@ func advanceCmd() *cobra.Command {
 			defer r.db.Close()
 			task, err := r.state.Advance(args[0], args[1], r.settings)
 			if err != nil {
+				return err
+			}
+			if err := r.needGit(args[0], task); err != nil {
 				return err
 			}
 			if err := r.db.SaveTask(r.id, args[0], task); err != nil {
@@ -196,9 +205,9 @@ func statusCmd() *cobra.Command {
 	}
 }
 
-// run is the repository's run: its settings, its database and where its tasks stand.
 type run struct {
 	repo     string
+	git      bool
 	settings *settings.Settings
 	db       *store.DB
 	id       int64
@@ -206,7 +215,7 @@ type run struct {
 }
 
 func openRun() (*run, error) {
-	root, err := repoRoot()
+	root, git, err := repoRoot()
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +223,7 @@ func openRun() (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, id, err := startRun()
+	db, id, _, err := startRun()
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +232,14 @@ func openRun() (*run, error) {
 		db.Close()
 		return nil, err
 	}
-	return &run{repo: root, settings: s, db: db, id: id, state: st}, nil
+	return &run{repo: root, git: git, settings: s, db: db, id: id, state: st}, nil
+}
+
+func (r *run) needGit(id string, task *pipeline.Task) error {
+	if r.git || !pipeline.NeedsGit(task.Step) {
+		return nil
+	}
+	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
 }
 
 func (r *run) call(command, task string) error {
@@ -239,23 +255,21 @@ func openDB() (*store.DB, error) {
 	return store.Open(path)
 }
 
-// startRun opens the database and the run of the repository the working directory belongs to; a linked worktree
-// belongs to the run of its main tree.
-func startRun() (*store.DB, int64, error) {
+func startRun() (*store.DB, int64, string, error) {
 	main, err := mainRepo()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	db, err := openDB()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	id, err := db.StartRun(main, time.Now())
 	if err != nil {
 		db.Close()
-		return nil, 0, err
+		return nil, 0, "", err
 	}
-	return db, id, nil
+	return db, id, main, nil
 }
 
 func mainRepo() (string, error) {
@@ -270,7 +284,7 @@ func hookCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "hook <driver>",
 		Short: "Record a hook event of a harness session from stdin; the harness runs it, always exit 0",
-		Long:  "Drivers: claude, codex, antigravity. A session in a repository without an lgtm run is not recorded.",
+		Long:  "Drivers: claude, codex, antigravity. A session in a directory without an lgtm run is not recorded.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := hook(args[0], cmd.InOrStdin()); err != nil {
@@ -300,7 +314,7 @@ func hook(driver string, stdin io.Reader) error {
 		return err
 	}
 	ingest := exec.Command(self, "ingest")
-	ingest.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detach(ingest)
 	if err := ingest.Start(); err != nil {
 		return err
 	}
@@ -381,7 +395,7 @@ func checkCmd() *cobra.Command {
 		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			root, err := repoRoot()
+			root, git, err := repoRoot()
 			if err != nil {
 				return err
 			}
@@ -395,7 +409,7 @@ func checkCmd() *cobra.Command {
 				fmt.Fprintf(out, "FAIL  %s\n", failure)
 			}
 			for _, name := range s.ToolNames() {
-				output, err := exec.Command("sh", "-c", s.Tools[name].Check).CombinedOutput()
+				output, err := shell(s.Tools[name].Check)
 				if err == nil {
 					fmt.Fprintf(out, "ok    tools.%s\n", name)
 					continue
@@ -409,11 +423,16 @@ func checkCmd() *cobra.Command {
 			} else {
 				fmt.Fprintf(out, "ok    prices: %d models from %s\n", len(catalog), s.Prices)
 			}
-			db, _, err := startRun()
+			db, _, main, err := startRun()
 			if err != nil {
 				return err
 			}
 			defer db.Close()
+			if git {
+				fmt.Fprintf(out, "ok    run: %s\n", main)
+			} else {
+				fmt.Fprintf(out, "--    run: %s, not in a git repository: a task stops before %s\n", main, pipeline.Development)
+			}
 			if err := usage.Ingest(db, true); err != nil {
 				return err
 			}
@@ -441,7 +460,7 @@ func load() (*settings.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := repoRoot()
+	root, _, err := repoRoot()
 	if err != nil {
 		return nil, err
 	}
@@ -457,10 +476,26 @@ func load() (*settings.Settings, error) {
 	return s, nil
 }
 
-func repoRoot() (string, error) {
+func repoRoot() (string, bool, error) {
 	dir, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return repo.Root(dir)
+	root, git := repo.Root(dir)
+	return root, git, nil
+}
+
+// A built-in shell, not the system's: a check runs the same on every system, Windows without sh among them.
+func shell(command string) ([]byte, error) {
+	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	runner, err := interp.New(interp.StdIO(nil, &out, &out))
+	if err != nil {
+		return nil, err
+	}
+	err = runner.Run(context.Background(), file)
+	return out.Bytes(), err
 }

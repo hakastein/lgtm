@@ -131,17 +131,6 @@ orchestrator:
   skills: [leading-our-runs]            # how you want a run led, as a skill of yours
   soul: ~/.config/lgtm/SOUL.md          # how the orchestrator speaks with you
 
-pipeline:
-  states:
-    design-review:
-      meta: {roles: [security-assessment]}     # the built-in lead is not seated
-    review:
-      meta: {roles: [reviewer-task, reviewer-comments, security-check, architect-check]}
-      on:
-        NEEDS_FIX:                             # five rounds of fixes, then the owner decides
-          - {target: development, guard: {type: limit, params: {max: 5}}}
-          - review-gate
-
 roles:
   architect:
     models: [opus high]
@@ -162,6 +151,8 @@ tools:
     purpose: the task tracker and pull requests
     check: gh auth status
 ```
+
+A pipeline of your own goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. [lgtm.example.yaml](skills/setup-lgtm/lgtm.example.yaml) has one.
 
 Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 

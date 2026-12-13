@@ -43,7 +43,7 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose a complete pipeline for this repository from what step 3 found and what lgtm provides. Fit it to what the repository's commits change: seat the roles that kind of change needs, add the owner's or new roles for it, and remove a step that has no work there, leading its transitions around it. Show the owner:
+Propose a complete pipeline for this repository from what step 3 found and what lgtm provides. Fit it to what the repository's commits change: seat the roles that kind of change needs, add the owner's or new roles for it, and leave out a step that has no work there. A pipeline that differs from the built-in one is written whole into the file it belongs to. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
 - the diagram `lgtm pipeline` draws from the proposed settings, with: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul when the owner's memory or instructions say how they want to be spoken to; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;

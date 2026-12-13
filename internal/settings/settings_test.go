@@ -44,10 +44,12 @@ roles:
   reviewer-task: {command: "review {brief}"}
   reviewer-comments: {file: docs/agents/comments.md}
 pipeline:
+  initial: review
   states:
-    design: {on: {DONE: approval}}
-    design-review: null
-    review: {meta: {roles: [reviewer-task, reviewer-comments, security-check]}}
+    review:
+      meta: {roles: [reviewer-task, reviewer-comments, security-check]}
+      on: {PASS: done}
+    done: {type: final}
 tools:
   mytool: {for: [reviewer-comments, orchestrator], check: "true"}
 `)
@@ -97,7 +99,9 @@ roles:
   developer: {helpers: [ghost], harness: codex}
   lead: {}
 pipeline:
+  initial: development
   states:
+    development: {meta: {roles: [developer, architect]}, on: {DONE: standup}}
     standup: {meta: {roles: [lead]}}
     qa: {meta: {roles: [qa, tester]}}
 limits:
@@ -202,11 +206,13 @@ func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\nlimits: {claude: {seven_day: 95}}\n")
 
 	s, err := settings.Load(configDir, repo,
-		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"states": {"design-review": {"meta": {"roles": ["lead"]}}}}, "limits": {"claude": {"five_hour": 90}}}`)},
+		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}, "limits": {"claude": {"five_hour": 90}}}`)},
 		settings.Layer{Source: "task T-1", Doc: []byte("roles: {architect: {models: [opus high]}}\nlimits: {claude: {seven_day: 80}}\n")})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"lead"}, s.Pipeline.States["design-review"].Meta.Roles)
+	assert.Equal(t, []string{"design", "done"}, s.Pipeline.Order(), "the run's pipeline replaces the built-in one whole")
+	assert.Equal(t, "run", s.Sources["pipeline.initial"])
+	assert.NotContains(t, s.Roles, "lead")
 	assert.Equal(t, []string{"opus high"}, s.Roles["architect"].Models)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
 	assert.Equal(t, "run", s.Sources["limits.claude.five_hour"])
@@ -225,16 +231,16 @@ func TestSourcesAreDerived(t *testing.T) {
 func TestValuesMergeFilesAndPairsOverTheValuesBefore(t *testing.T) {
 	dir := t.TempDir()
 	extra := filepath.Join(dir, "fast.yaml")
-	write(t, extra, "pipeline: {states: {design-review: {meta: {roles: [lead]}}}}\nlimits: {codex: {seven_day: 90}}\n")
+	write(t, extra, "roles: {lead: {models: [opus high]}}\nlimits: {codex: {seven_day: 90}}\n")
 
 	doc, err := settings.Values([]byte(`{"limits": {"claude": {"seven_day": 95}}, "models": ["opus high"]}`),
-		[]string{extra}, []string{"limits.claude.seven_day=80", "pipeline.states.review.meta.roles=[reviewer-task, reviewer-tests]"})
+		[]string{extra}, []string{"limits.claude.seven_day=80", "roles.lead.skills=[weighing, sizing]"})
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
 		"models": ["opus high"],
 		"limits": {"claude": {"seven_day": 80}, "codex": {"seven_day": 90}},
-		"pipeline": {"states": {"design-review": {"meta": {"roles": ["lead"]}}, "review": {"meta": {"roles": ["reviewer-task", "reviewer-tests"]}}}}
+		"roles": {"lead": {"models": ["opus high"], "skills": ["weighing", "sizing"]}}
 	}`, string(doc))
 }
 
@@ -244,16 +250,29 @@ func TestValuesRefuseAPairWithoutAValue(t *testing.T) {
 	require.ErrorContains(t, err, "want key=value")
 }
 
-func TestTheDocsDrawTheBuiltInPipeline(t *testing.T) {
+func TestTheRepositorysPipelineReplacesThePersonalOneWhole(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n")
-	s, err := settings.Load(configDir, repo)
-	require.NoError(t, err)
-	diagram := "```mermaid\n" + s.Pipeline.Mermaid("", nil) + "```\n"
+	write(t, filepath.Join(configDir, "lgtm", settings.FileName), `
+models: [sonnet high]
+pipeline:
+  initial: design
+  states:
+    design: {meta: {roles: [architect]}, on: {DONE: done, CHANGES_REQUESTED: done}}
+    done: {type: final}
+`)
+	write(t, filepath.Join(repo, settings.FileName), `
+pipeline:
+  initial: development
+  states:
+    development: {meta: {roles: [developer]}, on: {DONE: landed}}
+    landed: {type: final}
+`)
 
-	for _, doc := range []string{"../../README.md", "../../skills/lgtm/SKILL.md"} {
-		text, err := os.ReadFile(doc)
-		require.NoError(t, err)
-		assert.Contains(t, string(text), diagram, "%s: paste the output of lgtm pipeline", doc)
-	}
+	s, err := settings.Load(configDir, repo)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"development", "landed"}, s.Pipeline.Order())
+	assert.NotContains(t, s.Roles, "architect")
+	assert.NotContains(t, s.Sources, "pipeline.states.design.on.DONE")
+	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["pipeline.initial"])
 }

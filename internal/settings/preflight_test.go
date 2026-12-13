@@ -26,8 +26,15 @@ roles:
   reviewer-task: {command: "git --version"}
   reviewer-comments: {file: docs/comments.md}
 pipeline:
+  initial: development
   states:
-    review: {meta: {roles: [reviewer-task, reviewer-comments]}}
+    development:
+      meta: {roles: [developer]}
+      on: {DONE: review}
+    review:
+      meta: {roles: [reviewer-task, reviewer-comments]}
+      on: {PASS: done}
+    done: {type: final}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
@@ -52,13 +59,16 @@ orchestrator: {soul: docs/soul.md}
 pipeline:
   initial: development
   states:
-    design: null
-    design-review: null
-    approval: null
-    development: {on: {DESIGN_DOES_NOT_FIT: dropped}}
-    review: {meta: {roles: [reviewer-task, idle]}}
-    review-gate: {on: {CHANGES_REQUESTED: dropped}}
-    qa-gate: {on: {CHANGES_REQUESTED: dropped}}
+    development:
+      meta: {roles: [developer]}
+      on: {DONE: review}
+    review:
+      meta: {roles: [reviewer-task, idle]}
+      on: {PASS: qa}
+    qa:
+      meta: {roles: [qa]}
+      on: {PASS: done}
+    done: {type: final}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)

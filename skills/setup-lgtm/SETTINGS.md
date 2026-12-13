@@ -8,12 +8,12 @@
 
 `<repo>` is the work tree the working directory is in. Outside git it is the run's directory: the nearest of the working directory and its parents that holds `lgtm.yaml`, `lgtm.local.yaml` or `.lgtm/`, or the working directory itself when none does. These are the files a run keeps where it was set up and started, so an agent working in a subdirectory belongs to the same run, and a directory nobody set up starts a run of its own.
 
-The settings are one set of keys, filled from these layers, each over the ones before it: the built-in roles and pipeline, the three files, then the settings given to `lgtm check` for the run, then those given to `lgtm task <ID>` for the task. Maps merge key by key, a list or a value replaces, `null` removes a key.
+The settings are one set of keys, filled from these layers, each over the ones before it: the built-in roles and pipeline, the three files, then the settings given to `lgtm check` for the run, then those given to `lgtm task <ID>` for the task. Maps merge key by key, a list or a value replaces, `null` removes a key. The pipeline is the exception: the last layer that sets `pipeline` gives it whole, so a repository's pipeline does not build on the personal one.
 
 `lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order.
 
 ```
-lgtm check --set 'pipeline.states.design-review.meta.roles=[lead]'
+lgtm check --set 'roles.architect.models=[opus high]'
 lgtm task T-1 --set limits.claude.seven_day=80 -f fast-lane.yaml
 ```
 
@@ -41,7 +41,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 |---|---|
 | `skill-dirs` | the directories the harness reads skills from; role files and skills are looked up there |
 | `models` | the models of every agent role that names none |
-| `pipeline` | the pipeline as a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines): `initial`, `states`, and for each state `on`, `meta` and `type`. The built-in one is in `lgtm pipeline` |
+| `pipeline` | the pipeline as a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines): `initial`, `states`, and for each state `on`, `meta` and `type`. Given whole; the built-in one is in `lgtm pipeline` |
 | `pipeline.initial` | the state a new task enters |
 | `pipeline.states.<step>.meta.roles` | the roles that work at the step, as a list; they all start in parallel |
 | `pipeline.states.<step>.meta.by` | who works at a step without roles: `owner` — the orchestrator brings the owner the decision; `orchestrator` — the orchestrator does it |

@@ -127,6 +127,15 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if layer.Exists("sources") {
 			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
 		}
+		// A pipeline is one machine: a layer's pipeline replaces the one before it instead of patching it.
+		if layer.Exists("pipeline") {
+			merged.Delete("pipeline")
+			for key := range sources {
+				if strings.HasPrefix(key, "pipeline.") {
+					delete(sources, key)
+				}
+			}
+		}
 		for _, key := range layer.Keys() {
 			sources[key] = source
 		}

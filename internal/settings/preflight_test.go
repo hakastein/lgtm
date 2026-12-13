@@ -23,7 +23,7 @@ models: [sonnet high]
 skill-dirs: [`+skills+`]
 roles:
   developer: {skills: [tdd]}
-  reviewer-task: {command: "sh -c true"}
+  reviewer-task: {command: "git --version"}
   reviewer-comments: {file: docs/comments.md}
 pipeline:
   review: [reviewer-task, reviewer-comments]
@@ -37,10 +37,11 @@ pipeline:
 func TestPreflightNamesEverythingMissing(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
+	missing := filepath.Join(skills, "no", "such", "dir")
 	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
-skill-dirs: [`+skills+`, /no/such/dir]
+skill-dirs: [`+skills+`, `+missing+`]
 roles:
   developer: {skills: [tdd], helpers: []}
   reviewer-task: {command: "no-such-program {brief}", file: null}
@@ -59,7 +60,7 @@ pipeline:
 		"roles.idle has nothing to work from: give it a file, an assignment or skills",
 		"roles.qa: file docs/qa.md is not found: an absolute or ~ path, a path in the repository, or a file of lgtm in a skill directory",
 		"roles.reviewer-task: command no-such-program is not on PATH",
-		"skill-dirs: /no/such/dir is not a directory",
+		"skill-dirs: " + missing + " is not a directory",
 	}, s.Preflight(repo))
 }
 
@@ -76,6 +77,7 @@ func TestRoleFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 	configDir, repo := dirs(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	skills := t.TempDir()
 	write(t, filepath.Join(home, "roles", "personal.md"), "role")
 	write(t, filepath.Join(repo, "docs", "team.md"), "role")

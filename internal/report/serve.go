@@ -35,6 +35,8 @@ func Browse(url string) {
 	_, wslview := exec.LookPath("wslview")
 	_, wslpath := exec.LookPath("wslpath")
 	switch {
+	case runtime.GOOS == "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	case runtime.GOOS == "darwin":
 		cmd = exec.Command("open", url)
 	case wslview == nil:

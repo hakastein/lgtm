@@ -376,7 +376,7 @@ func tally(s *Session, requests []request, prompts []time.Time) {
 	}
 }
 
-var briefPath = regexp.MustCompile(`\.lgtm/briefs/([^/\n"'` + "`" + `]+?)\.md`)
+var briefPath = regexp.MustCompile(`\.lgtm[/\\]briefs[/\\]([^/\\\n"'` + "`" + `]+?)\.md`)
 
 func briefOf(prompt string) string {
 	if m := briefPath.FindStringSubmatch(prompt); m != nil {

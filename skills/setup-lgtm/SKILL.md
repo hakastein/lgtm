@@ -54,7 +54,7 @@ Ask in prose for adjustments, each open question with your recommendation, so th
 
 ## 5. Write
 
-Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds its kind: the owner's models, harnesses, tools and habits to the personal file; what the team agrees for this repository to the repository's file. Outside a git repository everything goes to the personal file. A changed entry stays in its file. Create any new role or skill files the owner accepted in step 4.
+Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds its kind: the owner's models, harnesses, tools and habits to the personal file; what the team agrees for this repository to the repository's file. Outside a git repository, the repository's file is `lgtm.yaml` in the run's directory of [SETTINGS.md](SETTINGS.md). A changed entry stays in its file. Create any new role or skill files the owner accepted in step 4.
 
 ## 6. Hooks
 

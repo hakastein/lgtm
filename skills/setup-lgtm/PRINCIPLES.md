@@ -31,3 +31,6 @@
 | A session counts to the task and role of the brief its first prompt names; a subagent without one counts to the session that started it; the orchestrator is the session that calls `lgtm` | The orchestrator's duty to call `lgtm` is checked by the numbers, not patched by guessing | author's requirement |
 | Every session lands in one row of the report, the total is the sum of the rows, and what a journal could not give is shown as missing | Numbers that do not add up have to be visible | author's requirement |
 | Runs, steps and usage live in one database of the user | No state files in the repository | author's requirement |
+| Outside git a run belongs to the nearest directory holding `lgtm.yaml`, `lgtm.local.yaml` or `.lgtm/`, else to the working directory | Roles and harness sessions work in subdirectories of the run; these files mark where the owner set the run up and started it, and a directory nobody set up starts a run of its own | author's requirement |
+| Outside git a task stops before development | The task's branch, its diff and its worktree are git; design and approval need none of them | author's requirement |
+| A tool's `check` runs in the shell built into `lgtm` | One settings file works the same on Linux, macOS and Windows | author's requirement |

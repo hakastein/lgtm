@@ -30,10 +30,10 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 ## Requirements
 
-- a git repository to work in;
+- a directory to work in; development, review and landing need it to be a git repository;
 - an agent harness that reads skills and can launch child agents;
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
-- Linux or macOS.
+- Linux, macOS or Windows x64.
 
 ## Install
 
@@ -41,6 +41,13 @@ Each [release](https://github.com/hakastein/lgtm/releases) has an archive for Li
 
 ```bash
 curl -fsSL https://github.com/hakastein/lgtm/releases/latest/download/lgtm_linux_amd64.tar.gz | tar xz -C ~/.local/bin lgtm
+```
+
+On Windows, `lgtm_windows_amd64.zip` holds `lgtm.exe`; put it in a directory on `PATH`:
+
+```powershell
+Invoke-WebRequest https://github.com/hakastein/lgtm/releases/latest/download/lgtm_windows_amd64.zip -OutFile lgtm.zip
+Expand-Archive lgtm.zip "$env:LOCALAPPDATA\Programs\lgtm"
 ```
 
 Put the two directories from the archive's `skills/` where your harness reads skills.
@@ -69,7 +76,7 @@ Three files, each a patch over the one before it:
 
 | File | Holds |
 |---|---|
-| `~/.config/lgtm/lgtm.yaml` | what you use in every repository |
+| `~/.config/lgtm/lgtm.yaml`, `%AppData%\lgtm\lgtm.yaml` on Windows | what you use in every repository |
 | `<repo>/lgtm.yaml` | what the team agreed for this repository; in git |
 | `<repo>/lgtm.local.yaml` | where you depart from the team here; out of git |
 
@@ -141,7 +148,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
 | `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session; `--json` prints it |
 
-`lgtm` keeps the runs in `~/.local/share/lgtm/lgtm.db`. It reads the session journals of Claude Code, Codex and Antigravity CLI through the drivers of [smith](https://github.com/hakastein/smith); prices are LiteLLM's.
+`lgtm` keeps the runs in `~/.local/share/lgtm/lgtm.db`, on Windows in `%LocalAppData%\lgtm\lgtm.db`; every path on every system is in [SETTINGS.md](skills/setup-lgtm/SETTINGS.md). It reads the session journals of Claude Code, Codex and Antigravity CLI through the drivers of [smith](https://github.com/hakastein/smith); prices are LiteLLM's.
 
 ## Development
 

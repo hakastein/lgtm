@@ -16,3 +16,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make go TESTFLAGS=-v
+
+  windows:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -v ./...

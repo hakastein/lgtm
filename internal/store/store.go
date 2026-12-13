@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -117,6 +118,11 @@ type DB struct {
 
 func Path() (string, error) {
 	dir := os.Getenv("XDG_DATA_HOME")
+	if dir == "" && runtime.GOOS == "windows" {
+		if dir = os.Getenv("LocalAppData"); dir == "" {
+			return "", errors.New("%LocalAppData% is not set")
+		}
+	}
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

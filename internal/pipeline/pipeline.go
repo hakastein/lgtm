@@ -194,6 +194,11 @@ func (t *Task) next(outcome string, s *settings.Settings) (string, error) {
 
 var order = []string{Design, DesignReview, Approval, Development, Review, QA, Landing}
 
+// NeedsGit reports whether the step works on the task's branch: development and every step after it.
+func NeedsGit(step string) bool {
+	return step == Gate || slices.Index(order, step) >= slices.Index(order, Development)
+}
+
 func after(step string) string {
 	return order[slices.Index(order, step)+1]
 }

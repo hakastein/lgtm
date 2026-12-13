@@ -31,7 +31,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 
 | Command | When | Prints |
 |---|---|---|
-| `lgtm check` | at the start of the run | whether the pipeline can start. A failed check stops the run: give the owner the output and point them to `setup-lgtm` |
+| `lgtm check` | at the start of the run | whether the pipeline can start, and the run's directory. A failed check stops the run: give the owner the output and point them to `setup-lgtm` |
 | `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills, the outcomes the step takes |
 | `lgtm advance <ID> <outcome>` | when a step is finished | the step the task enters, in the same form |
 | `lgtm status` | after context compaction | the step of every task |
@@ -41,7 +41,7 @@ Load the skills under `orchestrator` before you act on a step. Do the step `lgtm
 
 ## Run directory
 
-`<repo>/.lgtm/`, kept out of git. Briefs carry absolute paths. A role's prompt names its brief by that path: the report counts the session to the brief's task and role.
+`.lgtm/` in the run's directory `lgtm check` names, kept out of git. Briefs carry absolute paths. A role's prompt names its brief by that path: the report counts the session to the brief's task and role.
 
 | Path | Written by | Holds |
 |---|---|---|
@@ -68,7 +68,7 @@ Write the answers to `interview.md`. Then start the role at `design`: doctrine, 
 
 ## Task
 
-Each task lives on its own branch off the target branch; with **Parallel** above one, in its own worktree.
+Each task lives on its own branch off the target branch; with **Parallel** above one, in its own worktree. Outside a git repository a task goes up to approval: `lgtm` refuses development and says why, and that is H4.
 
 A task is an ID in the owner's tracker, or a file the owner handed over. Take it up once its dependencies have landed; with pull requests a task has landed when its pull request merges.
 

@@ -25,7 +25,6 @@
 | `lgtm` keeps the step of every task and tells the orchestrator what to do next | The orchestrator's context is compacted; a step kept there can be lost | author's requirement |
 | The owner's ways of working are skills the settings name | Skills are the format agents already read; settings name things and say where they go | author's requirement |
 | Every task has its own branch; in parallel, its own worktree | Parallel tasks do not share a working tree | [GSD incident](https://github.com/open-gsd/gsd-core/issues/3045): an executor committed to the primary checkout |
-| The orchestrator reads the subscription windows before each launch and stops at the owner's limits | A run spends a subscription faster than the owner watches it | author's requirement |
 | `CANNOT` is a legitimate answer from any role | A role that cannot refuse produces the appearance of a result | author's requirement |
 | Hooks only name a session and its journal; time, tokens and subagents come from the journal | Hook events carry no usage, and harnesses differ in their events: Antigravity has no event for an arriving prompt | [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Antigravity hooks](https://antigravity.google/docs/hooks.md) |
 | Journals are read when a hook fires, at `lgtm advance` and at `lgtm report`, from where the last reading stopped; each request is priced when read | Prices are those of the day the tokens were spent; a line is read once | author's requirement |

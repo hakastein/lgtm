@@ -30,9 +30,12 @@ pipeline:
         rejected: {type: final}
       on: {approved: build, rejected: rejected}
     build:
-      initial: development
+      initial: tests
       meta: {branch: true}
       states:
+        tests:
+          meta: {roles: [test-writer]}
+          on: {DONE: development, DESIGN_DOES_NOT_FIT: review-gate}
         development:
           meta: {roles: [developer]}
           on: {DONE: review, DESIGN_DOES_NOT_FIT: review-gate}
@@ -47,12 +50,16 @@ pipeline:
             FIX:
               - {target: development, guard: {type: limit, params: {max: 5}}}
               - review-gate
+            FIX_TESTS:
+              - {target: tests, guard: {type: limit, params: {max: 5}}}
+              - review-gate
             REDESIGN: review-gate
         review-gate:
           meta: {by: owner}
           on:
             PASS: reviewed
             NEEDS_FIX: development
+            FIX_TESTS: tests
             REDESIGN: redesign
             REJECTED: rejected
             ABANDONED: abandoned

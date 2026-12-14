@@ -4,7 +4,7 @@ Model: <one of the role's `models` — launch the agent on it>
 Assignment: <the role's `assignment`, and what this launch is for>
 Task: <the ID in the tracker, or the path of the task file> — read it yourself, with all its comments
 Design: <path>
-Material: <paths: design-review answers, diff, developer's answer, findings of this and all earlier rounds, triage note>
+Material: <paths: design-review answers, diff, test writer's answer, developer's answer, findings of this and all earlier rounds, triage note>
 Run directory: <path>
 Worktree: <path>
 Branch: <the task's branch>

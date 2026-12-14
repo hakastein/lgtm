@@ -50,7 +50,7 @@ func workspace(t *testing.T, settings string) (dir string, run func(dir string, 
 	}
 }
 
-func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) {
+func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	dir, lgtm := workspace(t, "")
 	sub := filepath.Join(dir, "pkg")
 	require.NoError(t, os.Mkdir(sub, 0o755))
@@ -81,7 +81,7 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) 
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "flowchart LR")
 	assert.Contains(t, out, `s0 <---|"CHANGES_REQUESTED"| s3`)
-	assert.Contains(t, out, `s5 <-.-|"FIX 0/3"| s13`)
+	assert.Contains(t, out, `|"FIX 0/3"|`)
 	assert.Contains(t, out, "class s3 current")
 }
 
@@ -124,7 +124,7 @@ func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
 
 	out, err := lgtm(dir, "task", "T-1")
 	require.NoError(t, err, out)
-	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE"} {
+	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE", "DONE"} {
 		out, err = lgtm(dir, "advance", "T-1", ev)
 		require.NoError(t, err, out)
 	}

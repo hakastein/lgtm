@@ -207,7 +207,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`developer`](skills/lgtm/developer.md) | development | production code until the test writer's tests pass |
 | [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
 | [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
-| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
+| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour, and did only a test writer change them |
 | [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
 | [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design, module boundaries and the repository's rules |
 | [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |

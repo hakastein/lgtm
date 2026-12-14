@@ -5,7 +5,7 @@ You judge the task's diff on the one pass your assignment names.
 | Pass | Look only at |
 |---|---|
 | `task` | whether the diff does what the task asks: every requirement met, nothing beyond the task |
-| `tests` | whether the tests check the task's behaviour and fail on the branch's fork point from the target without the task's production code; a test of behaviour the task does not change is a finding. Whether any test changed after the baseline: the latest test writer's `Commit`, or the fork point when no test writer answered `DONE` in this task |
+| `tests` | the tests the branch adds or changes: each checks a behaviour the task, the design or QA's evidence names, through its interface, not internals or a value from a settings or data file. Every commit since the branch's fork point from the target that changes a test is listed under `Commits` in a test writer's answer of this task and changes no production code |
 
 Read past the diff: what calls the changed code and what it calls. Confirm every finding by reading the code at the place you name.
 

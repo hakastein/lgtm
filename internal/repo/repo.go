@@ -3,6 +3,7 @@ package repo
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -71,6 +72,30 @@ func Main(dir string) (string, error) {
 		}
 	}
 	return canonical(filepath.Dir(filepath.Clean(common))), nil
+}
+
+// Head returns the current branch name ("HEAD" when detached) and commit SHA of a git working tree.
+// Returns empty strings when dir has no commits yet.
+func Head(dir string) (branch, commit string, err error) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "", "", nil
+	}
+	commit = strings.TrimSpace(string(out))
+	b, err := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	if err != nil {
+		return "HEAD", commit, nil
+	}
+	return strings.TrimSpace(string(b)), commit, nil
+}
+
+// BranchCommit returns the commit SHA of refs/heads/<branch>, or empty string if the branch does not exist.
+func BranchCommit(dir, branch string) (string, error) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "refs/heads/"+branch).Output()
+	if err != nil {
+		return "", nil
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func exists(path string) bool {

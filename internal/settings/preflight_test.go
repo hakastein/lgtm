@@ -92,6 +92,58 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 	assert.Contains(t, s.Preflight(repo), "skill-dirs is empty: role files and skills cannot be found")
 }
 
+func TestPreflightChecksStepFile(t *testing.T) {
+	configDir, repo := dirs(t)
+	skills := t.TempDir()
+	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+skill-dirs: [`+skills+`]
+roles:
+  developer: {helpers: []}
+pipeline:
+  initial: development
+  states:
+    development:
+      meta: {roles: [developer], file: step-extra.md}
+      on: {DONE: done}
+    done: {type: final}
+`)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+
+	assert.Contains(t, s.Preflight(repo)[0], "pipeline.development: file step-extra.md is not found")
+
+	write(t, filepath.Join(skills, "lgtm", "step-extra.md"), "step instructions")
+	assert.Empty(t, s.Preflight(repo))
+}
+
+func TestPreflightAcceptsSkillWithArguments(t *testing.T) {
+	configDir, repo := dirs(t)
+	skills := t.TempDir()
+	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
+	write(t, filepath.Join(skills, "ponytail", "SKILL.md"), "skill")
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+skill-dirs: [`+skills+`]
+roles:
+  developer: {skills: [ponytail ultra], helpers: []}
+pipeline:
+  initial: development
+  states:
+    development:
+      meta: {roles: [developer]}
+      on: {DONE: done}
+    done: {type: final}
+`)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+
+	assert.Empty(t, s.Preflight(repo))
+}
+
 func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 	configDir, repo := dirs(t)
 	home := t.TempDir()

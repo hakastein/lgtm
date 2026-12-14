@@ -27,3 +27,5 @@
 ## Checks
 
 `lgtm.example.yaml` passes `lgtm config`; so does the smallest settings file in `README.md`.
+
+Run any binary built from a branch with temporary `XDG_DATA_HOME` and `XDG_CONFIG_HOME` so it uses an isolated database and config.

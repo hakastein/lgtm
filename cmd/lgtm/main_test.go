@@ -81,7 +81,7 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) 
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "flowchart LR")
 	assert.Contains(t, out, `s0 <---|"CHANGES_REQUESTED"| s3`)
-	assert.Contains(t, out, `s5 <-.-|"NEEDS_FIX 0/3"| s6`)
+	assert.Contains(t, out, `s5 <-.-|"FIX 0/3"| s13`)
 	assert.Contains(t, out, "class s3 current")
 }
 
@@ -100,4 +100,55 @@ func TestCheckRunsToolChecksInItsOwnShell(t *testing.T) {
 	assert.Contains(t, out, "ok    tools.ready")
 	assert.Contains(t, out, "FAIL  tools.missing")
 	assert.Contains(t, out, "--    run: ")
+}
+
+func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
+	dir, lgtm := workspace(t, "")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-b", "main")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v1\n"), 0o644))
+	git("add", "a.txt")
+	git("commit", "-m", "init")
+	git("checkout", "-b", "feat")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v2\n"), 0o644))
+	git("commit", "-am", "feat")
+
+	out, err := lgtm(dir, "task", "T-1")
+	require.NoError(t, err, out)
+	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE"} {
+		out, err = lgtm(dir, "advance", "T-1", ev)
+		require.NoError(t, err, out)
+	}
+	out, err = lgtm(dir, "advance", "T-1", "NEEDS_FIX")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "step: review-triage")
+	assert.Contains(t, out, "review-triage.md")
+
+	for _, ev := range []string{"FIX", "DONE", "PASS", "PASS"} {
+		out, err = lgtm(dir, "advance", "T-1", ev)
+		require.NoError(t, err, out)
+	}
+	assert.Contains(t, out, "step: landing")
+
+	// Editing the task branch after QA must block landing.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v3\n"), 0o644))
+	git("commit", "-am", "unreviewed")
+	out, err = lgtm(dir, "advance", "T-1", "LANDED")
+	require.Error(t, err)
+	assert.Contains(t, out, "cannot land: branch feat")
+
+	// Resetting back to the verified commit lets landing succeed.
+	git("reset", "--hard", "HEAD~1")
+	out, err = lgtm(dir, "advance", "T-1", "LANDED")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "step: done")
 }

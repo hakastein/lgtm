@@ -54,13 +54,13 @@ func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
 
 func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *testing.T) {
 	st, m := pipeline.NewState(nil), builtin(t)
-	back := machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}
+	back := machine.Edge{From: "review-triage", Event: "FIX", To: "development"}
 
 	walk(t, st, m, toReview...)
 	for range 3 {
-		walk(t, st, m, "NEEDS_FIX", "DONE")
+		walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
 	}
-	task := walk(t, st, m, "NEEDS_FIX")
+	task := walk(t, st, m, "NEEDS_FIX", "FIX")
 	assert.Equal(t, "review-gate", task.Step)
 	last, ok := task.Last()
 	require.True(t, ok)
@@ -70,9 +70,18 @@ func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *t
 	assert.Equal(t, "review", task.Step)
 	assert.Zero(t, task.Taken(m)[back], "the owner's decision starts the limit anew")
 	for range 3 {
-		task = walk(t, st, m, "NEEDS_FIX", "DONE")
+		task = walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
 	}
-	assert.Equal(t, "review-gate", walk(t, st, m, "NEEDS_FIX").Step)
+	assert.Equal(t, "review-gate", walk(t, st, m, "NEEDS_FIX", "FIX").Step)
+}
+
+func TestTriageRedesignStopsForTheOwner(t *testing.T) {
+	st, m := pipeline.NewState(nil), builtin(t)
+
+	walk(t, st, m, toReview...)
+	assert.Equal(t, "review-triage", walk(t, st, m, "NEEDS_FIX").Step)
+	assert.Equal(t, "review-gate", walk(t, st, m, "REDESIGN").Step)
+	assert.Equal(t, "design", walk(t, st, m, "REDESIGN").Step)
 }
 
 func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {

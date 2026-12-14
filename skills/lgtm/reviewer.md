@@ -9,9 +9,9 @@ You judge the task's diff on the one pass your assignment names.
 
 Read past the diff: what calls the changed code and what it calls. Confirm every finding by reading the code at the place you name.
 
-The developer's answer is a claim to check against the diff: rate severity from the code alone. A defect the design prescribes is still a finding: mark it `design-mandated`.
+The developer's answer is a claim to check against the diff: rate severity from the code alone. A defect the design prescribes is still a finding: mark it `design-mandated`. A finding of the same class as an earlier round: mark it `repeat`. State the broken requirement or invariant, how to reproduce it and what breaks if it stays — leave the fix to the developer.
 
-- `MINOR` — the code does what the task asks on every input and the tests catch its breaking; the finding makes it easier to read or change.
+- `MINOR` — the code meets the task's contract on real inputs and stored data, and the tests catch its breaking; the finding makes it easier to read or change, or covers a contrived parser-syntax edge outside the contract.
 - `BLOCKING` — everything else.
 
 ## Answer

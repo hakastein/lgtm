@@ -45,22 +45,33 @@ func (s *Settings) Preflight(repo string) []string {
 			add("roles.%s has nothing to work from: give it a file, an assignment or skills", name)
 		}
 		for _, skill := range role.Skills {
-			if !inSkillDirs(filepath.Join(skill, "SKILL.md")) {
+			name0 := skillName(skill)
+			if name0 == "" || !inSkillDirs(filepath.Join(name0, "SKILL.md")) {
 				add("roles.%s: skill %s is in no skill directory", name, skill)
 			}
+		}
+	}
+	for _, step := range s.Pipeline.Order() {
+		state, _ := s.Pipeline.State(step)
+		if _, ok := s.File(repo, state.Meta.File); state.Meta.File != "" && !ok {
+			add("pipeline.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", step, state.Meta.File, pipelineSkill)
 		}
 	}
 	if _, ok := s.File(repo, s.Orchestrator.Soul); s.Orchestrator.Soul != "" && !ok {
 		add("orchestrator: soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Orchestrator.Soul, pipelineSkill)
 	}
 	for _, skill := range s.Orchestrator.Skills {
-		if !inSkillDirs(filepath.Join(skill, "SKILL.md")) {
+		name0 := skillName(skill)
+		if name0 == "" || !inSkillDirs(filepath.Join(name0, "SKILL.md")) {
 			add("orchestrator: skill %s is in no skill directory", skill)
 		}
 	}
 	for name, tool := range s.Tools {
-		if tool.Skill != "" && !inSkillDirs(filepath.Join(tool.Skill, "SKILL.md")) {
-			add("tools.%s: skill %s is in no skill directory", name, tool.Skill)
+		if tool.Skill != "" {
+			name0 := skillName(tool.Skill)
+			if name0 == "" || !inSkillDirs(filepath.Join(name0, "SKILL.md")) {
+				add("tools.%s: skill %s is in no skill directory", name, tool.Skill)
+			}
 		}
 	}
 	sort.Strings(failures)
@@ -101,6 +112,15 @@ func (s *Settings) inSkillDirs(repo, rel string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// skillName returns the skill's directory name from an entry such as "ponytail" or "ponytail ultra".
+func skillName(entry string) string {
+	fields := strings.Fields(entry)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
 }
 
 func ExpandHome(path string) string {

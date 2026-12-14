@@ -45,9 +45,10 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `pipeline.initial` | the state a new task enters |
 | `pipeline.states.<group>.states`, `.initial` | a group of steps, drawn as a box: entering the group enters its `initial`. A transition leads to a state of the same group; the group is left through its `type: final` states, and the group's `on`, keyed by their names, says where each leads. Its `meta.branch` holds for every step inside. Groups nest; every state's name is unique in the pipeline |
 | `pipeline.states.<step>.meta.roles` | the roles that work at the step, as a list; they all start in parallel |
+| `pipeline.states.<step>.meta.file` | step-specific instructions file passed to the step's roles alongside their role file; resolved like `roles.<name>.file` and printed under `file` by `lgtm task` and `lgtm advance` |
 | `pipeline.states.<step>.meta.by` | who works at a step without roles: `owner` — the orchestrator brings the owner the decision; `orchestrator` — the orchestrator does it |
 | `pipeline.states.<step>.meta.branch` | `true`: the step works on the task's branch and needs a git repository |
-| `pipeline.states.<step>.on.<EVENT>` | where the event leads: a state, `{target, guard}`, or a list of them tried in order, the first whose guard holds taken. Events are the verdicts of the roles' answers: `DONE`, `PASS`, `NEEDS_FIX`, `FAIL` |
+| `pipeline.states.<step>.on.<EVENT>` | where the event leads: a state, `{target, guard}`, or a list of them tried in order, the first whose guard holds taken. Events are the verdicts of the roles' answers: `DONE`, `PASS`, `NEEDS_FIX`, `FIX`, `REDESIGN`, `FAIL` |
 | `guard: {type: limit, params: {max: <n>}}` | the transition is taken while the task has taken it fewer than `n` times since the owner last decided at a `by: owner` step; after it comes the transition taken once the limit runs out, as a rule to a step of the owner. Every loop of the pipeline passes a limit or a step of the owner; a step of the owner takes no limit |
 | `pipeline.states.<step>.type` | `final` for a state a task ends at: built in, `done`, `rejected` and `abandoned`; inside a group, a way out of it, named in its group only |
 | `roles.<name>` | what a role is, under any name. Built in: `architect`, `lead`, `security-assessment`, `developer`, `reviewer-task`, `reviewer-tests`, `security-check`, `architect-check`, `writer`, `qa` |
@@ -56,7 +57,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `roles.<name>.models` | the role is a child agent of the orchestrator's harness; each entry is a model as the harness names it, one run on each. Without it the role takes the top-level `models` |
 | `roles.<name>.command` | the role is a command — a review tool, another harness's CLI — and its output is the role's answer. `{brief}`, `{task}`, `{design}`, `{diff}` are file paths, `{worktree}` the task's working tree, `{target}` the target branch |
 | `roles.<name>.harness` | the harness a command role runs in, by the drivers of `lgtm hook --help`: its subscription is the one the role spends. A role with `models` spends the orchestrator's |
-| `roles.<name>.skills` | skills the agent loads before starting |
+| `roles.<name>.skills` | skills the agent loads before starting; an entry may carry arguments after the skill name (for example `ponytail ultra`), and `lgtm check` looks up the first word |
 | `roles.<name>.helpers` | roles this role hands parts of its work to while it works, as a list; a helper needs no seat in `pipeline`. Built in: the `developer`'s helper is the `writer` |
 | `tools.<name>` | a tool mandatory for the roles in `for` (roles, `orchestrator`, or `all` for every agent role); `check` is a shell command that exits 0 when the tool is ready, run by the POSIX shell built into `lgtm` the same way on every system, Windows included; `skill` is the skill that teaches it. `lgtm config` lists each role's tools under the role and adds their skills to the role's |
 | `orchestrator.skills` | skills the orchestrator loads: how the owner wants the run led — branches, limits, what goes into the tracker |

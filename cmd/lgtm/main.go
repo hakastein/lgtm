@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -199,6 +200,7 @@ type taskReport struct {
 	Step   string   `yaml:"step"`
 	Round  int      `yaml:"round,omitempty"`
 	By     string   `yaml:"by,omitempty"`
+	File   string   `yaml:"file,omitempty"`
 	Events []string `yaml:"events,omitempty"`
 	// RanOut are the limited transitions the task passed over to reach its step.
 	RanOut []string `yaml:"ran-out,omitempty"`
@@ -217,6 +219,9 @@ func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.S
 	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator}
+	if state.Meta.File != "" {
+		r.File, _ = s.File(repo, state.Meta.File)
+	}
 	if r.Orchestrator.Soul != "" {
 		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
 	}
@@ -332,12 +337,31 @@ func advanceCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
+			prev := ""
+			if cur := r.state.Tasks[args[0]]; cur != nil {
+				prev = cur.Step
+			}
+			if args[1] == "LANDED" && r.settings.Pipeline.Branch(prev) {
+				if err := r.checkVerified(args[0], r.state.Tasks[args[0]]); err != nil {
+					return err
+				}
+			}
 			task, err := r.state.Advance(args[0], args[1], &r.settings.Pipeline)
 			if err != nil {
 				return err
 			}
 			if err := r.needGit(args[0], task); err != nil {
 				return err
+			}
+			if r.git {
+				switch {
+				case args[1] == "PASS" && r.settings.Pipeline.Branch(prev):
+					if branch, commit, err := repo.Head(r.taskDir(args[0])); err == nil && commit != "" {
+						task.VerifiedBranch, task.VerifiedCommit = branch, commit
+					}
+				case !r.settings.Pipeline.Branch(task.Step) || task.Step == "development":
+					task.VerifiedBranch, task.VerifiedCommit = "", ""
+				}
 			}
 			if err := r.db.SaveTask(r.id, args[0], task); err != nil {
 				return err
@@ -383,6 +407,7 @@ func statusCmd() *cobra.Command {
 
 type run struct {
 	repo     string
+	main     string
 	git      bool
 	settings *settings.Settings
 	db       *store.DB
@@ -395,7 +420,7 @@ func openRun(task string, v values) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, id, _, err := startRun()
+	db, id, main, err := startRun()
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +443,40 @@ func openRun(task string, v values) (*run, error) {
 		db.Close()
 		return nil, err
 	}
-	return &run{repo: root, git: git, settings: s, db: db, id: id, state: st}, nil
+	return &run{repo: root, main: main, git: git, settings: s, db: db, id: id, state: st}, nil
+}
+
+func (r *run) taskDir(id string) string {
+	wt := filepath.Join(r.main, ".lgtm", "worktrees", id)
+	if _, err := os.Lstat(filepath.Join(wt, ".git")); err == nil {
+		return wt
+	}
+	return r.repo
+}
+
+func (r *run) checkVerified(id string, task *pipeline.Task) error {
+	if !r.git || task == nil || task.VerifiedCommit == "" {
+		return nil
+	}
+	var got string
+	var err error
+	if task.VerifiedBranch != "" && task.VerifiedBranch != "HEAD" {
+		got, err = repo.BranchCommit(r.repo, task.VerifiedBranch)
+	} else {
+		_, got, err = repo.Head(r.taskDir(id))
+	}
+	if err != nil || got == "" || got == task.VerifiedCommit {
+		return err
+	}
+	return fmt.Errorf("task %s cannot land: branch %s is at %s, but PASS verified %s; run review and qa on the new commit",
+		id, task.VerifiedBranch, shortSHA(got), shortSHA(task.VerifiedCommit))
+}
+
+func shortSHA(s string) string {
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
 }
 
 func (r *run) needGit(id string, task *pipeline.Task) error {

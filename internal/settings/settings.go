@@ -332,11 +332,15 @@ func (s *Settings) ToolNames() []string {
 
 // giveRolesTheirTools fills the Tools of each role and of the orchestrator, and adds the tools' skills to their Skills.
 func (s *Settings) giveRolesTheirTools() {
+	hasSkill := func(list []string, target string) bool {
+		want := skillName(target)
+		return slices.ContainsFunc(list, func(item string) bool { return skillName(item) == want })
+	}
 	for _, toolName := range s.ToolNames() {
 		tool := s.Tools[toolName]
 		if slices.Contains(tool.For, "all") || slices.Contains(tool.For, "orchestrator") {
 			s.Orchestrator.Tools = append(s.Orchestrator.Tools, toolName)
-			if tool.Skill != "" && !slices.Contains(s.Orchestrator.Skills, tool.Skill) {
+			if tool.Skill != "" && !hasSkill(s.Orchestrator.Skills, tool.Skill) {
 				s.Orchestrator.Skills = append(s.Orchestrator.Skills, tool.Skill)
 			}
 		}
@@ -346,7 +350,7 @@ func (s *Settings) giveRolesTheirTools() {
 				continue
 			}
 			role.Tools = append(role.Tools, toolName)
-			if tool.Skill != "" && role.Command == "" && !slices.Contains(role.Skills, tool.Skill) {
+			if tool.Skill != "" && role.Command == "" && !hasSkill(role.Skills, tool.Skill) {
 				role.Skills = append(role.Skills, tool.Skill)
 			}
 			s.Roles[roleName] = role

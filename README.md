@@ -200,7 +200,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
 | [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
 | [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design, module boundaries and the repository's rules |
-| [`architect-triage`](skills/lgtm/architect.md) | review-triage | judges review findings across rounds: root cause to fix or redesign case for the owner |
+| [`architect-triage`](skills/lgtm/triage.md) | review-triage | judges review findings across rounds: root cause to fix or redesign case for the owner |
 | [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |
 
 **The `lgtm` command**

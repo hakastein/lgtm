@@ -27,8 +27,7 @@ roles:
     file: architect.md
     assignment: diff check
   architect-triage:
-    file: architect.md
-    assignment: triage
+    file: triage.md
   writer:
     file: writer.md
   qa:

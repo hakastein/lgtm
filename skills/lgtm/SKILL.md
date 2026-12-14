@@ -82,7 +82,7 @@ flowchart LR
 
 The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. Bold arrows are the way a task goes when every step passes. A step with roles launches them all in parallel. A dotted arrow is limited, `≤ n`: once the task has taken it `n` times, the same event takes the one marked `> n`, to a step of the owner. The owner's decision there starts every limit anew; a loop goes round only by a limit or by the owner. Each phase ends a task its own way: `rejected` — the task is wrong; `abandoned` — the owner stopped it; `done` — it landed. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
 
-Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness keeps agents alive: one agent for the whole run.
+Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness supports persistent interactive sessions or subthreads: keep one session alive for the whole run so the owner discusses design directly with it instead of relaying through the orchestrator; wake the orchestrator only when the role reports its outcome, not on every turn of the owner's conversation.
 
 ## The `lgtm` command
 

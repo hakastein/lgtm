@@ -13,6 +13,9 @@ type Task struct {
 	Step string
 	// Round counts the task's entries into Step, this one included.
 	Round int
+	// VerifiedBranch and VerifiedCommit record the git branch and HEAD verified at the last PASS.
+	VerifiedBranch string
+	VerifiedCommit string
 	// Visits are the steps the task entered, the current one last; a final step gets no visit.
 	Visits []Visit
 }

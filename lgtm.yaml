@@ -27,9 +27,14 @@ pipeline:
           meta: {roles: [reviewer-task, reviewer-tests, reviewer-texts, llamer, architect-check]}
           on:
             PASS: reviewed
-            NEEDS_FIX:
+            NEEDS_FIX: review-triage
+        review-triage:
+          meta: {roles: [architect-triage]}
+          on:
+            FIX:
               - {target: development, guard: {type: limit, params: {max: 3}}}
               - review-gate
+            REDESIGN: review-gate
         review-gate:
           meta: {by: owner}
           on:

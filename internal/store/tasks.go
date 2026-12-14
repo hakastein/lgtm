@@ -5,7 +5,7 @@ import (
 )
 
 func (db *DB) State(run int64) (*pipeline.State, error) {
-	rows, err := db.Query("SELECT id, step, round FROM tasks WHERE run = ?", run)
+	rows, err := db.Query("SELECT id, step, round, verified_branch, verified_commit FROM tasks WHERE run = ?", run)
 	if err != nil {
 		return nil, err
 	}
@@ -13,7 +13,7 @@ func (db *DB) State(run int64) (*pipeline.State, error) {
 	for rows.Next() {
 		var id string
 		t := &pipeline.Task{}
-		if err := rows.Scan(&id, &t.Step, &t.Round); err != nil {
+		if err := rows.Scan(&id, &t.Step, &t.Round, &t.VerifiedBranch, &t.VerifiedCommit); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -48,9 +48,10 @@ func (db *DB) SaveTask(run int64, id string, t *pipeline.Task) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO tasks (run, id, step, round) VALUES (?, ?, ?, ?)
-		ON CONFLICT (run, id) DO UPDATE SET step = excluded.step, round = excluded.round`,
-		run, id, t.Step, t.Round); err != nil {
+	if _, err := tx.Exec(`INSERT INTO tasks (run, id, step, round, verified_branch, verified_commit) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (run, id) DO UPDATE SET step = excluded.step, round = excluded.round,
+			verified_branch = excluded.verified_branch, verified_commit = excluded.verified_commit`,
+		run, id, t.Step, t.Round, t.VerifiedBranch, t.VerifiedCommit); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM visits WHERE run = ? AND task = ?", run, id); err != nil {

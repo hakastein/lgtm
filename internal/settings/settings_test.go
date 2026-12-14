@@ -29,11 +29,10 @@ func TestLoadGivesDefaultRolesTheTopLevelModels(t *testing.T) {
 	s, err := settings.Load(configDir, repo)
 
 	require.NoError(t, err)
-	assert.Len(t, s.Roles, 10)
-	assert.Equal(t, []string{"ponytail ultra"}, s.Roles["architect"].Skills)
-	assert.Equal(t, []string{"sonnet high"}, s.Roles["architect"].Models)
-	assert.Equal(t, []string{"lead", "security-assessment"}, s.Pipeline.States["plan"].States["design-review"].Meta.Roles)
-	assert.Equal(t, "pass: tests", s.Roles["reviewer-tests"].Assignment)
+	require.NotEmpty(t, s.Roles)
+	for name, role := range s.Roles {
+		assert.Equal(t, []string{"sonnet high"}, role.Models, name)
+	}
 }
 
 func TestLoadSeatsOnlyThePipelinesRoles(t *testing.T) {

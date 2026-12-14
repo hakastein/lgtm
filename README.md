@@ -112,7 +112,7 @@ Invoke-WebRequest https://github.com/hakastein/lgtm/releases/latest/download/lgt
 Expand-Archive lgtm.zip "$env:LOCALAPPDATA\Programs\lgtm"
 ```
 
-Put the two directories from the archive's `skills/` where your harness reads skills.
+Put the directories from the archive's `skills/` where your harness reads skills.
 
 With Go 1.26:
 
@@ -187,6 +187,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 |---|---|
 | [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
 | [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains the pipeline and writes your settings |
+| [`domain-naming`](skills/domain-naming/SKILL.md) | role skill: established open-source engineering terminology over conversational chat phrasing |
 
 **Built-in roles**
 

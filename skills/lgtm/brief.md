@@ -10,7 +10,7 @@ Worktree: <path>
 Branch: <the task's branch>
 Environment: <the interview's Environment, for roles at `qa`>
 Checks: <commands>
-Skills: <the role's `skills`> — load before starting
+Skills: <the role's `skills`> — load with their arguments before starting
 Tools: <the role's `tools`> — mandatory; one unavailable means the answer is `CANNOT`
 Helpers: <each of the role's `helpers`: its role, and how to reach it> — hand a helper the part of the work its role file covers, and wait for its answer
 Off limits: <files and commands>

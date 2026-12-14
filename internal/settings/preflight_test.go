@@ -119,6 +119,31 @@ pipeline:
 	assert.Empty(t, s.Preflight(repo))
 }
 
+func TestPreflightAcceptsSkillWithArguments(t *testing.T) {
+	configDir, repo := dirs(t)
+	skills := t.TempDir()
+	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
+	write(t, filepath.Join(skills, "ponytail", "SKILL.md"), "skill")
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+skill-dirs: [`+skills+`]
+roles:
+  developer: {skills: [ponytail ultra], helpers: []}
+pipeline:
+  initial: development
+  states:
+    development:
+      meta: {roles: [developer]}
+      on: {DONE: done}
+    done: {type: final}
+`)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+
+	assert.Empty(t, s.Preflight(repo))
+}
+
 func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 	configDir, repo := dirs(t)
 	home := t.TempDir()

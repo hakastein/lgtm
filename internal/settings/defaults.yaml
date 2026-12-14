@@ -6,7 +6,7 @@ orchestrator:
 roles:
   architect:
     file: architect.md
-    skills: [ponytail]
+    skills: [ponytail ultra]
   lead:
     file: lead.md
   security-assessment:

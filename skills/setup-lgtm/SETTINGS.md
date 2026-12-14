@@ -57,7 +57,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `roles.<name>.models` | the role is a child agent of the orchestrator's harness; each entry is a model as the harness names it, one run on each. Without it the role takes the top-level `models` |
 | `roles.<name>.command` | the role is a command — a review tool, another harness's CLI — and its output is the role's answer. `{brief}`, `{task}`, `{design}`, `{diff}` are file paths, `{worktree}` the task's working tree, `{target}` the target branch |
 | `roles.<name>.harness` | the harness a command role runs in, by the drivers of `lgtm hook --help`: its subscription is the one the role spends. A role with `models` spends the orchestrator's |
-| `roles.<name>.skills` | skills the agent loads before starting |
+| `roles.<name>.skills` | skills the agent loads before starting; an entry may carry arguments after the skill name (for example `ponytail ultra`), and `lgtm check` looks up the first word |
 | `roles.<name>.helpers` | roles this role hands parts of its work to while it works, as a list; a helper needs no seat in `pipeline`. Built in: the `developer`'s helper is the `writer` |
 | `tools.<name>` | a tool mandatory for the roles in `for` (roles, `orchestrator`, or `all` for every agent role); `check` is a shell command that exits 0 when the tool is ready, run by the POSIX shell built into `lgtm` the same way on every system, Windows included; `skill` is the skill that teaches it. `lgtm config` lists each role's tools under the role and adds their skills to the role's |
 | `orchestrator.skills` | skills the orchestrator loads: how the owner wants the run led — branches, limits, what goes into the tracker |

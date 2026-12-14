@@ -2,9 +2,9 @@
 
 | Order | Path | Holds |
 |---|---|---|
-| 1 | the personal file, `~/.config/lgtm/lgtm.yaml` on Linux | what one person uses in every repository: their models, tools, habits |
-| 2 | `<repo>/lgtm.yaml` | what the team agreed for this repository; in git |
-| 3 | `<repo>/lgtm.local.yaml` | where one person departs from the team in this repository; kept out of git |
+| 1 | the personal file, `~/.config/lgtm/lgtm.yaml` on Linux | what one person uses in every repository: their models, hooks, limits, harnesses, skills, tools, habits |
+| 2 | `<repo>/lgtm.yaml` | what works on any machine with LGTM installed and what the repository's development needs: the pipeline, roles whose files and skills come with LGTM or the repository, tools the build and tests run; in git |
+| 3 | `<repo>/lgtm.local.yaml` | what one person uses in this repository: models, hooks, limits, harnesses, their own skills and tools; kept out of git |
 
 `<repo>` is the work tree the working directory is in. Outside git it is the run's directory: the nearest of the working directory and its parents that holds `lgtm.yaml`, `lgtm.local.yaml` or `.lgtm/`, or the working directory itself when none does. These are the files a run keeps where it was set up and started, so an agent working in a subdirectory belongs to the same run, and a directory nobody set up starts a run of its own.
 

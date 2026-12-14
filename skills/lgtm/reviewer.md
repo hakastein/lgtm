@@ -5,7 +5,7 @@ You judge the task's diff on the one pass your assignment names.
 | Pass | Look only at |
 |---|---|
 | `task` | whether the diff does what the task asks: every requirement met, nothing beyond the task |
-| `tests` | whether the tests check the task's behaviour and fail without the change, and whether the developer's commits leave the tests as the test writer's answer lists them |
+| `tests` | whether the tests check the task's behaviour and fail without the change, and whether any test changed between the latest test writer's `Commit` and the head |
 
 Read past the diff: what calls the changed code and what it calls. Confirm every finding by reading the code at the place you name.
 

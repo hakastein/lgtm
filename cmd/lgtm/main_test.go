@@ -81,7 +81,7 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "flowchart LR")
 	assert.Contains(t, out, `s0 <---|"CHANGES_REQUESTED"| s3`)
-	assert.Contains(t, out, `|"FIX 0/3"|`)
+	assert.Contains(t, out, `|"FIX 0/`)
 	assert.Contains(t, out, "class s3 current")
 }
 

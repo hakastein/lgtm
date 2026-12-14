@@ -197,7 +197,7 @@ func TestWorkflowRefusesAnEmptyTask(t *testing.T) {
 	out, err := lgtm(dir, "workflow", "--task=")
 
 	require.Error(t, err, out)
-	assert.NotContains(t, out, "has not started")
+	assert.Contains(t, out, "--task needs a task ID")
 }
 
 func TestTheReportReadsTasksByTheWorkflowOfTheRun(t *testing.T) {

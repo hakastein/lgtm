@@ -370,26 +370,48 @@ func TestTheOldPipelineKeyIsRefusedWithWhereItWent(t *testing.T) {
 	assert.ErrorContains(t, err, "workflows.task")
 }
 
-func TestAWorkflowNameWithADotIsRefused(t *testing.T) {
+func TestAWorkflowNameIsLettersAndDigitsStartingWithALetter(t *testing.T) {
 	configDir, repo := dirs(t)
 	file := filepath.Join(repo, settings.FileName)
 	write(t, file, `
-models: [a]
+models: [sonnet high]
 workflows:
-  task.states:
-    design: {meta: {roles: [architect]}, on: {DONE: done}}
+  0x1: null
+  0o1: null
 `)
 
 	_, err := settings.Load(configDir, repo)
 
-	require.EqualError(t, err, file+": workflows: a workflow name holds no dot: task.states", "no problem in the built-in task workflow")
+	require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: 1", "0x1 and 0o1 are both the number 1")
 
 	values := filepath.Join(t.TempDir(), "values.yaml")
-	write(t, values, "workflows: {\"task.states\": {}}\n")
+	write(t, values, "workflows: {a.b: {}}\n")
 
 	_, err = settings.Values(nil, []string{values}, nil)
 
-	require.EqualError(t, err, values+": workflows: a workflow name holds no dot: task.states")
+	require.EqualError(t, err, values+": workflows: a workflow name is letters and digits, starting with a letter: a.b")
+
+	_, err = settings.Values(nil, nil, []string{`workflows={"a.b": {}}`})
+
+	require.EqualError(t, err, "--set workflows: workflows: a workflow name is letters and digits, starting with a letter: a.b")
+}
+
+func TestAWorkflowNameMayHoldDigitsAfterALetter(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+workflows:
+  short2:
+    initial: scan
+    states:
+      scan: {meta: {roles: [developer]}, on: {DONE: done}}
+      done: {type: final}
+`)
+
+	s, err := settings.Load(configDir, repo)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"scan", "done"}, s.Workflows["short2"].Order())
 }
 
 func TestValuesGiveAWorkflowWholeFromTheLastThatSetsIt(t *testing.T) {
@@ -425,32 +447,6 @@ workflows:
 		"task": {"initial": "done", "states": {"plan": {"on": {"DONE": "done"}}, "done": {"type": "final"}}},
 		"short": {"initial": "look", "states": {"look": {"on": {"DONE": "end"}}, "end": {"type": "final"}}}
 	}}`, string(doc), "a deeper pair changes the workflow the files gave")
-}
-
-func TestEveryKeyOfWorkflowsIsAWorkflowName(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
-workflows:
-  1: null
-  task:
-    initial: development
-    states:
-      development: {meta: {roles: [developer]}, on: {DONE: done}}
-      done: {type: final}
-`)
-
-	s, err := settings.Load(configDir, repo)
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{"development", "done"}, s.Workflows["task"].Order(), "the built-in states are gone")
-
-	values := filepath.Join(t.TempDir(), "values.yaml")
-	write(t, values, "workflows: {1.5: {}}\n")
-
-	_, err = settings.Values(nil, []string{values}, nil)
-
-	require.EqualError(t, err, values+": workflows: a workflow name holds no dot: 1.5")
 }
 
 func TestALaterSetOfTheSameKeyReplacesIt(t *testing.T) {
@@ -490,30 +486,4 @@ func TestASetInsideAWorkflowPatchesOnlyOneTheSameValuesHoldWhole(t *testing.T) {
 	doc, err := settings.Values(base, nil, []string{"workflows.task.initial=plan"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"workflows": {"task": {"initial": "plan", "states": {"design": {"on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`, string(doc))
-}
-
-func TestTwoKeysThatTurnIntoOneWorkflowNameAreRefused(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
-workflows:
-  0x1:
-    initial: done
-    states: {done: {type: final}}
-  "1": null
-`)
-
-	_, err := settings.Load(configDir, repo)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"1" and 1`)
-
-	_, err = settings.Values(nil, nil, []string{`workflows={0x1: {initial: done, states: {done: {type: final}}}, "1": null}`})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"1" and 1`)
-}
-
-func TestSetRefusesAWorkflowNameWithADot(t *testing.T) {
-	_, err := settings.Values(nil, nil, []string{`workflows={"task.states": {}}`})
-
-	require.EqualError(t, err, "--set workflows: workflows: a workflow name holds no dot: task.states")
 }

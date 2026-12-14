@@ -700,17 +700,9 @@ func reportCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			run, err := db.Run(main)
-			if err != nil {
-				return err
-			}
-			layers, err := layersOf(db, run, "")
-			if err != nil {
-				return err
-			}
 			var roles []string
 			var m *machine.Machine
-			if s, err := load(layers...); err == nil {
+			if s, err := loadRun(""); err == nil {
 				for name := range s.Roles {
 					roles = append(roles, name)
 				}

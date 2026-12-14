@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	kmaps "github.com/knadh/koanf/maps"
 	kyaml "github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/knadh/koanf/providers/rawbytes"
@@ -122,17 +123,13 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	}
 	sources := map[string]string{}
 	add := func(source string, doc []byte) error {
-		raw, err := kyaml.Parser().Unmarshal(doc)
-		if err != nil {
-			return fmt.Errorf("%s: %w", source, err)
-		}
-		workflows, err := workflowsOf(source, raw)
+		raw, err := parse(source, doc)
 		if err != nil {
 			return err
 		}
-		layer := koanf.New(".")
-		if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
-			return fmt.Errorf("%s: %w", source, err)
+		layer, workflows, err := mergeLayer(merged, source, raw)
+		if err != nil {
+			return err
 		}
 		if layer.Exists("sources") {
 			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
@@ -140,10 +137,8 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if layer.Exists("pipeline") {
 			return fmt.Errorf("%s: pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it", source)
 		}
-		// A workflow is one machine: a layer's workflow replaces the one of that name before it instead of patching it.
 		for _, name := range workflows {
 			at := "workflows." + name
-			merged.Delete(at)
 			for key := range sources {
 				if key == at || strings.HasPrefix(key, at+".") {
 					delete(sources, key)
@@ -153,7 +148,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		for _, key := range layer.Keys() {
 			sources[key] = source
 		}
-		return merged.Merge(layer)
+		return nil
 	}
 	found := false
 	for _, path := range Paths(configDir, repo) {
@@ -210,22 +205,40 @@ func withoutNulls(m map[string]any) map[string]any {
 	return m
 }
 
-// workflowsOf reads the raw document: koanf splits keys at dots, and a name with a dot would break a settings path.
-func workflowsOf(source string, doc map[string]any) ([]string, error) {
-	workflows, _ := doc["workflows"].(map[string]any)
+func parse(source string, doc []byte) (map[string]any, error) {
+	raw, err := kyaml.Parser().Unmarshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	return raw, nil
+}
+
+func mergeLayer(merged *koanf.Koanf, source string, raw map[string]any) (*koanf.Koanf, []string, error) {
+	// YAML gives a map with a key such as 1 as map[any]any.
+	kmaps.IntfaceKeysToStrings(raw)
+	// koanf splits keys at dots, so the workflow names are read from raw, not from koanf.
+	workflows, _ := raw["workflows"].(map[string]any)
 	names := slices.Sorted(maps.Keys(workflows))
 	for _, name := range names {
 		if strings.Contains(name, ".") {
-			return nil, fmt.Errorf("%s: workflows: a workflow name holds no dot: %s", source, name)
+			return nil, nil, fmt.Errorf("%s: workflows: a workflow name holds no dot: %s", source, name)
 		}
 	}
-	return names, nil
+	layer := koanf.New(".")
+	if err := layer.Load(confmap.Provider(raw, ""), nil); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", source, err)
+	}
+	for _, name := range names {
+		merged.Delete("workflows." + name)
+	}
+	return layer, names, merged.Merge(layer)
 }
 
 // Values merges, over the values in base, the settings files and the key=value pairs, in that order, and returns the
 // result as JSON. A key is a dotted path of the settings, such as limits.claude.seven_day; a value is read as YAML, so
-// [a, b] is a list and 80 a number. An empty base starts from no values. A file, or a pair whose key is workflows or
-// workflows.<name>, gives each workflow it sets whole; a pair with a longer key changes the workflow given before.
+// [a, b] is a list and 80 a number; a later pair of the same key replaces it. An empty base starts from no values. A
+// file, or a pair whose key is workflows or workflows.<name>, gives each workflow it sets whole; a pair with a longer
+// key changes the workflow given before.
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	merged := koanf.New(".")
 	if len(base) > 0 {
@@ -233,29 +246,24 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 			return nil, fmt.Errorf("values: %w", err)
 		}
 	}
-	replace := func(source string, doc map[string]any) error {
-		names, err := workflowsOf(source, doc)
-		for _, name := range names {
-			merged.Delete("workflows." + name)
-		}
-		return err
-	}
 	for _, path := range files {
 		doc, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		raw, err := kyaml.Parser().Unmarshal(doc)
+		raw, err := parse(path, doc)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		if err := replace(path, raw); err != nil {
 			return nil, err
 		}
-		if err := merged.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+		if _, _, err := mergeLayer(merged, path, raw); err != nil {
+			return nil, err
 		}
 	}
+	type set struct {
+		key   string
+		value any
+	}
+	var sets []set
 	for _, pair := range pairs {
 		key, text, ok := strings.Cut(pair, "=")
 		if !ok || key == "" {
@@ -265,14 +273,20 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
 			return nil, fmt.Errorf("--set %s: %w", pair, err)
 		}
-		set := map[string]any{key: value}
-		if name, ok := strings.CutPrefix(key, "workflows."); ok && !strings.Contains(name, ".") {
-			set = map[string]any{"workflows": map[string]any{name: value}}
+		sets = append(sets, set{key, value})
+	}
+	for i, s := range sets {
+		if slices.ContainsFunc(sets[i+1:], func(later set) bool { return later.key == s.key }) {
+			continue
 		}
-		if err := replace("--set "+key, set); err != nil {
-			return nil, err
+		raw := kmaps.Unflatten(map[string]any{s.key: s.value}, ".")
+		var err error
+		if name, ok := strings.CutPrefix(s.key, "workflows."); ok && strings.Contains(name, ".") {
+			err = merged.Load(confmap.Provider(raw, ""), nil)
+		} else {
+			_, _, err = mergeLayer(merged, "--set "+s.key, raw)
 		}
-		if err := merged.Load(confmap.Provider(set, "."), nil); err != nil {
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -371,7 +385,6 @@ func (s *Settings) validate() error {
 	return errors.New("settings:\n  " + strings.Join(problems, "\n  "))
 }
 
-// Machine returns the workflow a task goes through: the one Workflow names.
 func (s *Settings) Machine() *machine.Machine {
 	return s.Workflows[s.Workflow]
 }

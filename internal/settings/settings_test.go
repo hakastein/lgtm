@@ -426,3 +426,57 @@ workflows:
 		"short": {"initial": "look", "states": {"look": {"on": {"DONE": "end"}}, "end": {"type": "final"}}}
 	}}`, string(doc), "a deeper pair changes the workflow the files gave")
 }
+
+func TestEveryKeyOfWorkflowsIsAWorkflowName(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+workflows:
+  1: null
+  task:
+    initial: development
+    states:
+      development: {meta: {roles: [developer]}, on: {DONE: done}}
+      done: {type: final}
+`)
+
+	s, err := settings.Load(configDir, repo)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"development", "done"}, s.Workflows["task"].Order(), "the built-in states are gone")
+
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	write(t, values, "workflows: {1.5: {}}\n")
+
+	_, err = settings.Values(nil, []string{values}, nil)
+
+	require.EqualError(t, err, values+": workflows: a workflow name holds no dot: 1.5")
+}
+
+func TestALaterSetOfTheSameKeyReplacesIt(t *testing.T) {
+	doc, err := settings.Values([]byte(`{"roles": {"architect": {"file": "a.md"}}}`), nil,
+		[]string{"roles.architect={skills: [extra]}", "roles.architect={models: [m]}"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"roles": {"architect": {"file": "a.md", "models": ["m"]}}}`, string(doc))
+}
+
+func TestValuesKeepTheNullThatRemovesAWorkflow(t *testing.T) {
+	base := []byte(`{"workflows": {"short": {"initial": "scan"}, "long": {"initial": "scan"}}}`)
+	file := filepath.Join(t.TempDir(), "values.yaml")
+	write(t, file, "workflows: {short: null}\n")
+
+	fromFile, err := settings.Values(base, []string{file}, nil)
+	require.NoError(t, err)
+	fromSet, err := settings.Values(base, nil, []string{"workflows.long=null"})
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `{"workflows": {"short": null, "long": {"initial": "scan"}}}`, string(fromFile))
+	assert.JSONEq(t, `{"workflows": {"short": {"initial": "scan"}, "long": null}}`, string(fromSet))
+}
+
+func TestSetRefusesAWorkflowNameWithADot(t *testing.T) {
+	_, err := settings.Values(nil, nil, []string{`workflows={"task.states": {}}`})
+
+	require.EqualError(t, err, "--set workflows: workflows: a workflow name holds no dot: task.states")
+}

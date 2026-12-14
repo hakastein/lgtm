@@ -180,3 +180,12 @@ func TestTheOldPipelineKeyIsRefusedFromAFileAndFromSet(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, out, "workflows.task")
 }
+
+func TestWorkflowRefusesANameWithAnEmptyTask(t *testing.T) {
+	dir, lgtm := workspace(t, "")
+
+	out, err := lgtm(dir, "workflow", "task", "--task=")
+
+	require.Error(t, err, out)
+	assert.Contains(t, out, "name no workflow with it")
+}

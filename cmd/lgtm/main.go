@@ -131,7 +131,7 @@ func workflowCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
-			if task != "" {
+			if cmd.Flags().Changed("task") {
 				if len(args) > 0 {
 					return fmt.Errorf("--task draws the workflow of the task: name no workflow with it")
 				}
@@ -180,7 +180,6 @@ func printWorkflow(out io.Writer, name, mermaid string) error {
 	return err
 }
 
-// loadRun loads the settings with the values stored for the run of the working directory, and for task unless it is empty.
 func loadRun(task string) (*settings.Settings, error) {
 	main, err := mainRepo()
 	if err != nil {

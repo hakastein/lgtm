@@ -10,7 +10,7 @@
 
 The settings are one set of keys, filled from these layers, each over the ones before it: the built-in roles and workflows, the three files, then the settings given to `lgtm check` for the run, then those given to `lgtm task <ID>` for the task. Maps merge key by key, a list or a value replaces, `null` removes a key. Workflows are the exception: the last layer that sets a workflow gives it whole, so a repository's workflow does not build on the personal one; `workflows.<name>: null` removes it.
 
-`lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order. Here too a workflow is given whole: a later `-f` or `--set workflows.<name>=…` replaces it, a longer key such as `workflows.task.initial` changes it.
+`lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order; a longer key such as `workflows.task.initial` changes the workflow given before.
 
 ```
 lgtm check --set 'roles.architect.models=[opus high]'
@@ -43,7 +43,7 @@ A complete file is [lgtm.example.yaml](lgtm.example.yaml).
 | `models` | the models of every agent role that names none |
 | `workflow` | the workflow a task goes through, by its name in `workflows`; built in `task`. `lgtm config` refuses a name that `workflows` lacks |
 | `workflows` | the workflows a task can go through, by name; `lgtm workflow` draws them. Built in: `task` |
-| `workflows.<name>` | a workflow: a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines), with `initial`, `states`, and for each state `on`, `meta` and `type`. Given whole; `null` removes it; the name holds no dot |
+| `workflows.<name>` | a workflow: a state machine in the shape of an [XState machine config](https://stately.ai/docs/machines), with `initial`, `states`, and for each state `on`, `meta` and `type`. `null` removes it; the name holds no dot |
 | `workflows.<name>.initial` | the state a new task enters |
 | `workflows.<name>.states.<group>.states`, `.initial` | a group of steps, drawn as a box: entering the group enters its `initial`. A transition leads to a state of the same group; the group is left through its `type: final` states, and the group's `on`, keyed by their names, says where each leads. Its `meta.branch` holds for every step inside. Groups nest; every state's name is unique in the workflow |
 | `workflows.<name>.states.<step>.meta.roles` | the roles that work at the step, as a list; they all start in parallel |

@@ -65,7 +65,7 @@ type Guard struct {
 }
 
 type Params struct {
-	Max Rounds `yaml:"max" validate:"min=1"`
+	Max Rounds `yaml:"max" validate:"min=1,lte=1000"`
 }
 
 // Rounds is how many times a task may take a transition.

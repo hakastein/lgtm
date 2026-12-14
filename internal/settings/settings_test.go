@@ -631,7 +631,7 @@ func TestASetInsideAWorkflowNeedsTheWorkflowWholeInTheSameValues(t *testing.T) {
 	assert.Equal(t, "orchestrator", s.Workflows["task"].States["design"].Meta.By)
 }
 
-func TestALimitIsAWholeNumberOfRounds(t *testing.T) {
+func TestALimitIsAWholeNumberOfRoundsFrom1To1000(t *testing.T) {
 	workflow := func(max string) string {
 		return `
 workflows:
@@ -673,12 +673,15 @@ workflows:
 	}
 	for name, load := range load {
 		t.Run(name, func(t *testing.T) {
-			s, err := load(t, "1000000.0")
+			s, err := load(t, "1000.0")
 			require.NoError(t, err, "a whole number however it is written")
-			assert.Equal(t, machine.Rounds(1000000), s.Workflows["task"].States["design"].On["DONE"][0].Guard.Params.Max)
+			assert.Equal(t, machine.Rounds(1000), s.Workflows["task"].States["design"].On["DONE"][0].Guard.Params.Max)
 
 			_, err = load(t, "1.5")
 			require.ErrorContains(t, err, at)
+
+			_, err = load(t, "1001")
+			require.ErrorContains(t, err, at+"must be at most 1000")
 		})
 	}
 }

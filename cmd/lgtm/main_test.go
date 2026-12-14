@@ -219,3 +219,23 @@ func TestTheReportReadsTasksByTheWorkflowOfTheRun(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &r), out)
 	assert.Equal(t, []string{"scan", "done"}, r.StepOrder)
 }
+
+func TestRefusedValuesAreNotStored(t *testing.T) {
+	dir, lgtm := workspace(t, "")
+
+	out, err := lgtm(dir, "check", "--set", "workflows.task.initial=plan")
+	require.Error(t, err)
+	assert.Contains(t, out, "workflows.task.states: is required (from run)")
+
+	out, err = lgtm(dir, "check", "--set", "workflows.0x1.initial=done")
+	require.Error(t, err)
+	assert.Contains(t, out, "workflows.0x1: a workflow name is letters and digits")
+
+	out, err = lgtm(dir, "task", "T-1", "--set", "workflow=nope")
+	require.Error(t, err)
+	assert.Contains(t, out, "workflow: nope is not in workflows (from task T-1)")
+
+	out, err = lgtm(dir, "config", "--task", "T-1")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "workflow: task")
+}

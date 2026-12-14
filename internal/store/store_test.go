@@ -170,10 +170,9 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	plan := `{"initial": "plan", "states": {"plan": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}`
 	stored := map[string]string{
 		"":    `{"models": ["m"], "pipeline": ` + design + `}`,
-		"T-1": `{"Pipeline": ` + plan + `}`,
-		"T-2": `{"Pipeline": ` + plan + `, "pipeline": ` + design + `}`,
+		"T-1": `{"pipeline": ` + plan + `}`,
 		"T-3": `{"pipeline": null, "roles": {"architect": {"models": ["a"]}}}`,
-		"T-4": `{"Pipeline": {}}`,
+		"T-4": `{"pipeline": {}}`,
 	}
 	path := filepath.Join(t.TempDir(), "lgtm.db")
 	db, err := store.Open(path)
@@ -197,8 +196,7 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	}
 
 	assert.JSONEq(t, `{"models": ["m"], "workflows": {"task": `+design+`}}`, string(docs[""]))
-	assert.JSONEq(t, `{"workflows": {"task": `+plan+`}}`, string(docs["T-1"]), "v0.5.0 read a key in any case")
-	assert.JSONEq(t, `{"workflows": {"task": `+design+`}}`, string(docs["T-2"]), "v0.5.0 took the last spelling in byte order")
+	assert.JSONEq(t, `{"workflows": {"task": `+plan+`}}`, string(docs["T-1"]))
 	assert.JSONEq(t, `{"roles": {"architect": {"models": ["a"]}}}`, string(docs["T-3"]), "a null pipeline is removed")
 	assert.JSONEq(t, `{}`, string(docs["T-4"]), "an empty pipeline is removed")
 

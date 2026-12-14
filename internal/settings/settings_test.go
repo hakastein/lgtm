@@ -121,15 +121,15 @@ tools:
 
 	require.Error(t, err)
 	for _, want := range []string{
-		"roles.architect has both models and command",
+		"roles.architect: has both models and command",
 		"roles.developer.helpers: ghost is not in roles",
-		"workflows.task.states.standup has no transitions",
+		"workflows.task.states.standup: has no transitions",
 		"workflows.task.states.qa.meta.roles: tester is not in roles",
 		"workflows.short.states.scan.meta.roles: scout is not in roles",
-		"roles.lead needs models or command",
-		`for "nobody"`,
-		"roles.developer.harness is for a command role",
-		"limits.claude.seven_day is a percent of the window",
+		"roles.lead: needs models or command",
+		"tools.t.for: nobody is not a role, orchestrator or all",
+		"roles.developer.harness: is for a command role",
+		"limits.claude.seven_day: must be at most 100",
 	} {
 		assert.Contains(t, err.Error(), want)
 	}
@@ -142,13 +142,13 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 
 	_, err := settings.Load(configDir, repo)
 
-	require.EqualError(t, err, file+`: unknown field "trackr"`)
+	require.EqualError(t, err, "settings:\n  trackr: unknown key (from "+file+")")
 
 	write(t, file, "models: [a]\nworkflows: {task: {initial: done, states: {done: {type: final, on: {DONE: {target: done, Gaurd: x}}}}}}\n")
 
 	_, err = settings.Load(configDir, repo)
 
-	require.EqualError(t, err, file+`: unknown field "workflows.task.states.done.on.DONE.Gaurd"`)
+	require.EqualError(t, err, "settings:\n  workflows.task.states.done.on.DONE.Gaurd: unknown key (from "+file+")")
 }
 
 func TestLoadWithoutFilesNamesThePaths(t *testing.T) {
@@ -241,7 +241,7 @@ func TestSourcesAreDerived(t *testing.T) {
 
 	_, err := settings.Load(configDir, repo)
 
-	require.ErrorContains(t, err, "sources is derived")
+	require.ErrorContains(t, err, "sources: is derived")
 }
 
 func TestValuesMergeFilesAndPairsOverTheValuesBefore(t *testing.T) {
@@ -366,15 +366,15 @@ func TestTheOldPipelineKeyIsRefusedWithWhereItWent(t *testing.T) {
 
 	_, err := settings.Load(configDir, repo)
 
-	require.ErrorContains(t, err, file)
-	assert.ErrorContains(t, err, "workflows.task")
+	require.ErrorContains(t, err, "pipeline: pipeline is now a workflow: move it to workflows.task")
+	assert.ErrorContains(t, err, file)
 
 	write(t, file, "models: [a]\n")
 
 	_, err = settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"initial": "plan"}}`)})
 
-	require.ErrorContains(t, err, "run: ")
-	assert.ErrorContains(t, err, "workflows.task")
+	require.ErrorContains(t, err, "pipeline: pipeline is now a workflow")
+	assert.ErrorContains(t, err, "(from run)")
 }
 
 func TestAWorkflowNameIsLettersAndDigitsStartingWithALetter(t *testing.T) {
@@ -383,38 +383,24 @@ func TestAWorkflowNameIsLettersAndDigitsStartingWithALetter(t *testing.T) {
 	write(t, file, `
 models: [sonnet high]
 workflows:
-  0x1: null
-  0o1: null
+  0x1: {initial: done, states: {done: {type: final}}}
+  2fast: {initial: done, states: {done: {type: final}}}
+  my-flow: {initial: done, states: {done: {type: final}}}
 `)
 
 	_, err := settings.Load(configDir, repo)
 
-	require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: 1", "0x1 and 0o1 are both the number 1")
-
-	for _, name := range []string{"2fast", "my-flow", "my_flow", ""} {
-		write(t, file, "models: [sonnet high]\nworkflows: {\""+name+"\": null}\n")
-
-		_, err := settings.Load(configDir, repo)
-
-		require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: "+name, name)
+	require.Error(t, err)
+	for _, name := range []string{"1", "2fast", "my-flow"} {
+		assert.ErrorContains(t, err, "workflows."+name+": a workflow name is letters and digits, starting with a letter", "0x1 is the number 1")
 	}
 
-	write(t, file, "models: [sonnet high]\nworkflows: {my-flow: null, 2fast: null}\n")
+	doc, err := settings.Values(nil, nil, []string{"workflows.0x1={initial: done, states: {done: {type: final}}}"})
+	require.NoError(t, err)
 
-	_, err = settings.Load(configDir, repo)
+	_, err = settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: doc})
 
-	require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: 2fast", "the first refused name in order")
-
-	values := filepath.Join(t.TempDir(), "values.yaml")
-	write(t, values, "workflows: {a.b: {}}\n")
-
-	_, err = settings.Values(nil, []string{values}, nil)
-
-	require.EqualError(t, err, values+": workflows: a workflow name is letters and digits, starting with a letter: a.b")
-
-	_, err = settings.Values(nil, nil, []string{`workflows={"a.b": {}}`})
-
-	require.EqualError(t, err, "--set workflows: workflows: a workflow name is letters and digits, starting with a letter: a.b")
+	assert.ErrorContains(t, err, "workflows.0x1: a workflow name is letters and digits, starting with a letter")
 }
 
 func TestAWorkflowNameMayHoldDigitsAfterALetter(t *testing.T) {
@@ -435,62 +421,105 @@ workflows:
 	assert.Equal(t, []string{"scan", "done"}, s.Workflows["short2"].Order())
 }
 
-func TestASettingsKeyIsReadIgnoringCaseAndTheLaterLayerWins(t *testing.T) {
+func TestASettingsKeyIsExact(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), `
+	file := filepath.Join(repo, settings.FileName)
+	write(t, file, `
 models: [file]
 roles:
   architect: {File: architect.md}
 workflows:
-  task: {Initial: done, States: {done: {Type: final}}}
+  task:
+    initial: done
+    states:
+      done: {type: final}
+      design: {meta: {roles: [architect]}, on: {DONE: {Target: done, target: done}}}
 `)
 
-	s, err := settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: []byte(`{"Models": ["run"]}`)})
+	_, err := settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: []byte(`{"Models": ["run"]}`)})
 
-	require.NoError(t, err)
-	assert.Equal(t, []string{"run"}, s.Models)
-	assert.Equal(t, "run", s.Sources["models"])
-	assert.Equal(t, []string{"done"}, s.Workflows["task"].Order())
+	require.EqualError(t, err, "settings:\n"+
+		"  Models: unknown key (from run)\n"+
+		"  roles.architect.File: unknown key (from "+file+")\n"+
+		"  workflows.task.states.design.on.DONE.Target: unknown key (from "+file+")")
 }
 
-func TestTwoSpellingsOfOneKeyAreRefused(t *testing.T) {
+func TestAValueOfTheWrongTypeIsRefusedAtItsPath(t *testing.T) {
 	configDir, repo := dirs(t)
 	file := filepath.Join(repo, settings.FileName)
-	write(t, file, "Models: [a]\nmodels: [b]\n")
+	write(t, file, "models: [a]\nlimits: {claude: {seven_day: lots}}\nroles: {architect: {file: {a: b}}}\n")
 
 	_, err := settings.Load(configDir, repo)
 
-	require.EqualError(t, err, file+": Models and models are one key: keep one")
-
-	write(t, file, "models: [a]\nroles: {architect: {File: a.md, file: b.md}}\n")
-
-	_, err = settings.Load(configDir, repo)
-
-	require.EqualError(t, err, file+": roles.architect.File and roles.architect.file are one key: keep one")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "  limits.claude.seven_day: cannot unmarshal")
+	assert.Contains(t, err.Error(), "  roles.architect.file: cannot unmarshal !!map")
 }
 
-func TestAKeyOfAnotherCaseGetsTheSameChecks(t *testing.T) {
+func TestTheFieldsOfAWorkflowCarryTheirRules(t *testing.T) {
 	configDir, repo := dirs(t)
-	file := filepath.Join(repo, settings.FileName)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [a]
+workflows:
+  task:
+    initial: design
+    states:
+      design:
+        meta: {roles: [architect], by: nobody}
+        on:
+          DONE:
+            - {target: design, guard: {type: max, params: {max: 0}}}
+            - done
+      done: {type: fnal}
+  empty: {}
+`)
 
-	write(t, file, "models: [a]\nWorkflows: null\n")
 	_, err := settings.Load(configDir, repo)
-	require.EqualError(t, err, "settings:\n  workflow: \"task\" is not in workflows", "null removes every workflow")
 
-	write(t, file, "models: [a]\nWorkflows: {1: {initial: done, states: {done: {type: final}}}}\n")
-	_, err = settings.Load(configDir, repo)
-	require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: 1")
-
-	write(t, file, "models: [a]\nPipeline: null\n")
-	_, err = settings.Load(configDir, repo)
-	require.EqualError(t, err, file+": pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it")
+	require.Error(t, err)
+	for _, want := range []string{
+		"workflows.task.states.design.meta.by: nobody is not one of owner orchestrator",
+		"workflows.task.states.design.on.DONE.0.guard.type: must be limit, not max",
+		"workflows.task.states.design.on.DONE.0.guard.params.max: must be at least 1",
+		"workflows.task.states.done.type: must be final, not fnal",
+		"workflows.empty.initial: is required",
+		"workflows.empty.states: is required",
+	} {
+		assert.ErrorContains(t, err, want)
+	}
 }
 
-func TestValuesGiveAKeyItsFieldsSpelling(t *testing.T) {
-	doc, err := settings.Values([]byte(`{"Models": ["a"], "Roles": {"architect": {"Skills": ["x"]}}}`), nil, []string{"Roles.architect={Models: [m]}"})
+func TestAHarnessIsOneLGTMReads(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [a]
+hooks: [claude, nope]
+limits: {gemini: {seven_day: 90}}
+roles:
+  architect: {command: "review {brief}", harness: cursor}
+`)
 
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"models": ["a"], "roles": {"architect": {"models": ["m"]}}}`, string(doc), "the pair replaces the stored key it names in another case")
+	_, err := settings.Load(configDir, repo)
+
+	require.Error(t, err)
+	for _, want := range []string{"hooks.1: nope", "limits.gemini: gemini", "roles.architect.harness: cursor"} {
+		assert.ErrorContains(t, err, want+" is not one of antigravity, claude, codex")
+	}
+}
+
+func TestDerivedSettingsAreNotSet(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [a]
+roles: {architect: {tools: [t]}}
+orchestrator: {tools: [t]}
+`)
+
+	_, err := settings.Load(configDir, repo)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "roles.architect.tools: is derived")
+	assert.ErrorContains(t, err, "orchestrator.tools: is derived")
 }
 
 func TestValuesGiveAWorkflowWholeFromTheLastThatSetsIt(t *testing.T) {
@@ -557,18 +586,20 @@ func TestValuesKeepTheNullThatRemovesAWorkflow(t *testing.T) {
 	assert.JSONEq(t, `{"workflows": {"short": {"initial": "scan", "states": {"scan": {"type": "final"}}}, "long": null}}`, string(fromSet))
 }
 
-func TestASetInsideAWorkflowPatchesOnlyOneTheSameValuesHoldWhole(t *testing.T) {
-	_, err := settings.Values(nil, nil, []string{"workflows.task.initial=plan"})
-	require.ErrorContains(t, err, "workflows.task: a workflow is given whole")
+func TestASetInsideAWorkflowNeedsTheWorkflowWholeInTheSameValues(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [a]\n")
 
-	_, err = settings.Values(nil, nil, []string{"workflows.short.initial=done", "workflows.short.states={done: {type: final}}"})
-	require.ErrorContains(t, err, "workflows.short: a workflow is given whole", "two pairs do not build a workflow")
-
-	_, err = settings.Values(nil, nil, []string{"workflows.0x1.initial=done", "workflows.0x1.states={done: {type: final}}"})
-	require.ErrorContains(t, err, "workflows.0x1: a workflow is given whole", "nor one with a refused name")
-
-	base := []byte(`{"workflows": {"task": {"initial": "design", "states": {"design": {"on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`)
-	doc, err := settings.Values(base, nil, []string{"workflows.task.initial=plan"})
+	doc, err := settings.Values(nil, nil, []string{"workflows.task.initial=plan"})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"workflows": {"task": {"initial": "plan", "states": {"design": {"on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`, string(doc))
+	_, err = settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: doc})
+	require.ErrorContains(t, err, "workflows.task.states: is required (from run)", "the layer gives the workflow whole")
+
+	base := []byte(`{"workflows": {"task": {"initial": "design", "states": {"design": {"meta": {"by": "owner"}, "on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`)
+	doc, err = settings.Values(base, nil, []string{"workflows.task.states.design.meta.by=orchestrator"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"workflows": {"task": {"initial": "design", "states": {"design": {"meta": {"by": "orchestrator"}, "on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`, string(doc))
+	s, err := settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: doc})
+	require.NoError(t, err)
+	assert.Equal(t, "orchestrator", s.Workflows["task"].States["design"].Meta.By)
 }

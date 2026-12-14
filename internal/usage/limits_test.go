@@ -45,3 +45,7 @@ func TestTheOrchestratorHearsOfWindowsNearTheirLimitsAndRolesAtALimitAreHeld(t *
 	assert.NotEmpty(t, usage.Held(readings, "codex"))
 	assert.Equal(t, "not read yet", readings[0].Unread, "antigravity comes first and has no reading")
 }
+
+func TestTheSettingsNameTheHarnessesUsageReads(t *testing.T) {
+	assert.Equal(t, settings.Harnesses, usage.Drivers())
+}

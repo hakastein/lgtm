@@ -3,8 +3,6 @@
 package machine
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -25,18 +23,19 @@ const (
 // params.max times.
 const LimitGuard = "limit"
 
+// The validate tags are rules on one field; Validate holds the rules across fields.
 type Machine struct {
-	Initial string           `json:"initial" yaml:"initial"`
-	States  map[string]State `json:"states" yaml:"states"`
+	Initial string           `yaml:"initial" validate:"required"`
+	States  map[string]State `yaml:"states" validate:"required,min=1,dive"`
 }
 
 type State struct {
 	// Type is "final" for a state a task ends at.
-	Type    string                 `json:"type,omitempty" yaml:"type,omitempty"`
-	Initial string                 `json:"initial,omitempty" yaml:"initial,omitempty"`
-	States  map[string]State       `json:"states,omitempty" yaml:"states,omitempty"`
-	Meta    Meta                   `json:"meta,omitzero" yaml:"meta,omitempty"`
-	On      map[string]Transitions `json:"on,omitempty" yaml:"on,omitempty"`
+	Type    string                 `yaml:"type,omitempty" validate:"omitempty,eq=final"`
+	Initial string                 `yaml:"initial,omitempty"`
+	States  map[string]State       `yaml:"states,omitempty" validate:"dive"`
+	Meta    Meta                   `yaml:"meta,omitempty"`
+	On      map[string]Transitions `yaml:"on,omitempty" validate:"dive,dive"`
 }
 
 // Final reports whether a task ends at the state.
@@ -44,51 +43,57 @@ func (s State) Final() bool { return s.Type == "final" }
 
 // Meta says who works at a state: its Roles, or By the owner or the orchestrator.
 type Meta struct {
-	Roles []string `json:"roles,omitempty" yaml:"roles,omitempty"`
-	By    string   `json:"by,omitempty" yaml:"by,omitempty"`
+	Roles []string `yaml:"roles,omitempty"`
+	By    string   `yaml:"by,omitempty" validate:"omitempty,oneof=owner orchestrator"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
-	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`
+	Branch bool `yaml:"branch,omitempty"`
 }
 
 // Transitions are the candidates for one event, tried in order: the first whose guard holds is taken.
 type Transitions []Transition
 
 type Transition struct {
-	Target string `json:"target" yaml:"target"`
-	Guard  *Guard `json:"guard,omitempty" yaml:"guard,omitempty"`
+	Target string `yaml:"target"`
+	Guard  *Guard `yaml:"guard,omitempty"`
 }
 
 type Guard struct {
-	Type   string `json:"type" yaml:"type"`
-	Params Params `json:"params" yaml:"params"`
+	Type   string `yaml:"type" validate:"eq=limit"`
+	Params Params `yaml:"params"`
 }
 
 type Params struct {
-	Max int `json:"max" yaml:"max"`
+	Max int `yaml:"max" validate:"min=1"`
 }
 
-// UnmarshalJSON reads the forms XState gives a transition: a target, a transition object, or a list of either.
-func (ts *Transitions) UnmarshalJSON(data []byte) error {
-	var list []json.RawMessage
-	if err := json.Unmarshal(data, &list); err != nil {
-		list = []json.RawMessage{data}
+// UnmarshalYAML reads the forms XState gives the transitions of an event: a transition, or a list of them. It takes
+// the decoder's own unmarshal, so a strict decoder stays strict inside.
+func (ts *Transitions) UnmarshalYAML(unmarshal func(any) error) error {
+	var form any
+	if err := unmarshal(&form); err != nil {
+		return err
 	}
-	*ts = nil
-	for _, raw := range list {
-		var target string
-		if json.Unmarshal(raw, &target) == nil {
-			*ts = append(*ts, Transition{Target: target})
-			continue
-		}
-		var t Transition
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&t); err != nil {
-			return fmt.Errorf("a transition is a target, {target, guard} or a list of them: %w", err)
-		}
-		*ts = append(*ts, t)
+	if _, ok := form.([]any); ok {
+		return unmarshal((*[]Transition)(ts))
 	}
-	return nil
+	var t Transition
+	err := unmarshal(&t)
+	*ts = Transitions{t}
+	return err
+}
+
+// UnmarshalYAML reads a transition as its target or as {target, guard}.
+func (t *Transition) UnmarshalYAML(unmarshal func(any) error) error {
+	var form any
+	if err := unmarshal(&form); err != nil {
+		return err
+	}
+	switch form.(type) {
+	case map[string]any, map[any]any:
+		type transition Transition
+		return unmarshal((*transition)(t))
+	}
+	return unmarshal(&t.Target)
 }
 
 // MarshalYAML writes a single unguarded transition as its target.
@@ -459,28 +464,40 @@ func indexes(states []string, id map[string]int64) []int64 {
 	return out
 }
 
-// Validate lists what is wrong with the machine, each problem at its path under root, such as workflows.task; roles
-// names the roles a state may seat.
-func (m *Machine) Validate(root string, roles func(string) bool) []string {
-	var problems []string
-	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+// Problem is a rule across the fields of a machine that it breaks, at the path of the setting.
+type Problem struct {
+	At, Message string
+}
+
+func (p Problem) String() string { return p.At + ": " + p.Message }
+
+// Validate lists the rules across fields the machine breaks, each at its path under at, such as workflows.task; roles
+// names the roles a state may seat. The rules on one field are its validate tags.
+func (m *Machine) Validate(at string, roles func(string) bool) []Problem {
+	var problems []Problem
+	add := func(path, format string, args ...any) {
+		problems = append(problems, Problem{path, fmt.Sprintf(format, args...)})
+	}
+	join := func(parts ...string) string {
+		return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ".")
+	}
 
 	if len(m.States) == 0 {
-		return []string{root + ".states is empty"}
+		return nil
 	}
 	ix := m.index()
 	for _, name := range ix.dups {
-		add("%s: two states are named %s; a step's or a group's name is unique in the workflow", root, name)
+		add(at, "two states are named %s; a step's or a group's name is unique in the workflow", name)
 	}
-	if _, ok := m.States[m.Initial]; !ok {
-		add("%s.initial: %q is not a state at the top of %s.states", root, m.Initial, root)
+	if _, ok := m.States[m.Initial]; !ok && m.Initial != "" {
+		add(join(at, "initial"), "%s is not a state at the top of states", m.Initial)
 	}
 	path := func(name string) string {
 		p := display(name)
 		for parent := ix.parent[name]; parent != ""; parent = ix.parent[parent] {
 			p = parent + ".states." + p
 		}
-		return root + ".states." + p
+		return join(at, "states", p)
 	}
 	ends := 0
 	for _, name := range slices.Sorted(maps.Keys(ix.all)) {
@@ -492,56 +509,54 @@ func (m *Machine) Validate(root string, roles func(string) bool) []string {
 				ends++
 			}
 			if len(state.On) > 0 || len(state.States) > 0 || len(state.Meta.Roles) > 0 || state.Meta.By != "" {
-				add("%s is final: it has no transitions or states and nobody works at it", at)
+				add(at, "is final: it has no transitions or states and nobody works at it")
 			}
 		case len(state.States) > 0:
 			if s, ok := state.States[state.Initial]; !ok || s.Final() {
-				add("%s.initial: %q is not one of its steps", at, state.Initial)
+				add(join(at, "initial"), "%q is not one of its steps", state.Initial)
 			}
 			if len(state.Meta.Roles) > 0 || state.Meta.By != "" {
-				add("%s.meta: a group of states has no roles or by; its steps have them", at)
+				add(join(at, "meta"), "a group of states has no roles or by; its steps have them")
 			}
 			exits := 0
 			for child, s := range state.States {
 				if s.Final() {
 					exits++
 					if _, ok := state.On[child]; !ok {
-						add("%s.on.%s: the group needs a transition for its final state %s", at, child, child)
+						add(join(at, "on", child), "the group needs a transition for its final state %s", child)
 					}
 				}
 			}
 			if exits == 0 {
-				add("%s has no final state: a group is left through its final states", at)
+				add(at, "has no final state: a group is left through its final states")
 			}
 			for event := range state.On {
 				if s, ok := state.States[event]; !ok || !s.Final() {
-					add("%s.on.%s: %s is not a final state of the group; a group's transitions are named by them", at, event, event)
+					add(join(at, "on", event), "%s is not a final state of the group; a group's transitions are named by them", event)
 				}
 			}
 		default:
-			if state.Type != "" {
-				add("%s.type: %q is not a type; a state is final or has no type", at, state.Type)
-			}
 			if state.Initial != "" {
-				add("%s.initial is for a state with states", at)
+				add(join(at, "initial"), "is for a state with states")
 			}
 			switch {
 			case len(state.Meta.Roles) > 0 && state.Meta.By != "":
-				add("%s.meta has both roles and by", at)
-			case len(state.Meta.Roles) == 0 && state.Meta.By != Owner && state.Meta.By != Orchestrator:
-				add("%s.meta needs roles, or by: owner or orchestrator", at)
+				add(join(at, "meta"), "has both roles and by")
+			case len(state.Meta.Roles) == 0 && state.Meta.By == "":
+				add(join(at, "meta"), "needs roles, or by: owner or orchestrator")
 			}
 			for _, role := range state.Meta.Roles {
 				if !roles(role) {
-					add("%s.meta.roles: %s is not in roles", at, role)
+					add(join(at, "meta", "roles"), "%s is not in roles", role)
 				}
 			}
 			if len(state.On) == 0 {
-				add("%s has no transitions: a state that ends a task is type: final", at)
+				add(at, "has no transitions: a state that ends a task is type: final")
 			}
 		}
 		for _, event := range slices.Sorted(maps.Keys(state.On)) {
 			ts := state.On[event]
+			on := join(at, "on", event)
 			for i, t := range ts {
 				siblings := m.States
 				if p := ix.parent[name]; p != "" {
@@ -549,30 +564,26 @@ func (m *Machine) Validate(root string, roles func(string) bool) []string {
 				}
 				if _, ok := siblings[t.Target]; !ok {
 					if _, elsewhere := ix.all[t.Target]; elsewhere {
-						add("%s.on.%s: %s is not in the same group; a group is left through its final states", at, event, t.Target)
+						add(on, "%s is not in the same group; a group is left through its final states", t.Target)
 					} else {
-						add("%s.on.%s: %q is not a state", at, event, t.Target)
+						add(on, "%q is not a state", t.Target)
 					}
 				}
 				switch {
 				case t.Guard == nil && i < len(ts)-1:
-					add("%s.on.%s: the transition to %s has no guard, so the ones after it are never taken", at, event, t.Target)
-				case t.Guard != nil && t.Guard.Type != LimitGuard:
-					add("%s.on.%s: guard %q is not a guard; the guard is %s", at, event, t.Guard.Type, LimitGuard)
-				case t.Guard != nil && t.Guard.Params.Max < 1:
-					add("%s.on.%s: the limit to %s needs params.max of at least 1", at, event, t.Target)
+					add(on, "the transition to %s has no guard, so the ones after it are never taken", t.Target)
 				case t.Guard != nil && state.Meta.By == Owner:
-					add("%s.on.%s: the owner decides at %s, so its transitions take no limit", at, event, display(name))
+					add(on, "the owner decides at %s, so its transitions take no limit", display(name))
 				case t.Guard != nil && i == len(ts)-1:
-					add("%s.on.%s: the limit to %s needs a transition after it, taken once the limit runs out", at, event, t.Target)
+					add(on, "the limit to %s needs a transition after it, taken once the limit runs out", t.Target)
 				}
 			}
 		}
 	}
 	if ends == 0 {
-		add("%s has no final state at the top of %s.states", root, root)
+		add(join(at, "states"), "has no final state at the top")
 	}
-	if len(problems) > 0 {
+	if len(problems) > 0 || m.Initial == "" {
 		return problems
 	}
 	reached := map[string]bool{}
@@ -597,14 +608,14 @@ func (m *Machine) Validate(root string, roles func(string) bool) []string {
 	}
 	for _, name := range m.Order() {
 		if !reached[name] {
-			add("%s is not reached from %s", path(name), m.Initial)
+			add(path(name), "is not reached from %s", m.Initial)
 		}
 		if !finished[name] && !ix.all[name].Final() {
-			add("%s reaches no final state", path(name))
+			add(path(name), "reaches no final state")
 		}
 	}
 	for _, cycle := range m.Unlimited() {
-		add("%s: the loop %s has no limit; give one of its transitions a limit guard, or lead it through an owner step", root, strings.Join(cycle, " → "))
+		add(at, "the loop %s has no limit; give one of its transitions a limit guard, or lead it through an owner step", strings.Join(cycle, " → "))
 	}
 	return problems
 }

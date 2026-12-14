@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -79,41 +78,39 @@ func (v *values) register(c *cobra.Command, scope string) {
 	c.Flags().BoolVar(&v.reset, "reset-values", false, "drop the values given before for "+scope)
 }
 
-func (v values) save(db *store.DB, run int64, task string) error {
-	if len(v.files) == 0 && len(v.pairs) == 0 && !v.reset {
-		return nil
+// settle loads the settings with the values given over the ones stored for task, or for the run when task is empty,
+// and stores the values only once the settings load.
+func (v values) settle(db *store.DB, run int64, task string) (*settings.Settings, error) {
+	layers, err := layersOf(db, run, task)
+	if err != nil {
+		return nil, err
 	}
-	var base []byte
-	if !v.reset {
-		var err error
-		if base, err = db.Values(run, task); err != nil {
-			return err
-		}
+	given := len(v.files) > 0 || len(v.pairs) > 0
+	if !given && !v.reset {
+		return load(layers...)
 	}
 	var doc []byte
-	if len(v.files) > 0 || len(v.pairs) > 0 {
-		var err error
+	if given {
+		var base []byte
+		if !v.reset {
+			if base, err = db.Values(run, task); err != nil {
+				return nil, err
+			}
+		}
 		if doc, err = settings.Values(base, v.files, v.pairs); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	var layers []settings.Layer
-	if task != "" {
-		runDoc, err := db.Values(run, "")
-		if err != nil {
-			return err
-		}
-		if runDoc != nil {
-			layers = append(layers, settings.Layer{Source: sourceOf(""), Doc: runDoc})
-		}
-	}
+	source := sourceOf(task)
+	layers = slices.DeleteFunc(layers, func(l settings.Layer) bool { return l.Source == source })
 	if doc != nil {
-		layers = append(layers, settings.Layer{Source: sourceOf(task), Doc: doc})
+		layers = append(layers, settings.Layer{Source: source, Doc: doc})
 	}
-	if _, err := load(layers...); err != nil {
-		return err
+	s, err := load(layers...)
+	if err != nil {
+		return nil, err
 	}
-	return db.SetValues(run, task, doc)
+	return s, db.SetValues(run, task, doc)
 }
 
 func sourceOf(task string) string {
@@ -436,16 +433,7 @@ func openRun(task string, v values) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := v.save(db, id, task); err != nil {
-		db.Close()
-		return nil, err
-	}
-	layers, err := layersOf(db, id, task)
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	s, err := load(layers...)
+	s, err := v.settle(db, id, task)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -759,14 +747,7 @@ func checkCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			if err := v.save(db, run, ""); err != nil {
-				return err
-			}
-			layers, err := layersOf(db, run, "")
-			if err != nil {
-				return err
-			}
-			s, err := load(layers...)
+			s, err := v.settle(db, run, "")
 			if err != nil {
 				return err
 			}
@@ -850,32 +831,7 @@ func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := settings.Load(configDir, root, layers...)
-	if err != nil {
-		return nil, err
-	}
-	var problems []string
-	harness := func(where, name string) {
-		if !slices.Contains(usage.Drivers(), name) {
-			problems = append(problems, fmt.Sprintf("%s: %s is not one of %v", where, name, usage.Drivers()))
-		}
-	}
-	for _, driver := range s.Hooks {
-		harness("hooks", driver)
-	}
-	for name := range s.Limits {
-		harness("limits", name)
-	}
-	for name, role := range s.Roles {
-		if role.Harness != "" {
-			harness("roles."+name+".harness", role.Harness)
-		}
-	}
-	if len(problems) > 0 {
-		slices.Sort(problems)
-		return nil, errors.New("settings:\n  " + strings.Join(problems, "\n  "))
-	}
-	return s, nil
+	return settings.Load(configDir, root, layers...)
 }
 
 func repoRoot() (string, bool, error) {

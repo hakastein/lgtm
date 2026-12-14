@@ -1,4 +1,4 @@
-# lgtm settings
+# LGTM settings
 
 | Order | Path | Holds |
 |---|---|---|

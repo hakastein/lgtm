@@ -92,7 +92,7 @@ func migrate(db *sql.DB, path string) error {
 		return err
 	}
 	if current > last {
-		return fmt.Errorf("schema version %d is newer than this lgtm knows (%d): update lgtm", current, last)
+		return fmt.Errorf("schema version %d is newer than this LGTM knows (%d): update LGTM", current, last)
 	}
 	_, err = p.Up(ctx)
 	return err

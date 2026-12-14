@@ -1,4 +1,4 @@
-# lgtm
+# LGTM
 
 A development pipeline that agents run and you control.
 

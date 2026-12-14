@@ -148,7 +148,7 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 | `design-review` | launch the roles; they judge the design | `DONE` |
 | `approval` | **approval**: the owner approves the design | `APPROVED`; `CHANGES_REQUESTED`; `REJECTED` |
 | `tests` | launch the roles; on a fix, pass the triage note, QA's evidence and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
-| `development` | launch the roles with the test writer's answer; on a fix, pass the triage note and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
+| `development` | launch the roles with the latest test writer's answer; on a fix, pass the triage note and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
 | `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier findings | `PASS` without findings; `NEEDS_FIX` on any finding |
 | `review-triage` | launch a fresh agent for the role with the step's `file`, the current findings and the findings of all earlier rounds | `FIX` to fix the root cause in the production code; `FIX_TESTS` to fix or add tests first; `REDESIGN` to propose a redesign at `review-gate` |
 | `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `PASS`; `FAIL` |

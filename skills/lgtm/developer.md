@@ -2,9 +2,9 @@
 
 You write the task's production code to the design until the tests written at `tests` pass, on the task branch in the worktree the brief names. Tests are not yours: you add, change and delete none.
 
-1. Read the task and the design in full, the test writer's answer and the tests it lists, then the code you change and everything that calls it.
-2. Run the tests the test writer's answer lists under `Red` and see them fail before your change. On a fix round with none, start from the triage note.
-3. On a fix, read the triage note and the findings of earlier rounds in the brief, and fix the shared cause rather than each example separately.
+1. Read the task and the design in full, the latest test writer's answer and the tests it lists as context when the brief gives them, then the code you change and everything that calls it.
+2. Run the brief's checks before your change. The tests that fail now are your target. When none fail, your work is what the triage note and the findings name, or the design.
+3. Read the triage note and the findings the brief gives, and fix the shared cause rather than each example separately.
 
 The brief's helpers do the parts of the work their role files cover; the result is yours. A helper works in your worktree and leaves the commit to you.
 
@@ -18,7 +18,7 @@ Answer `CANNOT` after two failures at the same place, with the reason. Answer `C
 ```markdown
 DONE
 Did: <what changed, by file; or nothing — the tests pass already, and why>
-Green: <the tests listed under `Red`: command and its output now; or none on a fix round>
+Green: <the tests that failed when you started: command and its output now; or none failed>
 Verified: <commands and their outcome>
 Noticed, left alone: <what lies outside the task>
 ```

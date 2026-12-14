@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "driver": "claude",
+  "allow": ["rg"],
+  "stages": {
+    "tests": { "paths": ["**/*_test.go"] }
+  }
+}

@@ -384,6 +384,20 @@ workflows:
 
 	require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: 1", "0x1 and 0o1 are both the number 1")
 
+	for _, name := range []string{"2fast", "my-flow", "my_flow", ""} {
+		write(t, file, "models: [sonnet high]\nworkflows: {\""+name+"\": null}\n")
+
+		_, err := settings.Load(configDir, repo)
+
+		require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: "+name, name)
+	}
+
+	write(t, file, "models: [sonnet high]\nworkflows: {my-flow: null, 2fast: null}\n")
+
+	_, err = settings.Load(configDir, repo)
+
+	require.EqualError(t, err, file+": workflows: a workflow name is letters and digits, starting with a letter: 2fast", "the first refused name in order")
+
 	values := filepath.Join(t.TempDir(), "values.yaml")
 	write(t, values, "workflows: {a.b: {}}\n")
 
@@ -412,6 +426,21 @@ workflows:
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"scan", "done"}, s.Workflows["short2"].Order())
+}
+
+func TestASettingsKeyIsExact(t *testing.T) {
+	for _, doc := range []string{
+		"models: [a]\nWorkflows: {1: {initial: done, states: {done: {type: final}}}}\n",
+		"models: [a]\nPipeline: {initial: done, states: {done: {type: final}}}\n",
+		"models: [a]\nworkflows: {task: {initial: done, States: {done: {type: final}}}}\n",
+	} {
+		configDir, repo := dirs(t)
+		write(t, filepath.Join(repo, settings.FileName), doc)
+
+		_, err := settings.Load(configDir, repo)
+
+		assert.ErrorContains(t, err, "unknown field", doc)
+	}
 }
 
 func TestValuesGiveAWorkflowWholeFromTheLastThatSetsIt(t *testing.T) {
@@ -481,6 +510,12 @@ func TestValuesKeepTheNullThatRemovesAWorkflow(t *testing.T) {
 func TestASetInsideAWorkflowPatchesOnlyOneTheSameValuesHoldWhole(t *testing.T) {
 	_, err := settings.Values(nil, nil, []string{"workflows.task.initial=plan"})
 	require.ErrorContains(t, err, "workflows.task: a workflow is given whole")
+
+	_, err = settings.Values(nil, nil, []string{"workflows.short.initial=done", "workflows.short.states={done: {type: final}}"})
+	require.ErrorContains(t, err, "workflows.short: a workflow is given whole", "two pairs do not build a workflow")
+
+	_, err = settings.Values(nil, nil, []string{"workflows.0x1.initial=done", "workflows.0x1.states={done: {type: final}}"})
+	require.ErrorContains(t, err, "workflows.0x1: a workflow is given whole", "nor one with a refused name")
 
 	base := []byte(`{"workflows": {"task": {"initial": "design", "states": {"design": {"on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`)
 	doc, err := settings.Values(base, nil, []string{"workflows.task.initial=plan"})

@@ -173,6 +173,7 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["m"], "pipeline": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}}`)))
 	require.NoError(t, db.SetValues(run, "T-1", []byte(`{"pipeline": null}`)))
+	require.NoError(t, db.SetValues(run, "T-2", []byte(`{"Pipeline": {"initial": "plan", "states": {"plan": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}}`)), "v0.5.0 read a key in any case")
 	_, err = db.Exec("DELETE FROM goose_db_version WHERE version_id > 3")
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
@@ -184,6 +185,8 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	require.NoError(t, err)
 	taskDoc, err := db.Values(run, "T-1")
 	require.NoError(t, err)
+	capitalDoc, err := db.Values(run, "T-2")
+	require.NoError(t, err)
 
 	repo := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
@@ -194,6 +197,10 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 
 	_, err = settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc}, settings.Layer{Source: "task T-1", Doc: taskDoc})
 	require.ErrorContains(t, err, `workflow: "task" is not in workflows`, "the task's null removes the workflow")
+
+	s, err = settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc}, settings.Layer{Source: "task T-2", Doc: capitalDoc})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"plan", "done"}, s.Workflows["task"].Order())
 }
 
 func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {

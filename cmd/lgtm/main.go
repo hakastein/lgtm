@@ -193,6 +193,11 @@ func loadRun(task string) (*settings.Settings, error) {
 		return nil, err
 	}
 	defer db.Close()
+	return loadIn(db, main, task)
+}
+
+// loadIn loads the settings with the values the run of main stores, and the task's when task names one.
+func loadIn(db *store.DB, main, task string) (*settings.Settings, error) {
 	run, err := db.Run(main)
 	if err != nil {
 		return nil, err
@@ -702,7 +707,7 @@ func reportCmd() *cobra.Command {
 			defer db.Close()
 			var roles []string
 			var m *machine.Machine
-			if s, err := loadRun(""); err == nil {
+			if s, err := loadIn(db, main, ""); err == nil {
 				for name := range s.Roles {
 					roles = append(roles, name)
 				}

@@ -13,27 +13,25 @@ import (
 func TestPreflightIsEmptyWhenEverythingIsInPlace(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	for _, file := range []string{"architect.md", "lead.md", "security.md", "developer.md", "reviewer.md", "writer.md", "qa.md", "SOUL.md"} {
-		write(t, filepath.Join(skills, "lgtm", file), "role")
-	}
+	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
 	write(t, filepath.Join(skills, "tdd", "SKILL.md"), "skill")
-	write(t, filepath.Join(skills, "domain-naming", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, "docs", "comments.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
 skill-dirs: [`+skills+`]
 roles:
-  developer: {skills: [tdd]}
-  reviewer-task: {command: "git --version"}
-  reviewer-comments: {file: docs/comments.md}
+  worker: {file: worker.md, skills: [tdd]}
+  cmd-check: {command: "git --version"}
+  file-check: {file: docs/comments.md}
 pipeline:
-  initial: development
+  initial: work
   states:
-    development:
-      meta: {roles: [developer]}
-      on: {DONE: review}
-    review:
-      meta: {roles: [reviewer-task, reviewer-comments]}
+    work:
+      meta: {roles: [worker]}
+      on: {DONE: check}
+    check:
+      meta: {roles: [cmd-check, file-check]}
       on: {PASS: done}
     done: {type: final}
 `)
@@ -96,26 +94,25 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 func TestPreflightChecksStepFile(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
 	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
-	write(t, filepath.Join(skills, "domain-naming", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
 skill-dirs: [`+skills+`]
 roles:
-  developer: {helpers: []}
+  worker: {file: worker.md}
 pipeline:
-  initial: development
+  initial: work
   states:
-    development:
-      meta: {roles: [developer], file: step-extra.md}
+    work:
+      meta: {roles: [worker], file: step-extra.md}
       on: {DONE: done}
     done: {type: final}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
-	assert.Contains(t, s.Preflight(repo)[0], "pipeline.development: file step-extra.md is not found")
+	assert.Contains(t, s.Preflight(repo)[0], "pipeline.work: file step-extra.md is not found")
 
 	write(t, filepath.Join(skills, "lgtm", "step-extra.md"), "step instructions")
 	assert.Empty(t, s.Preflight(repo))
@@ -124,20 +121,19 @@ pipeline:
 func TestPreflightAcceptsSkillWithArguments(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
 	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
-	write(t, filepath.Join(skills, "domain-naming", "SKILL.md"), "skill")
 	write(t, filepath.Join(skills, "ponytail", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
 skill-dirs: [`+skills+`]
 roles:
-  developer: {skills: [ponytail ultra], helpers: []}
+  worker: {file: worker.md, skills: [ponytail ultra]}
 pipeline:
-  initial: development
+  initial: work
   states:
-    development:
-      meta: {roles: [developer]}
+    work:
+      meta: {roles: [worker]}
       on: {DONE: done}
     done: {type: final}
 `)

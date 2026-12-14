@@ -25,7 +25,7 @@ flowchart LR
     s5["development<br/><small>developer</small>"]
     s6["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
     s12{{"review-gate<br/><small>owner</small>"}}
-    s13["review-triage<br/><small>architect-triage</small>"]
+    s13["review-triage<br/><small>architect</small>"]
     s18(("redesign"))
     s20(("reviewed"))
     e2(["abandoned"])
@@ -93,6 +93,7 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 - a directory to work in; development, review and landing need it to be a git repository;
 - an agent harness that reads skills and can launch child agents;
+- the `ponytail` skill installed in `skill-dirs` (used by the built-in `architect` role);
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
 - Linux, macOS or Windows x64.
 
@@ -191,7 +192,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Role | Step | Job |
 |---|---|---|
-| [`architect`](skills/lgtm/architect.md) | design | the right change for the task: cause, solution, traps, QA scenarios |
+| [`architect`](skills/lgtm/architect.md) | design, review-triage | the ideal change for the task: cause, domain model, solution, traps, QA scenarios; at `review-triage`, judges findings across rounds using [review-triage.md](skills/lgtm/review-triage.md) |
 | [`lead`](skills/lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
 | [`security-assessment`](skills/lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
 | [`developer`](skills/lgtm/developer.md) | development | code and tests to the approved design |
@@ -200,7 +201,6 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
 | [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
 | [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design, module boundaries and the repository's rules |
-| [`architect-triage`](skills/lgtm/triage.md) | review-triage | judges review findings across rounds: root cause to fix or redesign case for the owner |
 | [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |
 
 **The `lgtm` command**

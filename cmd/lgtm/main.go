@@ -200,6 +200,7 @@ type taskReport struct {
 	Step   string   `yaml:"step"`
 	Round  int      `yaml:"round,omitempty"`
 	By     string   `yaml:"by,omitempty"`
+	File   string   `yaml:"file,omitempty"`
 	Events []string `yaml:"events,omitempty"`
 	// RanOut are the limited transitions the task passed over to reach its step.
 	RanOut []string `yaml:"ran-out,omitempty"`
@@ -218,6 +219,9 @@ func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.S
 	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator}
+	if state.Meta.File != "" {
+		r.File, _ = s.File(repo, state.Meta.File)
+	}
 	if r.Orchestrator.Soul != "" {
 		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
 	}

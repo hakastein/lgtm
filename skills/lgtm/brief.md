@@ -1,4 +1,5 @@
 Role: <the role's `file` as `lgtm task` prints it>
+Step instructions: <the step's `file` as `lgtm task` prints it, when present>
 Model: <one of the role's `models` — launch the agent on it>
 Assignment: <the role's `assignment`, and what this launch is for>
 Task: <the ID in the tracker, or the path of the task file> — read it yourself, with all its comments

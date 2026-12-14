@@ -6,6 +6,7 @@ orchestrator:
 roles:
   architect:
     file: architect.md
+    skills: [ponytail]
   lead:
     file: lead.md
   security-assessment:
@@ -26,8 +27,6 @@ roles:
   architect-check:
     file: architect.md
     assignment: diff check
-  architect-triage:
-    file: triage.md
   writer:
     file: writer.md
   qa:
@@ -64,7 +63,7 @@ pipeline:
             PASS: reviewed
             NEEDS_FIX: review-triage
         review-triage:
-          meta: {roles: [architect-triage]}
+          meta: {roles: [architect], file: review-triage.md}
           on:
             FIX:
               - {target: development, guard: {type: limit, params: {max: 3}}}

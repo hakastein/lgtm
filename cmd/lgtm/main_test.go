@@ -124,7 +124,16 @@ func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
 
 	out, err := lgtm(dir, "task", "T-1")
 	require.NoError(t, err, out)
-	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE", "PASS", "PASS"} {
+	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE"} {
+		out, err = lgtm(dir, "advance", "T-1", ev)
+		require.NoError(t, err, out)
+	}
+	out, err = lgtm(dir, "advance", "T-1", "NEEDS_FIX")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "step: review-triage")
+	assert.Contains(t, out, "review-triage.md")
+
+	for _, ev := range []string{"FIX", "DONE", "PASS", "PASS"} {
 		out, err = lgtm(dir, "advance", "T-1", ev)
 		require.NoError(t, err, out)
 	}

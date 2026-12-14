@@ -29,7 +29,7 @@ flowchart LR
     s5["development<br/><small>developer</small>"]
     s6["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
     s12{{"review-gate<br/><small>owner</small>"}}
-    s13["review-triage<br/><small>architect-triage</small>"]
+    s13["review-triage<br/><small>architect</small>"]
     s18(("redesign"))
     s20(("reviewed"))
     e2(["abandoned"])
@@ -142,7 +142,7 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 | `approval` | **approval**: the owner approves the design | `APPROVED`; `CHANGES_REQUESTED`; `REJECTED` |
 | `development` | launch the roles; on a fix, pass the triage note and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
 | `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier findings | `PASS` without findings; `NEEDS_FIX` on any finding |
-| `review-triage` | launch the role with the current findings and the findings of all earlier rounds | `FIX` to fix the root cause; `REDESIGN` to propose a redesign at `review-gate` |
+| `review-triage` | launch a fresh agent for the role with the step's `file`, the current findings and the findings of all earlier rounds | `FIX` to fix the root cause; `REDESIGN` to propose a redesign at `review-gate` |
 | `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `PASS`; `FAIL` |
 | `review-gate` | a loop's limit ran out (`lgtm` prints it under `ran-out`), triage asked for `REDESIGN`, or the developer found the design does not fit. Only `MINOR` findings left (and triage did not ask for `REDESIGN`): write them to `interview.md` and `PASS`. Otherwise a **decision** for the owner showing the findings by round, the triage case when `REDESIGN` was proposed, and recommending `REDESIGN` when rounds repeat the same class of defect | `PASS` to go on as it is; `NEEDS_FIX` for more rounds; `REDESIGN`; `REJECTED`; `ABANDONED` |
 | `qa-gate` | QA's limit ran out. A **decision** for the owner | `PASS` to land as it is; `NEEDS_FIX` to build it again; `ABANDONED` |

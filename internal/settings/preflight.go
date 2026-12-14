@@ -50,6 +50,12 @@ func (s *Settings) Preflight(repo string) []string {
 			}
 		}
 	}
+	for _, step := range s.Pipeline.Order() {
+		state, _ := s.Pipeline.State(step)
+		if _, ok := s.File(repo, state.Meta.File); state.Meta.File != "" && !ok {
+			add("pipeline.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", step, state.Meta.File, pipelineSkill)
+		}
+	}
 	if _, ok := s.File(repo, s.Orchestrator.Soul); s.Orchestrator.Soul != "" && !ok {
 		add("orchestrator: soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Orchestrator.Soul, pipelineSkill)
 	}

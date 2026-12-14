@@ -134,9 +134,9 @@ Three files, each a patch over the one before it:
 
 | File | Holds |
 |---|---|
-| `~/.config/lgtm/lgtm.yaml`, `%AppData%\lgtm\lgtm.yaml` on Windows | what you use in every repository |
-| `<repo>/lgtm.yaml` | what the team agreed for this repository; in git |
-| `<repo>/lgtm.local.yaml` | where you depart from the team here; out of git |
+| `~/.config/lgtm/lgtm.yaml`, `%AppData%\lgtm\lgtm.yaml` on Windows | what you use in every repository: models, hooks, limits, your skills and tools |
+| `<repo>/lgtm.yaml` | what works on any machine with LGTM installed and what the repository's development needs; in git |
+| `<repo>/lgtm.local.yaml` | what you use in this repository only; out of git |
 
 `lgtm check` and `lgtm task <id>` take the same settings on the command line, `--set limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keep them for the run or the task.
 

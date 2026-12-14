@@ -20,7 +20,7 @@ func builtin(t *testing.T) *machine.Machine {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
 	s, err := settings.Load(t.TempDir(), repo)
 	require.NoError(t, err)
-	return s.Workflows[s.Workflow]
+	return s.Machine()
 }
 
 func walk(t *testing.T, st *workflow.State, m *machine.Machine, events ...string) *workflow.Task {

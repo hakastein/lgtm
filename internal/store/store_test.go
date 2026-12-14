@@ -23,7 +23,7 @@ func builtin(t *testing.T) *machine.Machine {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
 	s, err := settings.Load(t.TempDir(), repo)
 	require.NoError(t, err)
-	return s.Workflows[s.Workflow]
+	return s.Machine()
 }
 
 func open(t *testing.T) *store.DB {
@@ -191,7 +191,9 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"design", "done"}, s.Workflows["task"].Order())
 	assert.Equal(t, []string{"m"}, s.Models)
-	assert.JSONEq(t, `{"workflows": {"task": null}}`, string(taskDoc))
+
+	_, err = settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc}, settings.Layer{Source: "task T-1", Doc: taskDoc})
+	require.ErrorContains(t, err, `workflow: "task" is not in workflows`, "the task's null removes the workflow")
 }
 
 func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {

@@ -18,7 +18,7 @@ start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks �
 
 Run `lgtm config`. No file of [SETTINGS.md](SETTINGS.md) exists: this is the first setup. Any file exists: this is a change, and the files found are its starting point.
 
-`lgtm config` refuses a file that holds a key which has moved, and says where it went: move the key there, show the owner the change, and run `lgtm config` again. A moved workflow goes to `workflows.task`.
+`lgtm config` refuses a file that holds a key which has moved, such as `pipeline`, and says where it went: move the key there, show the owner the change, and run `lgtm config` again. A moved workflow goes to `workflows.task`.
 
 ## 2. Announce
 

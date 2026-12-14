@@ -18,7 +18,6 @@ import (
 
 	kyaml "github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
-	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/knadh/koanf/v2"
 	"go.yaml.in/yaml/v3"
@@ -123,6 +122,14 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	}
 	sources := map[string]string{}
 	add := func(source string, doc []byte) error {
+		raw, err := kyaml.Parser().Unmarshal(doc)
+		if err != nil {
+			return fmt.Errorf("%s: %w", source, err)
+		}
+		workflows, err := workflowsOf(source, raw)
+		if err != nil {
+			return err
+		}
 		layer := koanf.New(".")
 		if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
 			return fmt.Errorf("%s: %w", source, err)
@@ -134,8 +141,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 			return fmt.Errorf("%s: pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it", source)
 		}
 		// A workflow is one machine: a layer's workflow replaces the one of that name before it instead of patching it.
-		workflows, _ := layer.Get("workflows").(map[string]any)
-		for name := range workflows {
+		for _, name := range workflows {
 			at := "workflows." + name
 			merged.Delete(at)
 			for key := range sources {
@@ -204,9 +210,22 @@ func withoutNulls(m map[string]any) map[string]any {
 	return m
 }
 
+// workflowsOf reads the raw document: koanf splits keys at dots, and a name with a dot would break a settings path.
+func workflowsOf(source string, doc map[string]any) ([]string, error) {
+	workflows, _ := doc["workflows"].(map[string]any)
+	names := slices.Sorted(maps.Keys(workflows))
+	for _, name := range names {
+		if strings.Contains(name, ".") {
+			return nil, fmt.Errorf("%s: workflows: a workflow name holds no dot: %s", source, name)
+		}
+	}
+	return names, nil
+}
+
 // Values merges, over the values in base, the settings files and the key=value pairs, in that order, and returns the
 // result as JSON. A key is a dotted path of the settings, such as limits.claude.seven_day; a value is read as YAML, so
-// [a, b] is a list and 80 a number. An empty base starts from no values.
+// [a, b] is a list and 80 a number. An empty base starts from no values. A file, or a pair whose key is workflows or
+// workflows.<name>, gives each workflow it sets whole; a pair with a longer key changes the workflow given before.
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	merged := koanf.New(".")
 	if len(base) > 0 {
@@ -214,12 +233,29 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 			return nil, fmt.Errorf("values: %w", err)
 		}
 	}
+	replace := func(source string, doc map[string]any) error {
+		names, err := workflowsOf(source, doc)
+		for _, name := range names {
+			merged.Delete("workflows." + name)
+		}
+		return err
+	}
 	for _, path := range files {
-		if err := merged.Load(file.Provider(path), kyaml.Parser()); err != nil {
+		doc, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := kyaml.Parser().Unmarshal(doc)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if err := replace(path, raw); err != nil {
+			return nil, err
+		}
+		if err := merged.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	set := map[string]any{}
 	for _, pair := range pairs {
 		key, text, ok := strings.Cut(pair, "=")
 		if !ok || key == "" {
@@ -229,10 +265,16 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
 			return nil, fmt.Errorf("--set %s: %w", pair, err)
 		}
-		set[key] = value
-	}
-	if err := merged.Load(confmap.Provider(set, "."), nil); err != nil {
-		return nil, err
+		set := map[string]any{key: value}
+		if name, ok := strings.CutPrefix(key, "workflows."); ok && !strings.Contains(name, ".") {
+			set = map[string]any{"workflows": map[string]any{name: value}}
+		}
+		if err := replace("--set "+key, set); err != nil {
+			return nil, err
+		}
+		if err := merged.Load(confmap.Provider(set, "."), nil); err != nil {
+			return nil, err
+		}
 	}
 	return json.Marshal(merged.Raw())
 }
@@ -242,10 +284,8 @@ func (s *Settings) validate() error {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
 	isRole := func(name string) bool { _, ok := s.Roles[name]; return ok }
-	if _, ok := s.Workflows[s.Workflow]; !ok && s.Workflow != "" {
-		add("workflow: %s is not in workflows", s.Workflow)
-	} else if !ok {
-		add("workflow names no workflow")
+	if _, ok := s.Workflows[s.Workflow]; !ok {
+		add("workflow: %q is not in workflows", s.Workflow)
 	}
 	seated := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
@@ -329,6 +369,11 @@ func (s *Settings) validate() error {
 	}
 	sort.Strings(problems)
 	return errors.New("settings:\n  " + strings.Join(problems, "\n  "))
+}
+
+// Machine returns the workflow a task goes through: the one Workflow names.
+func (s *Settings) Machine() *machine.Machine {
+	return s.Workflows[s.Workflow]
 }
 
 // validFor reports whether who is a seated role, the orchestrator or everyone.

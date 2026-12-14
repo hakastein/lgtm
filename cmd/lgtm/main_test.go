@@ -124,8 +124,47 @@ func TestWorkflowDrawsEachWorkflowByName(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, out, "short, task")
 
+	out, err = lgtm(dir, "task", "T-1")
+	require.NoError(t, err, out)
 	out, err = lgtm(dir, "workflow", "short", "--task", "T-1")
 	require.Error(t, err, out)
+	assert.Contains(t, out, "name no workflow with it")
+}
+
+func TestANewTaskStartsAtTheFirstStepOfTheWorkflowNamed(t *testing.T) {
+	dir, lgtm := workspace(t, `workflow: short
+workflows:
+  short:
+    initial: scan
+    states:
+      scan: {meta: {by: orchestrator}, on: {DONE: done}}
+      done: {type: final}
+`)
+
+	out, err := lgtm(dir, "task", "T-1")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "step: scan")
+
+	out, err = lgtm(dir, "workflow", "--task", "T-1")
+	require.NoError(t, err, out)
+	assert.True(t, strings.HasPrefix(out, "## short\n"), out)
+}
+
+func TestWorkflowDrawsTheWorkflowsGivenToTheRun(t *testing.T) {
+	dir, lgtm := workspace(t, "")
+	extra := filepath.Join(t.TempDir(), "extra.yaml")
+	require.NoError(t, os.WriteFile(extra, []byte("workflows:\n  short:\n    initial: scan\n    states:\n      scan: {meta: {by: orchestrator}, on: {DONE: done}}\n      done: {type: final}\n"), 0o644))
+	out, err := lgtm(dir, "check", "-f", extra)
+	require.NoError(t, err, out)
+
+	out, err = lgtm(dir, "workflow")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "## short\n")
+	assert.Contains(t, out, "## task\n")
+
+	out, err = lgtm(dir, "workflow", "short")
+	require.NoError(t, err, out)
+	assert.True(t, strings.HasPrefix(out, "## short\n"), out)
 }
 
 func TestTheOldPipelineKeyIsRefusedFromAFileAndFromSet(t *testing.T) {

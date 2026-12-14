@@ -369,3 +369,60 @@ func TestTheOldPipelineKeyIsRefusedWithWhereItWent(t *testing.T) {
 	require.ErrorContains(t, err, "run: ")
 	assert.ErrorContains(t, err, "workflows.task")
 }
+
+func TestAWorkflowNameWithADotIsRefused(t *testing.T) {
+	configDir, repo := dirs(t)
+	file := filepath.Join(repo, settings.FileName)
+	write(t, file, `
+models: [a]
+workflows:
+  task.states:
+    design: {meta: {roles: [architect]}, on: {DONE: done}}
+`)
+
+	_, err := settings.Load(configDir, repo)
+
+	require.EqualError(t, err, file+": workflows: a workflow name holds no dot: task.states", "no problem in the built-in task workflow")
+
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	write(t, values, "workflows: {\"task.states\": {}}\n")
+
+	_, err = settings.Values(nil, []string{values}, nil)
+
+	require.EqualError(t, err, values+": workflows: a workflow name holds no dot: task.states")
+}
+
+func TestValuesGiveAWorkflowWholeFromTheLastThatSetsIt(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first.yaml"), filepath.Join(dir, "second.yaml")
+	write(t, first, `
+workflows:
+  task:
+    initial: development
+    states:
+      development: {on: {DONE: landed}}
+      landed: {type: final}
+  short:
+    initial: scan
+    states:
+      scan: {on: {DONE: done}}
+      done: {type: final}
+`)
+	write(t, second, `
+workflows:
+  task:
+    initial: plan
+    states:
+      plan: {on: {DONE: done}}
+      done: {type: final}
+`)
+
+	doc, err := settings.Values([]byte(`{"workflows": {"task": {"initial": "design", "states": {"design": {"on": {"DONE": "done"}}, "done": {"type": "final"}}}}}`),
+		[]string{first, second}, []string{"workflows.short={initial: look, states: {look: {on: {DONE: end}}, end: {type: final}}}", "workflows.task.initial=done"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"workflows": {
+		"task": {"initial": "done", "states": {"plan": {"on": {"DONE": "done"}}, "done": {"type": "final"}}},
+		"short": {"initial": "look", "states": {"look": {"on": {"DONE": "end"}}, "end": {"type": "final"}}}
+	}}`, string(doc), "a deeper pair changes the workflow the files gave")
+}

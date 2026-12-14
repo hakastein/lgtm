@@ -55,24 +55,7 @@ func configCmd() *cobra.Command {
 		Short: "Print the merged settings as YAML with the values of the run and of the task, and where each setting comes from",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			main, err := mainRepo()
-			if err != nil {
-				return err
-			}
-			db, err := openDB()
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			run, err := db.Run(main)
-			if err != nil {
-				return err
-			}
-			layers, err := layersOf(db, run, task)
-			if err != nil {
-				return err
-			}
-			s, err := load(layers...)
+			s, err := loadRun(task)
 			if err != nil {
 				return err
 			}
@@ -161,10 +144,10 @@ func workflowCmd() *cobra.Command {
 				if !ok {
 					return fmt.Errorf("task %s has not started", task)
 				}
-				m := r.settings.Workflows[r.settings.Workflow]
+				m := r.settings.Machine()
 				return printWorkflow(out, r.settings.Workflow, m.Mermaid(t.Step, t.Taken(m)))
 			}
-			s, err := load()
+			s, err := loadRun("")
 			if err != nil {
 				return err
 			}
@@ -195,6 +178,28 @@ func workflowCmd() *cobra.Command {
 func printWorkflow(out io.Writer, name, mermaid string) error {
 	_, err := fmt.Fprintf(out, "## %s\n\n```mermaid\n%s```\n", name, mermaid)
 	return err
+}
+
+// loadRun loads the settings with the values stored for the run of the working directory, and for task unless it is empty.
+func loadRun(task string) (*settings.Settings, error) {
+	main, err := mainRepo()
+	if err != nil {
+		return nil, err
+	}
+	db, err := openDB()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	run, err := db.Run(main)
+	if err != nil {
+		return nil, err
+	}
+	layers, err := layersOf(db, run, task)
+	if err != nil {
+		return nil, err
+	}
+	return load(layers...)
 }
 
 func layersOf(db *store.DB, run int64, task string) ([]settings.Layer, error) {
@@ -238,7 +243,7 @@ type taskReport struct {
 }
 
 func printTask(cmd *cobra.Command, id string, task *workflow.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
-	m := s.Workflows[s.Workflow]
+	m := s.Machine()
 	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator}
@@ -324,7 +329,7 @@ func taskCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
-			task := r.state.Task(args[0], r.settings.Workflows[r.settings.Workflow])
+			task := r.state.Task(args[0], r.settings.Machine())
 			if err := r.needGit(args[0], task); err != nil {
 				return err
 			}
@@ -357,7 +362,7 @@ func advanceCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
-			task, err := r.state.Advance(args[0], args[1], r.settings.Workflows[r.settings.Workflow])
+			task, err := r.state.Advance(args[0], args[1], r.settings.Machine())
 			if err != nil {
 				return err
 			}
@@ -447,7 +452,7 @@ func openRun(task string, v values) (*run, error) {
 }
 
 func (r *run) needGit(id string, task *workflow.Task) error {
-	if r.git || !r.settings.Workflows[r.settings.Workflow].Branch(task.Step) {
+	if r.git || !r.settings.Machine().Branch(task.Step) {
 		return nil
 	}
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
@@ -699,7 +704,7 @@ func reportCmd() *cobra.Command {
 				for name := range s.Roles {
 					roles = append(roles, name)
 				}
-				m = s.Workflows[s.Workflow]
+				m = s.Machine()
 			}
 			build := func() (*report.Report, error) {
 				if err := usage.Ingest(db, true); err != nil {

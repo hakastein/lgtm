@@ -95,11 +95,11 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	st := workflow.NewState(nil)
 	clock := t0
 	st.Now = func() time.Time { return clock }
-	st.Task("T-1", s.Workflows[s.Workflow])
+	st.Task("T-1", s.Machine())
 	clock = t0.Add(10 * time.Minute)
-	_, err = st.Advance("T-1", "DONE", s.Workflows[s.Workflow])
+	_, err = st.Advance("T-1", "DONE", s.Machine())
 	require.NoError(t, err)
-	task, err := st.Advance("T-1", "DONE", s.Workflows[s.Workflow])
+	task, err := st.Advance("T-1", "DONE", s.Machine())
 	require.NoError(t, err)
 	require.NoError(t, db.SaveTask(run, "T-1", task))
 
@@ -135,7 +135,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	require.NoError(t, db.Call(run, t0, "task", "T-1", "claude", "orch"))
 	require.NoError(t, usage.Ingest(db, true))
 
-	r, err := report.Build(db, repo, []string{"reviewer-task", "reviewer-tests"}, s.Workflows[s.Workflow], t0.Add(time.Hour))
+	r, err := report.Build(db, repo, []string{"reviewer-task", "reviewer-tests"}, s.Machine(), t0.Add(time.Hour))
 	require.NoError(t, err)
 
 	require.Len(t, r.Sessions, 3)

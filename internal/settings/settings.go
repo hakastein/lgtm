@@ -140,9 +140,6 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if layer.Exists("sources") {
 			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
 		}
-		if layer.Exists("pipeline") {
-			return fmt.Errorf("%s: pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it", source)
-		}
 		if err := mergeWhole(merged, layer, workflows); err != nil {
 			return fmt.Errorf("%s: %w", source, err)
 		}
@@ -182,11 +179,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		}
 	}
 
-	raw := withoutNulls(merged.Raw())
-	if err := exactKeys(raw, reflect.TypeFor[Settings](), ""); err != nil {
-		return nil, fmt.Errorf("settings: %w", err)
-	}
-	data, err := json.Marshal(raw)
+	data, err := json.Marshal(withoutNulls(merged.Raw()))
 	if err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
 	}
@@ -218,9 +211,9 @@ func withoutNulls(m map[string]any) map[string]any {
 	return m
 }
 
-// exactKeys refuses a key of v that names no field of t exactly, at any depth: encoding/json would take a key that
-// differs from a field only in case for that field.
-func exactKeys(v any, t reflect.Type, at string) error {
+// canonical matches keys to fields ignoring case, as v0.5.0 did, so its stored values keep loading. A type in t with
+// its own UnmarshalJSON needs a branch here, as machine.Transitions has.
+func canonical(v any, t reflect.Type, at string) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -229,42 +222,81 @@ func exactKeys(v any, t reflect.Type, at string) error {
 		switch t.Kind() {
 		case reflect.Map:
 			for _, key := range slices.Sorted(maps.Keys(v)) {
-				if err := exactKeys(v[key], t.Elem(), join(at, key)); err != nil {
+				if err := canonical(v[key], t.Elem(), join(at, key)); err != nil {
 					return err
 				}
 			}
 		case reflect.Struct:
+			named := map[string]string{}
 			fields := map[string]reflect.Type{}
-			for i := range t.NumField() {
-				f := t.Field(i)
-				name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-				if name == "" {
-					name = f.Name
-				}
-				fields[name] = f.Type
-			}
 			for _, key := range slices.Sorted(maps.Keys(v)) {
-				field, ok := fields[key]
+				name, field, ok := fieldOf(t, key)
 				if !ok {
 					return fmt.Errorf("unknown field %q", join(at, key))
 				}
-				if err := exactKeys(v[key], field, join(at, key)); err != nil {
+				if other, ok := named[name]; ok {
+					return fmt.Errorf("%s and %s are one key: keep one", join(at, other), join(at, key))
+				}
+				named[name] = key
+				fields[name] = field
+			}
+			for _, name := range slices.Sorted(maps.Keys(named)) {
+				value := v[named[name]]
+				delete(v, named[name])
+				v[name] = value
+				if err := canonical(value, fields[name], join(at, name)); err != nil {
 					return err
 				}
 			}
 		case reflect.Slice:
-			return exactKeys(v, t.Elem(), at)
+			// machine.Transitions reads one object as a list of one.
+			return canonical(v, t.Elem(), at)
+		}
+	case map[any]any:
+		// YAML gives a map with a key that is not a string, such as 1, as map[any]any.
+		keys := slices.SortedFunc(maps.Keys(v), func(a, b any) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+		for _, key := range keys {
+			switch t.Kind() {
+			case reflect.Map:
+				if err := canonical(v[key], t.Elem(), join(at, fmt.Sprint(key))); err != nil {
+					return err
+				}
+			case reflect.Struct:
+				if _, ok := key.(string); !ok {
+					return fmt.Errorf("unknown field %q", join(at, fmt.Sprint(key)))
+				}
+			}
 		}
 	case []any:
 		if t.Kind() == reflect.Slice {
 			for _, e := range v {
-				if err := exactKeys(e, t.Elem(), at); err != nil {
+				if err := canonical(e, t.Elem(), at); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// fieldOf finds the field of struct t a key names: the one spelled as the key, else one that differs only in case.
+func fieldOf(t reflect.Type, key string) (string, reflect.Type, bool) {
+	var name string
+	var field reflect.Type
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if tag == "" {
+			tag = f.Name
+		}
+		if tag == key {
+			return tag, f.Type, true
+		}
+		if field == nil && strings.EqualFold(tag, key) {
+			name, field = tag, f.Type
+		}
+	}
+	return name, field, field != nil
 }
 
 func join(at, key string) string {
@@ -274,9 +306,10 @@ func join(at, key string) string {
 	return at + "." + key
 }
 
-// readLayer reads a layer's settings, raw as YAML gives them, and the names of the workflows it sets. It refuses a
-// workflow name that is not letters and digits starting with a letter, naming the first in order.
 func readLayer(source string, raw map[string]any) (*koanf.Koanf, []string, error) {
+	if err := canonicalKeys(source, raw); err != nil {
+		return nil, nil, err
+	}
 	names, refused := workflowNames(raw["workflows"])
 	if len(refused) > 0 {
 		return nil, nil, fmt.Errorf("%s: workflows: a workflow name is letters and digits, starting with a letter: %s", source, slices.Min(refused))
@@ -287,6 +320,18 @@ func readLayer(source string, raw map[string]any) (*koanf.Koanf, []string, error
 		return nil, nil, fmt.Errorf("%s: %w", source, err)
 	}
 	return layer, names, nil
+}
+
+func canonicalKeys(source string, raw map[string]any) error {
+	for key := range raw {
+		if strings.EqualFold(key, "pipeline") {
+			return fmt.Errorf("%s: pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it", source)
+		}
+	}
+	if err := canonical(raw, reflect.TypeFor[Settings](), ""); err != nil {
+		return fmt.Errorf("%s: %w", source, err)
+	}
+	return nil
 }
 
 // workflowNames sorts the keys of a layer's workflows into valid names, in order, and refused ones. YAML gives a map
@@ -336,7 +381,15 @@ func parse(source string, doc []byte) (map[string]any, error) {
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	merged := koanf.New(".")
 	if len(base) > 0 {
-		if err := merged.Load(rawbytes.Provider(base), kyaml.Parser()); err != nil {
+		raw, err := parse("values", base)
+		if err != nil {
+			return nil, err
+		}
+		layer, _, err := readLayer("values", raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := merged.Merge(layer); err != nil {
 			return nil, fmt.Errorf("values: %w", err)
 		}
 	}
@@ -387,6 +440,10 @@ func set(merged *koanf.Koanf, pair string) error {
 		return fmt.Errorf("--set %s: %w", pair, err)
 	}
 	raw := kmaps.Unflatten(map[string]any{key: value}, ".")
+	if err := canonicalKeys("--set "+key, raw); err != nil {
+		return err
+	}
+	key = keyOf(raw, strings.Count(key, ".")+1)
 	if name, ok := workflowOf(key); ok {
 		if !whole(merged.Get("workflows." + name)) {
 			return notWhole(name)
@@ -403,6 +460,18 @@ func set(merged *koanf.Koanf, pair string) error {
 		return fmt.Errorf("--set %s: %w", key, err)
 	}
 	return nil
+}
+
+// keyOf gives the dotted key of the first depth levels of raw, a key unflattened.
+func keyOf(raw map[string]any, depth int) string {
+	var parts []string
+	for range depth {
+		for part, value := range raw {
+			parts = append(parts, part)
+			raw, _ = value.(map[string]any)
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 // workflowOf gives the workflow a key lies inside, such as task for workflows.task.initial.

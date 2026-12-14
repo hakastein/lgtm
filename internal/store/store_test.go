@@ -166,14 +166,23 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALU
 }
 
 func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) {
+	design := `{"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}`
+	plan := `{"initial": "plan", "states": {"plan": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}`
+	stored := map[string]string{
+		"":    `{"models": ["m"], "pipeline": ` + design + `}`,
+		"T-1": `{"Pipeline": ` + plan + `}`,
+		"T-2": `{"Pipeline": ` + plan + `, "pipeline": ` + design + `}`,
+		"T-3": `{"pipeline": null, "roles": {"architect": {"models": ["a"]}}}`,
+		"T-4": `{"Pipeline": {}}`,
+	}
 	path := filepath.Join(t.TempDir(), "lgtm.db")
 	db, err := store.Open(path)
 	require.NoError(t, err)
 	run, err := db.StartRun("/repo", time.Now())
 	require.NoError(t, err)
-	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["m"], "pipeline": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}}`)))
-	require.NoError(t, db.SetValues(run, "T-1", []byte(`{"pipeline": null}`)))
-	require.NoError(t, db.SetValues(run, "T-2", []byte(`{"Pipeline": {"initial": "plan", "states": {"plan": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}}`)), "v0.5.0 read a key in any case")
+	for task, doc := range stored {
+		require.NoError(t, db.SetValues(run, task, []byte(doc)))
+	}
 	_, err = db.Exec("DELETE FROM goose_db_version WHERE version_id > 3")
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
@@ -181,26 +190,23 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	db, err = store.Open(path)
 	require.NoError(t, err)
 	defer db.Close()
-	runDoc, err := db.Values(run, "")
-	require.NoError(t, err)
-	taskDoc, err := db.Values(run, "T-1")
-	require.NoError(t, err)
-	capitalDoc, err := db.Values(run, "T-2")
-	require.NoError(t, err)
+	docs := map[string][]byte{}
+	for task := range stored {
+		docs[task], err = db.Values(run, task)
+		require.NoError(t, err)
+	}
+
+	assert.JSONEq(t, `{"models": ["m"], "workflows": {"task": `+design+`}}`, string(docs[""]))
+	assert.JSONEq(t, `{"workflows": {"task": `+plan+`}}`, string(docs["T-1"]), "v0.5.0 read a key in any case")
+	assert.JSONEq(t, `{"workflows": {"task": `+design+`}}`, string(docs["T-2"]), "v0.5.0 took the last spelling in byte order")
+	assert.JSONEq(t, `{"roles": {"architect": {"models": ["a"]}}}`, string(docs["T-3"]), "a null pipeline is removed")
+	assert.JSONEq(t, `{}`, string(docs["T-4"]), "an empty pipeline is removed")
 
 	repo := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
-	s, err := settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc})
+	s, err := settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: docs[""]}, settings.Layer{Source: "task T-1", Doc: docs["T-1"]})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"design", "done"}, s.Workflows["task"].Order())
-	assert.Equal(t, []string{"m"}, s.Models)
-
-	_, err = settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc}, settings.Layer{Source: "task T-1", Doc: taskDoc})
-	require.ErrorContains(t, err, `workflow: "task" is not in workflows`, "the task's null removes the workflow")
-
-	s, err = settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc}, settings.Layer{Source: "task T-2", Doc: capitalDoc})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"plan", "done"}, s.Workflows["task"].Order())
+	assert.Equal(t, []string{"plan", "done"}, s.Workflows["task"].Order(), "the doc loads as a layer")
 }
 
 func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {

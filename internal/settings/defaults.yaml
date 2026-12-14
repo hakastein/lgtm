@@ -6,14 +6,16 @@ orchestrator:
 roles:
   architect:
     file: architect.md
-    skills: [ponytail ultra]
+    skills: [ponytail ultra, domain-naming]
   lead:
     file: lead.md
+    skills: [domain-naming]
   security-assessment:
     file: security.md
     assignment: assessment
   developer:
     file: developer.md
+    skills: [domain-naming]
     helpers: [writer]
   reviewer-task:
     file: reviewer.md
@@ -27,8 +29,10 @@ roles:
   architect-check:
     file: architect.md
     assignment: diff check
+    skills: [domain-naming]
   writer:
     file: writer.md
+    skills: [domain-naming]
   qa:
     file: qa.md
 

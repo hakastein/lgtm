@@ -17,6 +17,7 @@ func TestPreflightIsEmptyWhenEverythingIsInPlace(t *testing.T) {
 		write(t, filepath.Join(skills, "lgtm", file), "role")
 	}
 	write(t, filepath.Join(skills, "tdd", "SKILL.md"), "skill")
+	write(t, filepath.Join(skills, "domain-naming", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, "docs", "comments.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
@@ -97,6 +98,7 @@ func TestPreflightChecksStepFile(t *testing.T) {
 	skills := t.TempDir()
 	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
 	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
+	write(t, filepath.Join(skills, "domain-naming", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
 skill-dirs: [`+skills+`]
@@ -124,6 +126,7 @@ func TestPreflightAcceptsSkillWithArguments(t *testing.T) {
 	skills := t.TempDir()
 	write(t, filepath.Join(skills, "lgtm", "developer.md"), "role")
 	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
+	write(t, filepath.Join(skills, "domain-naming", "SKILL.md"), "skill")
 	write(t, filepath.Join(skills, "ponytail", "SKILL.md"), "skill")
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]

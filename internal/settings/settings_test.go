@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/settings"
 )
 
@@ -490,6 +491,31 @@ workflows:
 	}
 }
 
+func TestAWorkflowsRulesAcrossFieldsAreAtItsPath(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [a]
+workflows:
+  short:
+    initial: start
+    states:
+      done: {type: final}
+  loop:
+    initial: scan
+    states:
+      scan:
+        meta: {roles: [architect]}
+        on: {DONE: scan, PASS: done}
+      done: {type: final}
+`)
+
+	_, err := settings.Load(configDir, repo)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "\n  workflows.loop: the loop ")
+	assert.ErrorContains(t, err, "\n  workflows.short.initial: ")
+}
+
 func TestAHarnessIsOneLGTMReads(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
@@ -606,9 +632,8 @@ func TestASetInsideAWorkflowNeedsTheWorkflowWholeInTheSameValues(t *testing.T) {
 }
 
 func TestALimitIsAWholeNumberOfRounds(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [a]
+	workflow := func(max string) string {
+		return `
 workflows:
   task:
     initial: design
@@ -617,14 +642,45 @@ workflows:
         meta: {roles: [architect]}
         on:
           DONE:
-            - {target: design, guard: {type: limit, params: {max: 1.5}}}
+            - {target: design, guard: {type: limit, params: {max: ` + max + `}}}
             - done
       done: {type: final}
-`)
+`
+	}
+	const at = "  workflows.task.states.design.on.DONE.0.guard.params.max: "
+	load := map[string]func(t *testing.T, max string) (*settings.Settings, error){
+		"lgtm.yaml": func(t *testing.T, max string) (*settings.Settings, error) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), "models: [a]\n"+workflow(max))
+			return settings.Load(configDir, repo)
+		},
+		"-f": func(t *testing.T, max string) (*settings.Settings, error) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), "models: [a]\n")
+			file := filepath.Join(t.TempDir(), "values.yaml")
+			write(t, file, workflow(max))
+			doc, err := settings.Values(nil, []string{file}, nil)
+			require.NoError(t, err)
+			return settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: doc})
+		},
+		"--set": func(t *testing.T, max string) (*settings.Settings, error) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), "models: [a]\n")
+			doc, err := settings.Values(nil, nil, []string{"workflows.task={initial: design, states: {design: {meta: {roles: [architect]}, on: {DONE: [{target: design, guard: {type: limit, params: {max: " + max + "}}}, done]}}, done: {type: final}}}"})
+			require.NoError(t, err)
+			return settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: doc})
+		},
+	}
+	for name, load := range load {
+		t.Run(name, func(t *testing.T) {
+			s, err := load(t, "1000000.0")
+			require.NoError(t, err, "a whole number however it is written")
+			assert.Equal(t, machine.Rounds(1000000), s.Workflows["task"].States["design"].On["DONE"][0].Guard.Params.Max)
 
-	_, err := settings.Load(configDir, repo)
-
-	require.ErrorContains(t, err, "  workflows.task.states.design.on.DONE.0.guard.params.max: ")
+			_, err = load(t, "1.5")
+			require.ErrorContains(t, err, at)
+		})
+	}
 }
 
 func TestAHarnessOnARoleWithModelsIsOneProblem(t *testing.T) {

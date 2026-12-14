@@ -203,7 +203,6 @@ func loadRun(task string) (*settings.Settings, error) {
 	return loadIn(db, main, task)
 }
 
-// loadIn loads the settings with the values the run of main stores, and the task's when task names one.
 func loadIn(db *store.DB, main, task string) (*settings.Settings, error) {
 	run, err := db.Run(main)
 	if err != nil {

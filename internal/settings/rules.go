@@ -80,7 +80,7 @@ func machineRules(sl validator.StructLevel) {
 	m := sl.Current().Interface().(machine.Machine)
 	s := sl.Top().Interface().(*Settings)
 	isRole := func(name string) bool { _, ok := s.Roles[name]; return ok }
-	for _, p := range m.Validate("", isRole) {
+	for _, p := range m.Validate(isRole) {
 		sl.ReportError(nil, p.At, p.At, "machine", p.Message)
 	}
 }

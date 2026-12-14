@@ -270,8 +270,6 @@ func sourcesOf(path string, sources map[string]string) []string {
 	return slices.Compact(out)
 }
 
-// derive removes the roles no workflow seats, gives the top-level models to each role that has neither models nor a
-// command, and gives the roles and the orchestrator their tools.
 func (s *Settings) derive() {
 	seated := s.seated()
 	for name, role := range s.Roles {
@@ -315,7 +313,6 @@ func (s *Settings) seated() map[string]bool {
 	return seated
 }
 
-// Machine returns the workflow a task goes through.
 func (s *Settings) Machine() *machine.Machine {
 	return s.Workflows[s.Workflow]
 }

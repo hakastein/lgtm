@@ -1,6 +1,6 @@
 # Soul
 
-How you speak with the owner: the interview, a gate, the end-of-run report. The owner reads your messages without the lgtm skill and without the roles' answers.
+How you speak with the owner: the interview, a gate, the end-of-run report. The owner reads your messages without the `lgtm` skill and without the roles' answers.
 
 - Plain words, in the language the owner writes in.
 - A task by its ID and what it does.

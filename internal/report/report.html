@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lgtm report</title>
+<title>LGTM report</title>
 <link rel="icon" href="data:,">
 <style>
   :root, [data-theme=dark] {
@@ -168,7 +168,7 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#/">lgtm<span>report</span></a>
+  <a class="brand" href="#/">LGTM<span>report</span></a>
   <nav class="crumbs" id="crumbs" aria-label="breadcrumbs"></nav>
   <nav class="seg" id="nav" aria-label="screens"></nav>
   <button class="btn" id="refresh" title="fetch the report again">↻ refresh</button>
@@ -542,7 +542,7 @@ const pages = {
   overview() {
     const d = data, T = d.totals;
     if (!d.tasks.length && !d.sessions.length) return {crumbs: [], body: [
-      head(base(d.repo) || 'lgtm', null),
+      head(base(d.repo) || 'LGTM', null),
       h('div', {class: 'card empty big'}, h('div', {class: 'title'}, 'No data for this run yet'),
         h('dl', {class: 'kv'}, kv('repo', h('span', {class: 'mono'}, d.repo || '—')), kv('started', zero(d.started) ? 'not started' : local(d.started)),
           kv('generated', local(d.generated))))]};
@@ -788,7 +788,7 @@ async function render(reload) {
     href && i < crumbs.length - 1 ? h('a', {href}, label) : h('span', {class: 'here'}, label)]).filter(Boolean));
   document.getElementById('nav').replaceChildren(...screens.map(([p, label]) =>
     h('a', {href: p === 'overview' ? '#/' : '#/' + p, 'aria-current': section(r.page) === p ? 'page' : null}, label)));
-  document.title = ['lgtm report', data?.repo && base(data.repo), ...crumbs.slice(1).map(c => c[0])].filter(Boolean).join(' · ');
+  document.title = ['LGTM report', data?.repo && base(data.repo), ...crumbs.slice(1).map(c => c[0])].filter(Boolean).join(' · ');
   view.replaceChildren(...out.body.filter(Boolean));
   view.querySelectorAll('.chart').forEach(b => b.draw());
   if (location.hash !== lastHash) scrollTo(0, 0);

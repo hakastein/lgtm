@@ -37,7 +37,7 @@ func main() {
 	root := &cobra.Command{
 		Use:           "lgtm",
 		Version:       version,
-		Short:         "Settings of the lgtm pipeline",
+		Short:         "Settings of the LGTM pipeline",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -470,7 +470,7 @@ func hookCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "hook <driver>",
 		Short: "Record a hook event of a harness session from stdin; the harness runs it, always exit 0",
-		Long:  "Drivers: claude, codex, antigravity. A session in a directory without an lgtm run is not recorded.",
+		Long:  "Drivers: claude, codex, antigravity. A session in a directory without an LGTM run is not recorded.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			warning, err := hook(args[0], cmd.InOrStdin())

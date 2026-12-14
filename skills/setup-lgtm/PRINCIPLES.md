@@ -1,4 +1,4 @@
-# Principles of lgtm
+# Principles of LGTM
 
 | Decision | Principle | Basis |
 |---|---|---|
@@ -6,7 +6,7 @@
 | `lgtm check` verifies role files, skills, commands and tools before the start; a failed check stops the run | An agent left without its tool or skill does the work "the way it can" and reports success | author's experience |
 | The orchestrator assigns, accepts and lands; roles write the code | The orchestrator's context is spent on the queue and the owner's decisions | author's experience |
 | How the orchestrator speaks with the owner is a SOUL.md the settings name; the built-in one keeps steps, events and answer words between the orchestrator and the roles. The skill holds what a message carries | The owner decides from the message alone, without reading the skill; voice and language are the owner's own, and SOUL.md is the file agent harnesses keep voice in, apart from operating rules | author's requirement; [OpenClaw SOUL.md](https://docs.openclaw.ai/concepts/soul) |
-| Setup starts from what `lgtm config` finds: a first setup, a new repository or a change | The owner may try lgtm on one repository, set it up for every repository, or change one of the files; each asks for a different setup | author's requirement |
+| Setup starts from what `lgtm config` finds: a first setup, a new repository or a change | The owner may try LGTM on one repository, set it up for every repository, or change one of the files; each asks for a different setup | author's requirement |
 | Setup tells the owner what it will read and write before it reads beyond its own settings, and shows every file and hook before it writes | Setup looks through the owner's machine and changes their harnesses; the owner sees each move and can steer it or cut the search short | author's requirement |
 | Setup proposes a complete pipeline for the repository from the owner's skills, memory, instructions and harnesses, including new roles or skills for rules stuck in memory | Skills and memory hold deliberate rules, tools and model choices; agents easily ignore rules left only in memory unless a role, skill or check enforces them | author's experience |
 | Hooks go into a harness only when the owner accepts them after setup offers them by what they give; `hooks` names those harnesses and `lgtm check` checks only them | A hook runs a command in every session of the harness | author's requirement |

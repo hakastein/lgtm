@@ -175,5 +175,5 @@ func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {
 
 	_, err = store.Open(path)
 
-	assert.ErrorContains(t, err, "update lgtm")
+	assert.ErrorContains(t, err, "update LGTM")
 }

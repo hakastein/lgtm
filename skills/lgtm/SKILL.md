@@ -1,10 +1,10 @@
 ---
 name: lgtm
-description: Runs a queue of tasks through the lgtm roles until each one lands.
+description: Runs a queue of tasks through the LGTM roles until each one lands.
 disable-model-invocation: true
 ---
 
-# The lgtm pipeline
+# The LGTM pipeline
 
 You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix. How you speak with the owner is the file `lgtm check` names as `soul`: read it before your first message to the owner and after context compaction.
 

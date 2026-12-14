@@ -26,4 +26,4 @@
 
 ## Checks
 
-`lgtm.example.yaml` passes `lgtm config`; so does the smallest settings file in `README.md`.
+`make go`. Its tests hold that `lgtm config` accepts `lgtm.example.yaml`, the smallest settings file in `README.md` and the repository's `lgtm.yaml`.

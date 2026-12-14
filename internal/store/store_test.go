@@ -173,6 +173,8 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 		"T-1": `{"pipeline": ` + plan + `}`,
 		"T-3": `{"pipeline": null, "roles": {"architect": {"models": ["a"]}}}`,
 		"T-4": `{"pipeline": {}}`,
+		"T-5": `{"pipeline": "design", "models": ["a"]}`,
+		"T-6": `{"pipeline": ["design"]}`,
 	}
 	path := filepath.Join(t.TempDir(), "lgtm.db")
 	db, err := store.Open(path)
@@ -199,6 +201,8 @@ func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) 
 	assert.JSONEq(t, `{"workflows": {"task": `+plan+`}}`, string(docs["T-1"]))
 	assert.JSONEq(t, `{"roles": {"architect": {"models": ["a"]}}}`, string(docs["T-3"]), "a null pipeline is removed")
 	assert.JSONEq(t, `{}`, string(docs["T-4"]), "an empty pipeline is removed")
+	assert.JSONEq(t, `{"models": ["a"]}`, string(docs["T-5"]), "a pipeline that is a string is removed")
+	assert.JSONEq(t, `{}`, string(docs["T-6"]), "a pipeline that is an array is removed")
 
 	repo := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))

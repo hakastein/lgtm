@@ -66,9 +66,6 @@ func settingsRules(sl validator.StructLevel) {
 		case role.Command == "" && len(role.Models) == 0 && len(s.Models) == 0:
 			report(nil, "roles."+name, "performer")
 		}
-		if role.Harness != "" && role.Command == "" {
-			report(role.Harness, "roles."+name+".harness", "command")
-		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Tools)) {
 		for _, who := range s.Tools[name].For {
@@ -121,7 +118,7 @@ func message(fe validator.FieldError) string {
 		return "has both models and command"
 	case "performer":
 		return "needs models or command, or a top-level models"
-	case "command":
+	case "excluded_without":
 		return "is for a command role; a role with models runs in the orchestrator's harness"
 	case "for":
 		return fmt.Sprintf("%v is not a role, orchestrator or all", fe.Value())
@@ -153,18 +150,18 @@ func (s *Settings) validate() []problem {
 		from := at
 		if fe.Tag() == "required" {
 			// A missing setting is the fault of the layer that gave what holds it.
-			from, _, _ = cutLast(at, ".")
+			from = parent(at)
 		}
 		problems = append(problems, problem{at, message(fe), from})
 	}
 	return problems
 }
 
-func cutLast(s, sep string) (before, after string, found bool) {
-	if i := strings.LastIndex(s, sep); i >= 0 {
-		return s[:i], s[i+len(sep):], true
+func parent(at string) string {
+	if i := strings.LastIndex(at, "."); i >= 0 {
+		return at[:i]
 	}
-	return "", s, false
+	return ""
 }
 
 var (
@@ -203,19 +200,25 @@ func decode(tree map[string]any) (*Settings, []problem, error) {
 		}
 		line, _ := strconv.Atoi(m[1])
 		text := m[2]
-		// A value of the wrong kind of collection is reported at the line where the collection starts, its first key.
-		whole := strings.Contains(text, "!!map") || strings.Contains(text, "!!seq")
+		collection := strings.Contains(text, "!!map") || strings.Contains(text, "!!seq")
 		if unknownField.MatchString(text) {
-			text, whole = "unknown key", false
+			text, collection = "unknown key", false
 		}
-		at, _ := pathAt(&root, line, whole, "")
+		at, _ := pathAt(&root, line, collection, "")
 		problems = append(problems, problem{at, text, at})
 	}
 	return nil, problems, nil
 }
 
-func pathAt(n *yaml.Node, line int, whole bool, at string) (string, bool) {
-	collection := func(n *yaml.Node) bool { return n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode }
+// pathAt returns the path of the setting the decoder placed at line. A wrong collection is placed at the line where it
+// starts, its first entry; anything else at the line of its key, or of itself in a list.
+func pathAt(n *yaml.Node, line int, collection bool, at string) (string, bool) {
+	placed := func(n *yaml.Node) bool {
+		if collection {
+			return n.Line == line && (n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode)
+		}
+		return n.Line == line && n.Kind == yaml.ScalarNode
+	}
 	join := func(key string) string {
 		if at == "" {
 			return key
@@ -225,26 +228,30 @@ func pathAt(n *yaml.Node, line int, whole bool, at string) (string, bool) {
 	switch n.Kind {
 	case yaml.DocumentNode:
 		for _, c := range n.Content {
-			if p, ok := pathAt(c, line, whole, at); ok {
+			if p, ok := pathAt(c, line, collection, at); ok {
 				return p, true
 			}
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			key, value := n.Content[i], n.Content[i+1]
-			if whole && collection(value) && value.Line == line || !whole && key.Line == line {
+			mark := key
+			if collection {
+				mark = value
+			}
+			if placed(mark) {
 				return join(key.Value), true
 			}
-			if p, ok := pathAt(value, line, whole, join(key.Value)); ok {
+			if p, ok := pathAt(value, line, collection, join(key.Value)); ok {
 				return p, true
 			}
 		}
 	case yaml.SequenceNode:
 		for i, e := range n.Content {
-			if whole == collection(e) && e.Line == line && (whole || e.Kind == yaml.ScalarNode) {
+			if placed(e) {
 				return join(strconv.Itoa(i)), true
 			}
-			if p, ok := pathAt(e, line, whole, join(strconv.Itoa(i))); ok {
+			if p, ok := pathAt(e, line, collection, join(strconv.Itoa(i))); ok {
 				return p, true
 			}
 		}

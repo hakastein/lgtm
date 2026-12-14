@@ -128,51 +128,61 @@ func workflowCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
-			if cmd.Flags().Changed("task") {
-				if len(args) > 0 {
-					return fmt.Errorf("--task draws the workflow of the task: name no workflow with it")
-				}
-				if task == "" {
-					return fmt.Errorf("--task needs a task ID")
-				}
-				r, err := openRun(task, values{})
-				if err != nil {
-					return err
-				}
-				defer r.db.Close()
-				t, ok := r.state.Tasks[task]
-				if !ok {
-					return fmt.Errorf("task %s has not started", task)
-				}
-				m := r.settings.Machine()
-				return printWorkflow(out, r.settings.Workflow, m.Mermaid(t.Step, t.Taken(m)))
+			if !cmd.Flags().Changed("task") {
+				return printWorkflows(out, args)
 			}
-			s, err := loadRun("")
-			if err != nil {
-				return err
-			}
-			names := slices.Sorted(maps.Keys(s.Workflows))
 			if len(args) > 0 {
-				if _, ok := s.Workflows[args[0]]; !ok {
-					return fmt.Errorf("%s is not a workflow of the settings: %s", args[0], strings.Join(names, ", "))
-				}
-				names = args
+				return fmt.Errorf("--task draws the workflow of the task: name no workflow with it")
 			}
-			for i, name := range names {
-				if i > 0 {
-					if _, err := fmt.Fprintln(out); err != nil {
-						return err
-					}
-				}
-				if err := printWorkflow(out, name, s.Workflows[name].Mermaid("", nil)); err != nil {
-					return err
-				}
+			if task == "" {
+				return fmt.Errorf("--task needs a task ID")
 			}
-			return nil
+			return printTaskWorkflow(out, task)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "the workflow of this task, with its step and counts")
 	return c
+}
+
+// printWorkflows prints every workflow of the run's settings in name order, or the one named.
+func printWorkflows(out io.Writer, named []string) error {
+	s, err := loadRun("")
+	if err != nil {
+		return err
+	}
+	names := slices.Sorted(maps.Keys(s.Workflows))
+	if len(named) > 0 {
+		if _, ok := s.Workflows[named[0]]; !ok {
+			return fmt.Errorf("%s is not a workflow of the settings: %s", named[0], strings.Join(names, ", "))
+		}
+		names = named
+	}
+	for i, name := range names {
+		if i > 0 {
+			if _, err := fmt.Fprintln(out); err != nil {
+				return err
+			}
+		}
+		if err := printWorkflow(out, name, s.Workflows[name].Mermaid("", nil)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// printTaskWorkflow prints the workflow of a started task with its step and the limited transitions it took.
+func printTaskWorkflow(out io.Writer, task string) error {
+	r, err := openRun(task, values{})
+	if err != nil {
+		return err
+	}
+	defer r.db.Close()
+	t, ok := r.state.Tasks[task]
+	if !ok {
+		return fmt.Errorf("task %s has not started", task)
+	}
+	m := r.settings.Machine()
+	return printWorkflow(out, r.settings.Workflow, m.Mermaid(t.Step, t.Taken(m)))
 }
 
 func printWorkflow(out io.Writer, name, mermaid string) error {

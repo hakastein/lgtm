@@ -79,7 +79,7 @@ type Role struct {
 	Command    string   `yaml:"command,omitempty"`
 	// Harness is the harness a command role runs in, by its driver name; its subscription is the one the role
 	// spends. A role with Models runs in the orchestrator's harness and leaves it empty.
-	Harness string   `yaml:"harness,omitempty" validate:"omitempty,harness"`
+	Harness string   `yaml:"harness,omitempty" validate:"omitempty,excluded_without=Command,harness"`
 	Skills  []string `yaml:"skills,omitempty"`
 	// Helpers are roles this role hands parts of its work to while it works.
 	Helpers []string `yaml:"helpers,omitempty"`
@@ -123,28 +123,10 @@ func Paths(configDir, repo string) []string {
 // problem as <path>: <message>.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	tree := koanf.New(".")
-	if _, _, err := merge(tree, "defaults", defaults); err != nil {
+	if err := merge(tree, nil, "defaults", defaults); err != nil {
 		return nil, err
 	}
 	sources := map[string]string{}
-	add := func(source string, doc []byte) error {
-		layer, workflows, err := merge(tree, source, doc)
-		if err != nil {
-			return err
-		}
-		for _, name := range workflows {
-			at := "workflows." + name
-			for key := range sources {
-				if key == at || strings.HasPrefix(key, at+".") {
-					delete(sources, key)
-				}
-			}
-		}
-		for _, key := range layer.Keys() {
-			sources[key] = source
-		}
-		return nil
-	}
 	found := false
 	for _, path := range Paths(configDir, repo) {
 		doc, err := os.ReadFile(path)
@@ -155,7 +137,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 			return nil, err
 		}
 		found = true
-		if err := add(path, doc); err != nil {
+		if err := merge(tree, sources, path, doc); err != nil {
 			return nil, err
 		}
 	}
@@ -163,7 +145,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
 	}
 	for _, l := range layers {
-		if err := add(l.Source, l.Doc); err != nil {
+		if err := merge(tree, sources, l.Source, l.Doc); err != nil {
 			return nil, err
 		}
 	}
@@ -185,20 +167,31 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	return s, nil
 }
 
-// Each workflow the layer sets replaces the one of its name in tree whole.
-func merge(tree *koanf.Koanf, source string, doc []byte) (*koanf.Koanf, []string, error) {
+// merge merges the settings of doc into tree, each workflow doc sets replacing the one of its name whole. A non-nil
+// sources takes source as the layer of each key doc sets.
+func merge(tree *koanf.Koanf, sources map[string]string, source string, doc []byte) error {
 	layer := koanf.New(".")
 	if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", source, err)
+		return fmt.Errorf("%s: %w", source, err)
 	}
-	workflows := layer.MapKeys("workflows")
-	for _, name := range workflows {
-		tree.Delete("workflows." + name)
+	for _, name := range layer.MapKeys("workflows") {
+		at := "workflows." + name
+		tree.Delete(at)
+		for key := range sources {
+			if key == at || strings.HasPrefix(key, at+".") {
+				delete(sources, key)
+			}
+		}
 	}
 	if err := tree.Merge(layer); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", source, err)
+		return fmt.Errorf("%s: %w", source, err)
 	}
-	return layer, workflows, nil
+	if sources != nil {
+		for _, key := range layer.Keys() {
+			sources[key] = source
+		}
+	}
+	return nil
 }
 
 // A null in a layer removes the key from the layers before it.
@@ -221,7 +214,7 @@ func withoutNulls(m map[string]any) map[string]any {
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	tree := koanf.New(".")
 	if len(base) > 0 {
-		if _, _, err := merge(tree, "values", base); err != nil {
+		if err := merge(tree, nil, "values", base); err != nil {
 			return nil, err
 		}
 	}
@@ -230,7 +223,7 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, _, err := merge(tree, path, doc); err != nil {
+		if err := merge(tree, nil, path, doc); err != nil {
 			return nil, err
 		}
 	}
@@ -277,7 +270,8 @@ func sourcesOf(path string, sources map[string]string) []string {
 	return slices.Compact(out)
 }
 
-// derive removes from s.Roles the roles no workflow seats.
+// derive removes the roles no workflow seats, gives the top-level models to each role that has neither models nor a
+// command, and gives the roles and the orchestrator their tools.
 func (s *Settings) derive() {
 	seated := s.seated()
 	for name, role := range s.Roles {
@@ -336,6 +330,8 @@ func (s *Settings) ToolNames() []string {
 	return names
 }
 
+// giveRolesTheirTools gives each tool, and its skill, to whom its For names; "all" names the orchestrator and every
+// role without a command, and a command role takes no skill.
 func (s *Settings) giveRolesTheirTools() {
 	for _, toolName := range s.ToolNames() {
 		tool := s.Tools[toolName]

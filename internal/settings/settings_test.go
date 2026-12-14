@@ -3,6 +3,7 @@ package settings_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -602,4 +603,37 @@ func TestASetInsideAWorkflowNeedsTheWorkflowWholeInTheSameValues(t *testing.T) {
 	s, err := settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: doc})
 	require.NoError(t, err)
 	assert.Equal(t, "orchestrator", s.Workflows["task"].States["design"].Meta.By)
+}
+
+func TestALimitIsAWholeNumberOfRounds(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [a]
+workflows:
+  task:
+    initial: design
+    states:
+      design:
+        meta: {roles: [architect]}
+        on:
+          DONE:
+            - {target: design, guard: {type: limit, params: {max: 1.5}}}
+            - done
+      done: {type: final}
+`)
+
+	_, err := settings.Load(configDir, repo)
+
+	require.ErrorContains(t, err, "  workflows.task.states.design.on.DONE.0.guard.params.max: ")
+}
+
+func TestAHarnessOnARoleWithModelsIsOneProblem(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [a]\nroles: {architect: {models: [b], harness: zzz}}\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	require.Error(t, err)
+	assert.Equal(t, 1, strings.Count(err.Error(), "\n  "), err.Error())
+	assert.ErrorContains(t, err, "  roles.architect.harness: ")
 }

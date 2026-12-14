@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -238,4 +239,60 @@ func TestRefusedValuesAreNotStored(t *testing.T) {
 	out, err = lgtm(dir, "config", "--task", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "workflow: task")
+}
+
+func TestResetValuesDropsTheValuesOfTheRun(t *testing.T) {
+	dir, lgtm := workspace(t, `workflows:
+  short:
+    initial: scan
+    states:
+      scan: {meta: {by: orchestrator}, on: {DONE: done}}
+      done: {type: final}
+`)
+	out, err := lgtm(dir, "check", "--set", "workflow=short")
+	require.NoError(t, err, out)
+	out, err = lgtm(dir, "config")
+	require.NoError(t, err, out)
+	require.Contains(t, out, "workflow: short\n")
+
+	out, err = lgtm(dir, "check", "--reset-values")
+	require.NoError(t, err, out)
+
+	out, err = lgtm(dir, "config")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "workflow: task\n")
+	assert.NotContains(t, out, "workflow: run")
+}
+
+func TestConfigAcceptsTheSettingsFilesOfTheRepository(t *testing.T) {
+	read := func(path string) string {
+		doc, err := os.ReadFile(filepath.Join("..", "..", path))
+		require.NoError(t, err)
+		return string(doc)
+	}
+	smallest := regexp.MustCompile("(?s)The smallest settings file that starts a run:\n\n```yaml\n(.*?)```").FindStringSubmatch(read("README.md"))
+	require.NotNil(t, smallest, "the smallest settings file in README.md")
+	for name, files := range map[string]struct{ repo, local string }{
+		"lgtm.example.yaml":              {repo: read("skills/setup-lgtm/lgtm.example.yaml")},
+		"the smallest file in README.md": {repo: smallest[1]},
+		"the repository's lgtm.yaml": {
+			repo:  read("lgtm.yaml"),
+			local: "models: [m]\nroles: {reviewer-texts: {file: texts.md}, llamer: {command: llamer, harness: claude}}\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config, repo := t.TempDir(), t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(repo, "lgtm.yaml"), []byte(files.repo), 0o644))
+			if files.local != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(repo, "lgtm.local.yaml"), []byte(files.local), 0o644))
+			}
+			cmd := exec.Command(lgtm, "config")
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+config, "APPDATA="+config, "XDG_DATA_HOME="+t.TempDir())
+
+			out, err := cmd.CombinedOutput()
+
+			assert.NoError(t, err, string(out))
+		})
+	}
 }

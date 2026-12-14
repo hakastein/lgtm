@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"gonum.org/v1/gonum/graph"
 	"gonum.org/v1/gonum/graph/simple"
 	"gonum.org/v1/gonum/graph/topo"
@@ -63,7 +64,18 @@ type Guard struct {
 }
 
 type Params struct {
-	Max int `yaml:"max" validate:"min=1"`
+	Max Rounds `yaml:"max" validate:"min=1"`
+}
+
+// Rounds is how many times a task may take a transition.
+type Rounds int
+
+// UnmarshalYAML refuses a fraction with a *yaml.TypeError at its line.
+func (r *Rounds) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!float" {
+		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: must be a whole number, not %s", n.Line, n.Value)}}
+	}
+	return n.Decode((*int)(r))
 }
 
 // UnmarshalYAML reads the forms XState gives the transitions of an event: a transition, or a list of them. It takes
@@ -230,7 +242,7 @@ func (m *Machine) Limit(e Edge) int {
 	s, _ := m.State(e.From)
 	for _, t := range s.On[e.Event] {
 		if t.Target == e.To && t.Guard != nil {
-			return t.Guard.Params.Max
+			return int(t.Guard.Params.Max)
 		}
 	}
 	return 0
@@ -253,7 +265,7 @@ func (m *Machine) Next(step, event string, taken map[Edge]int) (string, error) {
 	for range len(ix.all) + 1 {
 		var next string
 		for _, t := range ix.all[from].On[event] {
-			if t.Guard == nil || taken[Edge{from, event, t.Target}] < t.Guard.Params.Max {
+			if t.Guard == nil || taken[Edge{from, event, t.Target}] < int(t.Guard.Params.Max) {
 				next = t.Target
 				break
 			}

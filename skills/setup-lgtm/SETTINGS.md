@@ -10,14 +10,14 @@
 
 The settings are one set of keys, filled from these layers, each over the ones before it: the built-in roles and workflows, the three files, then the settings given to `lgtm check` for the run, then those given to `lgtm task <ID>` for the task. Maps merge key by key, a list or a value replaces, `null` removes a key. Workflows are the exception: the last layer that sets a workflow gives it whole, so a repository's workflow does not build on the personal one; `workflows.<name>: null` removes it.
 
-`lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order; a longer key such as `workflows.task.initial` changes the workflow given before.
+`lgtm check` and `lgtm task <ID>` take settings like the files hold: `-f <file>` a settings file, `--set <key>=<value>` one key as a dotted path with a YAML value, both repeatable and applied in order. A longer key such as `workflows.task.initial` patches only a workflow the same values, the run's or the task's, already hold whole; to change a built-in workflow or one from a file, give it whole with `-f` first.
 
 ```
 lgtm check --set 'roles.architect.models=[opus high]'
 lgtm task T-1 --set limits.claude.seven_day=80 -f fast-lane.yaml
 ```
 
-Settings given this way stay with the run or the task: every later `lgtm` call and hook uses them, a later `--set` of the same key replaces it, and `--reset-values` drops them.
+Settings given this way stay with the run or the task: every later `lgtm` call and hook uses them, a later `--set` of a key replaces the value at that key whole, and `--reset-values` drops them.
 
 - `lgtm config [--task <ID>]` prints the merged settings, or what is wrong with them. `sources` names, for every setting that is not built in, the file, `run` or `task <ID>` that set it.
 - `lgtm check` tells whether the run can start and exits 1 on a failed check: every role's file and skills and the orchestrator's soul are found, every command role's program is on `PATH`, every tool's `check` passes, the `prices` list loads, every harness in `hooks` sends `lgtm hook` events whose session journals give requests, and every window `limits` names is read from its harness. It names the run's directory and the orchestrator's soul.

@@ -123,11 +123,11 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	}
 	sources := map[string]string{}
 	add := func(source string, doc []byte) error {
-		raw, err := parse(source, doc)
+		raw, err := kyaml.Parser().Unmarshal(doc)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", source, err)
 		}
-		layer, workflows, err := mergeLayer(merged, source, raw)
+		layer, workflows, err := readLayer(source, raw)
 		if err != nil {
 			return err
 		}
@@ -136,6 +136,9 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		}
 		if layer.Exists("pipeline") {
 			return fmt.Errorf("%s: pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it", source)
+		}
+		if err := mergeWhole(merged, layer, workflows); err != nil {
+			return fmt.Errorf("%s: %w", source, err)
 		}
 		for _, name := range workflows {
 			at := "workflows." + name
@@ -205,18 +208,17 @@ func withoutNulls(m map[string]any) map[string]any {
 	return m
 }
 
-func parse(source string, doc []byte) (map[string]any, error) {
-	raw, err := kyaml.Parser().Unmarshal(doc)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", source, err)
+// readLayer turns the keys of a layer's document into strings, as koanf needs them, and returns the document as a
+// koanf layer with the names of the workflows it sets. A workflow name is one segment of a dotted path, so it refuses
+// a name with a dot, and two keys that turn into one name, such as 0x1 and "1".
+func readLayer(source string, raw map[string]any) (*koanf.Koanf, []string, error) {
+	if keys, ok := raw["workflows"].(map[any]any); ok {
+		if a, b, ok := sameName(keys); ok {
+			return nil, nil, fmt.Errorf("%s: workflows: %s and %s are one workflow name: keep one", source, a, b)
+		}
 	}
-	return raw, nil
-}
-
-func mergeLayer(merged *koanf.Koanf, source string, raw map[string]any) (*koanf.Koanf, []string, error) {
-	// YAML gives a map with a key such as 1 as map[any]any.
 	kmaps.IntfaceKeysToStrings(raw)
-	// koanf splits keys at dots, so the workflow names are read from raw, not from koanf.
+	// koanf splits keys at dots, so the names are read from the document.
 	workflows, _ := raw["workflows"].(map[string]any)
 	names := slices.Sorted(maps.Keys(workflows))
 	for _, name := range names {
@@ -228,17 +230,40 @@ func mergeLayer(merged *koanf.Koanf, source string, raw map[string]any) (*koanf.
 	if err := layer.Load(confmap.Provider(raw, ""), nil); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", source, err)
 	}
-	for _, name := range names {
-		merged.Delete("workflows." + name)
-	}
-	return layer, names, merged.Merge(layer)
+	return layer, names, nil
 }
 
-// Values merges, over the values in base, the settings files and the key=value pairs, in that order, and returns the
-// result as JSON. A key is a dotted path of the settings, such as limits.claude.seven_day; a value is read as YAML, so
-// [a, b] is a list and 80 a number; a later pair of the same key replaces it. An empty base starts from no values. A
-// file, or a pair whose key is workflows or workflows.<name>, gives each workflow it sets whole; a pair with a longer
-// key changes the workflow given before.
+// sameName returns, as YAML writes them, two keys of m that turn into one string.
+func sameName(m map[any]any) (string, string, bool) {
+	byName := map[string][]string{}
+	for key := range m {
+		text, _ := yaml.Marshal(key)
+		name := fmt.Sprintf("%v", key)
+		byName[name] = append(byName[name], strings.TrimSpace(string(text)))
+	}
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if keys := byName[name]; len(keys) > 1 {
+			slices.Sort(keys)
+			return keys[0], keys[1], true
+		}
+	}
+	return "", "", false
+}
+
+// mergeWhole merges a layer into merged and gives each workflow the layer sets whole: a workflow is one machine, so
+// the layer's replaces the one before rather than adding to it.
+func mergeWhole(merged, layer *koanf.Koanf, workflows []string) error {
+	for _, name := range workflows {
+		merged.Delete("workflows." + name)
+	}
+	return merged.Merge(layer)
+}
+
+// Values merges, over the values in base, the settings files and then the key=value pairs, and returns the result as
+// JSON. An empty base starts from no values. A key is a dotted path of the settings, such as limits.claude.seven_day; a
+// value is read as YAML, so [a, b] is a list and 80 a number. A pair replaces the value at its key whole, the one in base
+// too. A file or a pair gives each workflow it sets whole; a pair inside a workflow patches it, so Values refuses a
+// result that holds a workflow without initial or states.
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	merged := koanf.New(".")
 	if len(base) > 0 {
@@ -251,46 +276,74 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		raw, err := parse(path, doc)
+		raw, err := kyaml.Parser().Unmarshal(doc)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		layer, workflows, err := readLayer(path, raw)
 		if err != nil {
 			return nil, err
 		}
-		if _, _, err := mergeLayer(merged, path, raw); err != nil {
-			return nil, err
+		if err := mergeWhole(merged, layer, workflows); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	type set struct {
-		key   string
-		value any
-	}
-	var sets []set
 	for _, pair := range pairs {
-		key, text, ok := strings.Cut(pair, "=")
-		if !ok || key == "" {
-			return nil, fmt.Errorf("--set %s: want key=value", pair)
-		}
-		var value any
-		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
-			return nil, fmt.Errorf("--set %s: %w", pair, err)
-		}
-		sets = append(sets, set{key, value})
-	}
-	for i, s := range sets {
-		if slices.ContainsFunc(sets[i+1:], func(later set) bool { return later.key == s.key }) {
-			continue
-		}
-		raw := kmaps.Unflatten(map[string]any{s.key: s.value}, ".")
-		var err error
-		if name, ok := strings.CutPrefix(s.key, "workflows."); ok && strings.Contains(name, ".") {
-			err = merged.Load(confmap.Provider(raw, ""), nil)
-		} else {
-			_, _, err = mergeLayer(merged, "--set "+s.key, raw)
-		}
-		if err != nil {
+		if err := set(merged, pair); err != nil {
 			return nil, err
 		}
+	}
+	if err := everyWorkflowWhole(merged); err != nil {
+		return nil, err
 	}
 	return json.Marshal(merged.Raw())
+}
+
+// set replaces the value at the key of a key=value pair whole.
+func set(merged *koanf.Koanf, pair string) error {
+	key, text, ok := strings.Cut(pair, "=")
+	if !ok || key == "" {
+		return fmt.Errorf("--set %s: want key=value", pair)
+	}
+	var value any
+	if err := yaml.Unmarshal([]byte(text), &value); err != nil {
+		return fmt.Errorf("--set %s: %w", pair, err)
+	}
+	raw := kmaps.Unflatten(map[string]any{key: value}, ".")
+	merged.Delete(key)
+	if insideWorkflow(key) {
+		return merged.Load(confmap.Provider(raw, ""), nil)
+	}
+	source := "--set " + key
+	layer, workflows, err := readLayer(source, raw)
+	if err != nil {
+		return err
+	}
+	if err := mergeWhole(merged, layer, workflows); err != nil {
+		return fmt.Errorf("%s: %w", source, err)
+	}
+	return nil
+}
+
+// insideWorkflow reports whether key lies inside one workflow, such as workflows.task.initial.
+func insideWorkflow(key string) bool {
+	name, ok := strings.CutPrefix(key, "workflows.")
+	return ok && strings.Contains(name, ".")
+}
+
+// everyWorkflowWhole refuses values that hold a workflow without initial or states: a pair inside a workflow patches
+// only a workflow the same values hold whole, never one from another layer.
+func everyWorkflowWhole(values *koanf.Koanf) error {
+	workflows, _ := values.Get("workflows").(map[string]any)
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(workflows)) {
+		w, isMap := workflows[name].(map[string]any)
+		if workflows[name] == nil || isMap && w["initial"] != nil && w["states"] != nil {
+			continue
+		}
+		errs = append(errs, fmt.Errorf("workflows.%s: a workflow is given whole: give it with -f, or set it whole in this run's or task's values first", name))
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Settings) validate() error {

@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,4 +189,33 @@ func TestWorkflowRefusesANameWithAnEmptyTask(t *testing.T) {
 
 	require.Error(t, err, out)
 	assert.Contains(t, out, "name no workflow with it")
+}
+
+func TestWorkflowRefusesAnEmptyTask(t *testing.T) {
+	dir, lgtm := workspace(t, "")
+
+	out, err := lgtm(dir, "workflow", "--task=")
+
+	require.Error(t, err, out)
+	assert.NotContains(t, out, "has not started")
+}
+
+func TestTheReportReadsTasksByTheWorkflowOfTheRun(t *testing.T) {
+	dir, lgtm := workspace(t, `workflows:
+  short:
+    initial: scan
+    states:
+      scan: {meta: {by: orchestrator}, on: {DONE: done}}
+      done: {type: final}
+`)
+	out, err := lgtm(dir, "check", "--set", "workflow=short")
+	require.NoError(t, err, out)
+
+	out, err = lgtm(dir, "report", "--json")
+	require.NoError(t, err, out)
+	var r struct {
+		StepOrder []string `json:"stepOrder"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &r), out)
+	assert.Equal(t, []string{"scan", "done"}, r.StepOrder)
 }

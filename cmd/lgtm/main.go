@@ -135,6 +135,9 @@ func workflowCmd() *cobra.Command {
 				if len(args) > 0 {
 					return fmt.Errorf("--task draws the workflow of the task: name no workflow with it")
 				}
+				if task == "" {
+					return fmt.Errorf("--task needs a task ID")
+				}
 				r, err := openRun(task, values{})
 				if err != nil {
 					return err
@@ -697,9 +700,17 @@ func reportCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
+			run, err := db.Run(main)
+			if err != nil {
+				return err
+			}
+			layers, err := layersOf(db, run, "")
+			if err != nil {
+				return err
+			}
 			var roles []string
 			var m *machine.Machine
-			if s, err := load(); err == nil {
+			if s, err := load(layers...); err == nil {
 				for name := range s.Roles {
 					roles = append(roles, name)
 				}

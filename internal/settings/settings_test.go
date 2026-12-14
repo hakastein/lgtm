@@ -454,15 +454,22 @@ workflows:
 }
 
 func TestALaterSetOfTheSameKeyReplacesIt(t *testing.T) {
-	doc, err := settings.Values([]byte(`{"roles": {"architect": {"file": "a.md"}}}`), nil,
-		[]string{"roles.architect={skills: [extra]}", "roles.architect={models: [m]}"})
-
+	doc, err := settings.Values(nil, nil, []string{"roles.architect={skills: [extra]}", "roles.architect={models: [m]}"})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"roles": {"architect": {"file": "a.md", "models": ["m"]}}}`, string(doc))
+	assert.JSONEq(t, `{"roles": {"architect": {"models": ["m"]}}}`, string(doc), "within one call")
+
+	first, err := settings.Values(nil, nil, []string{"roles.architect={skills: [extra]}"})
+	require.NoError(t, err)
+	second, err := settings.Values(first, nil, []string{"roles.architect={models: [m]}"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"roles": {"architect": {"models": ["m"]}}}`, string(second), "over the values of an earlier call")
 }
 
 func TestValuesKeepTheNullThatRemovesAWorkflow(t *testing.T) {
-	base := []byte(`{"workflows": {"short": {"initial": "scan"}, "long": {"initial": "scan"}}}`)
+	base := []byte(`{"workflows": {
+		"short": {"initial": "scan", "states": {"scan": {"type": "final"}}},
+		"long": {"initial": "scan", "states": {"scan": {"type": "final"}}}
+	}}`)
 	file := filepath.Join(t.TempDir(), "values.yaml")
 	write(t, file, "workflows: {short: null}\n")
 
@@ -471,8 +478,38 @@ func TestValuesKeepTheNullThatRemovesAWorkflow(t *testing.T) {
 	fromSet, err := settings.Values(base, nil, []string{"workflows.long=null"})
 	require.NoError(t, err)
 
-	assert.JSONEq(t, `{"workflows": {"short": null, "long": {"initial": "scan"}}}`, string(fromFile))
-	assert.JSONEq(t, `{"workflows": {"short": {"initial": "scan"}, "long": null}}`, string(fromSet))
+	assert.JSONEq(t, `{"workflows": {"short": null, "long": {"initial": "scan", "states": {"scan": {"type": "final"}}}}}`, string(fromFile))
+	assert.JSONEq(t, `{"workflows": {"short": {"initial": "scan", "states": {"scan": {"type": "final"}}}, "long": null}}`, string(fromSet))
+}
+
+func TestASetInsideAWorkflowPatchesOnlyOneTheSameValuesHoldWhole(t *testing.T) {
+	_, err := settings.Values(nil, nil, []string{"workflows.task.initial=plan"})
+	require.ErrorContains(t, err, "workflows.task: a workflow is given whole")
+
+	base := []byte(`{"workflows": {"task": {"initial": "design", "states": {"design": {"on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`)
+	doc, err := settings.Values(base, nil, []string{"workflows.task.initial=plan"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"workflows": {"task": {"initial": "plan", "states": {"design": {"on": {"DONE": "plan"}}, "plan": {"type": "final"}}}}}`, string(doc))
+}
+
+func TestTwoKeysThatTurnIntoOneWorkflowNameAreRefused(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+workflows:
+  0x1:
+    initial: done
+    states: {done: {type: final}}
+  "1": null
+`)
+
+	_, err := settings.Load(configDir, repo)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"1" and 1`)
+
+	_, err = settings.Values(nil, nil, []string{`workflows={0x1: {initial: done, states: {done: {type: final}}}, "1": null}`})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"1" and 1`)
 }
 
 func TestSetRefusesAWorkflowNameWithADot(t *testing.T) {

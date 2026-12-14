@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// pipelineSkill is the skill whose directory holds the built-in role files.
-const pipelineSkill = "lgtm"
+// lgtmSkill is the skill whose directory holds the built-in role files.
+const lgtmSkill = "lgtm"
 
-// Preflight lists the requirements of the pipeline that are not met: role files,
+// Preflight lists the requirements of a run that are not met: role files,
 // skills and the programs of command roles. Tool checks are run separately.
 func (s *Settings) Preflight(repo string) []string {
 	var failures []string
@@ -39,7 +39,7 @@ func (s *Settings) Preflight(repo string) []string {
 			}
 		}
 		if _, ok := s.File(repo, role.File); role.File != "" && !ok {
-			add("roles.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", name, role.File, pipelineSkill)
+			add("roles.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", name, role.File, lgtmSkill)
 		}
 		if role.File == "" && role.Command == "" && role.Assignment == "" && len(role.Skills) == 0 {
 			add("roles.%s has nothing to work from: give it a file, an assignment or skills", name)
@@ -51,7 +51,7 @@ func (s *Settings) Preflight(repo string) []string {
 		}
 	}
 	if _, ok := s.File(repo, s.Orchestrator.Soul); s.Orchestrator.Soul != "" && !ok {
-		add("orchestrator: soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Orchestrator.Soul, pipelineSkill)
+		add("orchestrator: soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Orchestrator.Soul, lgtmSkill)
 	}
 	for _, skill := range s.Orchestrator.Skills {
 		if !inSkillDirs(filepath.Join(skill, "SKILL.md")) {
@@ -67,7 +67,7 @@ func (s *Settings) Preflight(repo string) []string {
 	return failures
 }
 
-// File finds a file the settings name: an absolute or ~ path, a path in the repository, or a file of the pipeline
+// File finds a file the settings name: an absolute or ~ path, a path in the repository, or a file of the lgtm
 // skill in a skill directory. It returns the path found, or file itself and false.
 func (s *Settings) File(repo, file string) (string, bool) {
 	if path := ExpandHome(file); filepath.IsAbs(path) {
@@ -76,7 +76,7 @@ func (s *Settings) File(repo, file string) (string, bool) {
 	if path := filepath.Join(repo, file); isFile(path) {
 		return path, true
 	}
-	if path, ok := s.inSkillDirs(repo, filepath.Join(pipelineSkill, file)); ok {
+	if path, ok := s.inSkillDirs(repo, filepath.Join(lgtmSkill, file)); ok {
 		return path, true
 	}
 	return file, false

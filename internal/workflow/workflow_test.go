@@ -1,4 +1,4 @@
-package pipeline_test
+package workflow_test
 
 import (
 	"os"
@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/hakastein/lgtm/internal/machine"
-	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/settings"
+	"github.com/hakastein/lgtm/internal/workflow"
 )
 
 func builtin(t *testing.T) *machine.Machine {
@@ -20,10 +20,10 @@ func builtin(t *testing.T) *machine.Machine {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
 	s, err := settings.Load(t.TempDir(), repo)
 	require.NoError(t, err)
-	return &s.Pipeline
+	return s.Workflows[s.Workflow]
 }
 
-func walk(t *testing.T, st *pipeline.State, m *machine.Machine, events ...string) *pipeline.Task {
+func walk(t *testing.T, st *workflow.State, m *machine.Machine, events ...string) *workflow.Task {
 	t.Helper()
 	task := st.Task("T-1", m)
 	for _, event := range events {
@@ -36,8 +36,8 @@ func walk(t *testing.T, st *pipeline.State, m *machine.Machine, events ...string
 
 var toReview = []string{"DONE", "DONE", "APPROVED", "DONE"}
 
-func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+func TestATaskWalksTheBuiltInWorkflowToDone(t *testing.T) {
+	st, m := workflow.NewState(nil), builtin(t)
 
 	assert.Equal(t, "design", st.Task("T-1", m).Step)
 	for _, step := range []struct{ event, want string }{
@@ -53,7 +53,7 @@ func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
 }
 
 func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := workflow.NewState(nil), builtin(t)
 	back := machine.Edge{From: "review", Event: "NEEDS_FIX", To: "development"}
 
 	walk(t, st, m, toReview...)
@@ -76,7 +76,7 @@ func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *t
 }
 
 func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := workflow.NewState(nil), builtin(t)
 
 	task := walk(t, st, m, "DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT")
 	assert.Equal(t, "review-gate", task.Step)
@@ -85,7 +85,7 @@ func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
 }
 
 func TestAFailedQAStartsDevelopmentOverWithReview(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := workflow.NewState(nil), builtin(t)
 
 	walk(t, st, m, toReview...)
 	task := walk(t, st, m, "PASS", "FAIL")
@@ -111,14 +111,14 @@ func TestEachPhaseEndsATaskItsOwnWay(t *testing.T) {
 		{[]string{"DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT", "ABANDONED"}, "abandoned"},
 		{[]string{"DONE", "DONE", "APPROVED", "DONE", "PASS", "FAIL", "DONE", "PASS", "FAIL", "DONE", "PASS", "FAIL", "DONE", "PASS", "FAIL", "ABANDONED"}, "abandoned"},
 	} {
-		st, m := pipeline.NewState(nil), builtin(t)
+		st, m := workflow.NewState(nil), builtin(t)
 
 		assert.Equal(t, c.want, walk(t, st, m, c.events...).Step, c.events)
 	}
 }
 
 func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := workflow.NewState(nil), builtin(t)
 	st.Task("T-1", m)
 
 	_, err := st.Advance("T-1", "PASS", m)
@@ -128,13 +128,13 @@ func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {
 }
 
 func TestEveryStepIsTimedFromEntryToEvent(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := workflow.NewState(nil), builtin(t)
 	clock := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	st.Now = func() time.Time { clock = clock.Add(time.Minute); return clock }
 
 	task := walk(t, st, m, "DONE", "DONE", "APPROVED")
 
 	require.Len(t, task.Visits, 4)
-	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
-	assert.Equal(t, pipeline.Visit{Step: "development", Round: 1, Entered: clock}, task.Visits[3])
+	assert.Equal(t, workflow.Visit{Step: "design", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
+	assert.Equal(t, workflow.Visit{Step: "development", Round: 1, Entered: clock}, task.Visits[3])
 }

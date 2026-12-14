@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/hakastein/lgtm/internal/machine"
-	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/store"
+	"github.com/hakastein/lgtm/internal/workflow"
 )
 
 const (
@@ -134,7 +134,7 @@ type Report struct {
 	Roles        []Group   `json:"roles"`
 	Models       []Group   `json:"models"`
 	Steps        []Step    `json:"steps"`
-	// StepOrder lists the pipeline's states; empty when the settings do not load.
+	// StepOrder lists the workflow's states; empty when the settings do not load.
 	StepOrder []string  `json:"stepOrder"`
 	Sessions  []Session `json:"sessions"`
 	Drivers   []Driver  `json:"drivers"`
@@ -148,7 +148,7 @@ type request struct {
 }
 
 // Build returns the report on the run of repo, empty when repo has no run. roles are the role names a brief file
-// name may carry; m is the pipeline, nil when the settings do not load.
+// name may carry; m is the workflow the settings name, nil when the settings do not load.
 func Build(db *store.DB, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
 	r := &Report{Repo: repo, Generated: now, Tasks: []Task{}, Roles: []Group{}, Models: []Group{}, Steps: []Step{},
 		Sessions: []Session{}, Drivers: []Driver{}, StepOrder: []string{}}
@@ -330,7 +330,7 @@ func inherit(s *Session, all map[string]*Session, depth int) {
 	s.Kind, s.Task, s.Role, s.Model, s.Round = parent.Kind, parent.Task, parent.Role, parent.Model, parent.Round
 }
 
-func task(id string, t *pipeline.Task, m *machine.Machine, now time.Time) *Task {
+func task(id string, t *workflow.Task, m *machine.Machine, now time.Time) *Task {
 	out := &Task{ID: id, Step: t.Step, Round: t.Round, Visits: []Visit{}}
 	for _, v := range t.Visits {
 		end := v.Left

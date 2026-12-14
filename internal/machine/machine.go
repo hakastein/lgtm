@@ -1,4 +1,4 @@
-// Package machine is the pipeline as a state machine in the XState config shape; every loop passes a limited
+// Package machine is a workflow as a state machine in the XState config shape; every loop passes a limited
 // transition, so every task ends.
 package machine
 
@@ -236,7 +236,7 @@ func (m *Machine) Next(step, event string, taken map[Edge]int) (string, error) {
 	ix := m.index()
 	state, ok := ix.all[step]
 	if !ok {
-		return "", fmt.Errorf("%s is not a state of the pipeline", step)
+		return "", fmt.Errorf("%s is not a state of the workflow", step)
 	}
 	if state.Final() {
 		return "", fmt.Errorf("the task ended at %s", step)
@@ -459,27 +459,28 @@ func indexes(states []string, id map[string]int64) []int64 {
 	return out
 }
 
-// Validate lists what is wrong with the machine; roles names the roles a state may seat.
-func (m *Machine) Validate(roles func(string) bool) []string {
+// Validate lists what is wrong with the machine, each problem at its path under root, such as workflows.task; roles
+// names the roles a state may seat.
+func (m *Machine) Validate(root string, roles func(string) bool) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
 	if len(m.States) == 0 {
-		return []string{"pipeline.states is empty"}
+		return []string{root + ".states is empty"}
 	}
 	ix := m.index()
 	for _, name := range ix.dups {
-		add("pipeline: two states are named %s; a step's or a group's name is unique in the pipeline", name)
+		add("%s: two states are named %s; a step's or a group's name is unique in the workflow", root, name)
 	}
 	if _, ok := m.States[m.Initial]; !ok {
-		add("pipeline.initial: %q is not a state at the top of pipeline.states", m.Initial)
+		add("%s.initial: %q is not a state at the top of %s.states", root, m.Initial, root)
 	}
 	path := func(name string) string {
-		at := display(name)
-		for p := ix.parent[name]; p != ""; p = ix.parent[p] {
-			at = p + ".states." + at
+		p := display(name)
+		for parent := ix.parent[name]; parent != ""; parent = ix.parent[parent] {
+			p = parent + ".states." + p
 		}
-		return "pipeline.states." + at
+		return root + ".states." + p
 	}
 	ends := 0
 	for _, name := range slices.Sorted(maps.Keys(ix.all)) {
@@ -569,7 +570,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		}
 	}
 	if ends == 0 {
-		add("pipeline has no final state at the top of pipeline.states")
+		add("%s has no final state at the top of %s.states", root, root)
 	}
 	if len(problems) > 0 {
 		return problems
@@ -603,7 +604,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		}
 	}
 	for _, cycle := range m.Unlimited() {
-		add("pipeline: the loop %s has no limit; give one of its transitions a limit guard, or lead it through an owner step", strings.Join(cycle, " → "))
+		add("%s: the loop %s has no limit; give one of its transitions a limit guard, or lead it through an owner step", root, strings.Join(cycle, " → "))
 	}
 	return problems
 }

@@ -25,16 +25,17 @@ roles:
   developer: {skills: [tdd]}
   reviewer-task: {command: "git --version"}
   reviewer-comments: {file: docs/comments.md}
-pipeline:
-  initial: development
-  states:
-    development:
-      meta: {roles: [developer]}
-      on: {DONE: review}
-    review:
-      meta: {roles: [reviewer-task, reviewer-comments]}
-      on: {PASS: done}
-    done: {type: final}
+workflows:
+  task:
+    initial: development
+    states:
+      development:
+        meta: {roles: [developer]}
+        on: {DONE: review}
+      review:
+        meta: {roles: [reviewer-task, reviewer-comments]}
+        on: {PASS: done}
+      done: {type: final}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
@@ -56,19 +57,20 @@ roles:
   qa: {file: docs/qa.md}
   idle: {}
 orchestrator: {soul: docs/soul.md}
-pipeline:
-  initial: development
-  states:
-    development:
-      meta: {roles: [developer]}
-      on: {DONE: review}
-    review:
-      meta: {roles: [reviewer-task, idle]}
-      on: {PASS: qa}
-    qa:
-      meta: {roles: [qa]}
-      on: {PASS: done}
-    done: {type: final}
+workflows:
+  task:
+    initial: development
+    states:
+      development:
+        meta: {roles: [developer]}
+        on: {DONE: review}
+      review:
+        meta: {roles: [reviewer-task, idle]}
+        on: {PASS: qa}
+      qa:
+        meta: {roles: [qa]}
+        on: {PASS: done}
+      done: {type: final}
 `)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
@@ -92,7 +94,7 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 	assert.Contains(t, s.Preflight(repo), "skill-dirs is empty: role files and skills cannot be found")
 }
 
-func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
+func TestFileFindsPersonalRepositoryAndSkillFiles(t *testing.T) {
 	configDir, repo := dirs(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -1,18 +1,18 @@
 package store
 
 import (
-	"github.com/hakastein/lgtm/internal/pipeline"
+	"github.com/hakastein/lgtm/internal/workflow"
 )
 
-func (db *DB) State(run int64) (*pipeline.State, error) {
+func (db *DB) State(run int64) (*workflow.State, error) {
 	rows, err := db.Query("SELECT id, step, round FROM tasks WHERE run = ?", run)
 	if err != nil {
 		return nil, err
 	}
-	tasks := map[string]*pipeline.Task{}
+	tasks := map[string]*workflow.Task{}
 	for rows.Next() {
 		var id string
-		t := &pipeline.Task{}
+		t := &workflow.Task{}
 		if err := rows.Scan(&id, &t.Step, &t.Round); err != nil {
 			rows.Close()
 			return nil, err
@@ -30,7 +30,7 @@ func (db *DB) State(run int64) (*pipeline.State, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var task, entered, left string
-		var v pipeline.Visit
+		var v workflow.Visit
 		if err := rows.Scan(&task, &v.Step, &v.Round, &entered, &left, &v.Outcome); err != nil {
 			return nil, err
 		}
@@ -39,10 +39,10 @@ func (db *DB) State(run int64) (*pipeline.State, error) {
 			t.Visits = append(t.Visits, v)
 		}
 	}
-	return pipeline.NewState(tasks), rows.Err()
+	return workflow.NewState(tasks), rows.Err()
 }
 
-func (db *DB) SaveTask(run int64, id string, t *pipeline.Task) error {
+func (db *DB) SaveTask(run int64, id string, t *workflow.Task) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err

@@ -23,7 +23,7 @@ func builtin(t *testing.T) *machine.Machine {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
 	s, err := settings.Load(t.TempDir(), repo)
 	require.NoError(t, err)
-	return &s.Pipeline
+	return s.Workflows[s.Workflow]
 }
 
 func open(t *testing.T) *store.DB {
@@ -163,6 +163,35 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALU
 	next, err := st.Advance("T-1", "NEEDS_FIX", builtin(t))
 	require.NoError(t, err)
 	assert.Equal(t, "development", next.Step)
+}
+
+func TestAPipelineStoredBeforeWorkflowsComesBackAsTheTaskWorkflow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	db, err := store.Open(path)
+	require.NoError(t, err)
+	run, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["m"], "pipeline": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}}`)))
+	require.NoError(t, db.SetValues(run, "T-1", []byte(`{"pipeline": null}`)))
+	_, err = db.Exec("DELETE FROM goose_db_version WHERE version_id > 3")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	db, err = store.Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	runDoc, err := db.Values(run, "")
+	require.NoError(t, err)
+	taskDoc, err := db.Values(run, "T-1")
+	require.NoError(t, err)
+
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
+	s, err := settings.Load(t.TempDir(), repo, settings.Layer{Source: "run", Doc: runDoc})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"design", "done"}, s.Workflows["task"].Order())
+	assert.Equal(t, []string{"m"}, s.Models)
+	assert.JSONEq(t, `{"workflows": {"task": null}}`, string(taskDoc))
 }
 
 func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {

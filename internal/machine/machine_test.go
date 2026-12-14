@@ -58,7 +58,7 @@ func TestATransitionIsATargetAnObjectOrAList(t *testing.T) {
 		{Target: "development", Guard: &machine.Guard{Type: "limit", Params: machine.Params{Max: 2}}},
 		{Target: "gate"},
 	}, m.States["review"].On["NEEDS_FIX"])
-	assert.Empty(t, m.Validate(anyRole))
+	assert.Empty(t, m.Validate("workflows.task", anyRole))
 }
 
 func TestALimitedTransitionGivesWayOnceItsLimitRunsOut(t *testing.T) {
@@ -106,8 +106,8 @@ states:
 `)
 
 	assert.Equal(t, []string{
-		"pipeline: the loop design → development → review → qa → design has no limit; give one of its transitions a limit guard, or lead it through an owner step",
-	}, m.Validate(anyRole))
+		"workflows.task: the loop design → development → review → qa → design has no limit; give one of its transitions a limit guard, or lead it through an owner step",
+	}, m.Validate("workflows.task", anyRole))
 }
 
 func TestLoopsListEveryCycleWithTheLimitsThatCapIt(t *testing.T) {
@@ -145,18 +145,18 @@ states:
 `)
 
 	assert.ElementsMatch(t, []string{
-		`pipeline.initial: "start" is not a state at the top of pipeline.states`,
-		"pipeline.states.design.meta.roles: ghost is not in roles",
-		"pipeline.states.design.on.DONE: the limit to review needs a transition after it, taken once the limit runs out",
-		"pipeline.states.design.on.PASS: the transition to review has no guard, so the ones after it are never taken",
-		`pipeline.states.design.on.PASS: "nowhere" is not a state`,
-		`pipeline.states.design.on.FAIL: guard "count" is not a guard; the guard is limit`,
-		"pipeline.states.review.meta has both roles and by",
-		"pipeline.states.review has no transitions: a state that ends a task is type: final",
-		"pipeline.states.landing.meta needs roles, or by: owner or orchestrator",
-		"pipeline.states.landing has no transitions: a state that ends a task is type: final",
-		"pipeline.states.done is final: it has no transitions or states and nobody works at it",
-	}, m.Validate(func(name string) bool { return name != "ghost" }))
+		`workflows.task.initial: "start" is not a state at the top of workflows.task.states`,
+		"workflows.task.states.design.meta.roles: ghost is not in roles",
+		"workflows.task.states.design.on.DONE: the limit to review needs a transition after it, taken once the limit runs out",
+		"workflows.task.states.design.on.PASS: the transition to review has no guard, so the ones after it are never taken",
+		`workflows.task.states.design.on.PASS: "nowhere" is not a state`,
+		`workflows.task.states.design.on.FAIL: guard "count" is not a guard; the guard is limit`,
+		"workflows.task.states.review.meta has both roles and by",
+		"workflows.task.states.review has no transitions: a state that ends a task is type: final",
+		"workflows.task.states.landing.meta needs roles, or by: owner or orchestrator",
+		"workflows.task.states.landing has no transitions: a state that ends a task is type: final",
+		"workflows.task.states.done is final: it has no transitions or states and nobody works at it",
+	}, m.Validate("workflows.task", func(name string) bool { return name != "ghost" }))
 }
 
 func TestEveryStateIsReachedAndReachesAnEnd(t *testing.T) {
@@ -176,10 +176,10 @@ states:
 `)
 
 	assert.ElementsMatch(t, []string{
-		"pipeline.states.lost is not reached from a",
-		"pipeline.states.b reaches no final state",
-		"pipeline: the loop b → b has no limit; give one of its transitions a limit guard, or lead it through an owner step",
-	}, m.Validate(anyRole))
+		"workflows.short.states.lost is not reached from a",
+		"workflows.short.states.b reaches no final state",
+		"workflows.short: the loop b → b has no limit; give one of its transitions a limit guard, or lead it through an owner step",
+	}, m.Validate("workflows.short", anyRole))
 }
 
 func TestMermaidDrawsTheTaskWithItsCounts(t *testing.T) {
@@ -244,7 +244,7 @@ states:
 func TestAGroupIsEnteredAtItsInitialStepAndLeftThroughItsFinalStates(t *testing.T) {
 	m := parse(t, groups)
 
-	assert.Empty(t, m.Validate(anyRole))
+	assert.Empty(t, m.Validate("workflows.task", anyRole))
 	assert.Equal(t, "design", m.Start())
 	next, err := m.Next("approval", "APPROVED", nil)
 	require.NoError(t, err)
@@ -276,8 +276,8 @@ func TestATransitionStaysInItsGroup(t *testing.T) {
 	m := parse(t, groups)
 	m.States["dev"].States["review"].On["PASS"] = machine.Transitions{{Target: "done"}}
 
-	assert.Contains(t, m.Validate(anyRole),
-		"pipeline.states.dev.states.review.on.PASS: done is not in the same group; a group is left through its final states")
+	assert.Contains(t, m.Validate("workflows.task", anyRole),
+		"workflows.task.states.dev.states.review.on.PASS: done is not in the same group; a group is left through its final states")
 }
 
 func TestAGroupNamesWhereEachOfItsFinalStatesLeads(t *testing.T) {
@@ -285,9 +285,9 @@ func TestAGroupNamesWhereEachOfItsFinalStatesLeads(t *testing.T) {
 	delete(m.States["dev"].On, "stuck")
 	m.States["dev"].On["passed"] = machine.Transitions{{Target: "done"}}
 
-	assert.Subset(t, m.Validate(anyRole), []string{
-		"pipeline.states.dev.on.stuck: the group needs a transition for its final state stuck",
-		"pipeline.states.dev.on.passed: passed is not a final state of the group; a group's transitions are named by them",
+	assert.Subset(t, m.Validate("workflows.task", anyRole), []string{
+		"workflows.task.states.dev.on.stuck: the group needs a transition for its final state stuck",
+		"workflows.task.states.dev.on.passed: passed is not a final state of the group; a group's transitions are named by them",
 	})
 }
 
@@ -298,15 +298,15 @@ func TestALoopThroughAGroupsWayOutNeedsALimit(t *testing.T) {
 	approval.Meta.By = machine.Orchestrator
 	m.States["plan"].States["approval"] = approval
 
-	assert.Contains(t, m.Validate(anyRole),
-		"pipeline: the loop design → approval → development → design has no limit; give one of its transitions a limit guard, or lead it through an owner step")
+	assert.Contains(t, m.Validate("workflows.task", anyRole),
+		"workflows.task: the loop design → approval → development → design has no limit; give one of its transitions a limit guard, or lead it through an owner step")
 }
 
 func TestStateNamesAreUniqueAcrossGroups(t *testing.T) {
 	m := parse(t, groups)
 	m.States["dev"].States["design"] = machine.State{Meta: machine.Meta{By: "owner"}, On: map[string]machine.Transitions{"GO": {{Target: "reviewed"}}}}
 
-	assert.Contains(t, m.Validate(anyRole), "pipeline: two states are named design; a step's or a group's name is unique in the pipeline")
+	assert.Contains(t, m.Validate("workflows.task", anyRole), "workflows.task: two states are named design; a step's or a group's name is unique in the workflow")
 }
 
 func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
@@ -315,7 +315,7 @@ func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
 	got := m.Mermaid("", nil)
 
 	assert.Contains(t, got, "  subgraph s3 [\"dev\"]\n")
-	assert.Contains(t, got, "\n  s1 ==>|\"approved\"| s3\n", "the top of the pipeline joins the boxes")
+	assert.Contains(t, got, "\n  s1 ==>|\"approved\"| s3\n", "the top of the workflow joins the boxes")
 	assert.Contains(t, got, "\n  s1 <-.-|\"redesign ≤ 2, then dropped\"| s3\n")
 	assert.Contains(t, got, "\n    e0([\"dropped\"])\n", "a way out to the end of the task gets its own end inside the box")
 	assert.Contains(t, got, "\n    s5 -->|\"NEEDS_FIX > 3\"| e0\n")
@@ -325,11 +325,11 @@ func TestMermaidDrawsAGroupAsABoxLeftThroughItsFinalStates(t *testing.T) {
 func TestALoopThroughTheOwnerNeedsNoLimitAndTheOwnerTakesNone(t *testing.T) {
 	m := parse(t, groups)
 	m.States["dev"].On["redesign"] = machine.Transitions{{Target: "plan"}}
-	assert.Empty(t, m.Validate(anyRole), "approval is the owner's: the owner decides how often the loop goes round")
+	assert.Empty(t, m.Validate("workflows.task", anyRole), "approval is the owner's: the owner decides how often the loop goes round")
 
 	m.States["plan"].States["approval"].On["APPROVED"] = machine.Transitions{
 		{Target: "approved", Guard: &machine.Guard{Type: "limit", Params: machine.Params{Max: 2}}}, {Target: "approved"}}
-	assert.Contains(t, m.Validate(anyRole), "pipeline.states.plan.states.approval.on.APPROVED: the owner decides at approval, so its transitions take no limit")
+	assert.Contains(t, m.Validate("workflows.task", anyRole), "workflows.task.states.plan.states.approval.on.APPROVED: the owner decides at approval, so its transitions take no limit")
 }
 
 func TestGroupsShareTheNamesOfTheirWaysOut(t *testing.T) {
@@ -338,7 +338,7 @@ func TestGroupsShareTheNamesOfTheirWaysOut(t *testing.T) {
 	m.States["plan"].States["approval"].On["REJECTED"] = machine.Transitions{{Target: "stuck"}}
 	m.States["plan"].On["stuck"] = machine.Transitions{{Target: "dropped"}}
 
-	assert.Empty(t, m.Validate(anyRole))
+	assert.Empty(t, m.Validate("workflows.task", anyRole))
 	next, err := m.Next("approval", "REJECTED", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "dropped", next)

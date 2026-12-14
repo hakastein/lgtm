@@ -23,12 +23,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/hakastein/lgtm/internal/machine"
-	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/report"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
+	"github.com/hakastein/lgtm/internal/workflow"
 )
 
 var version = "dev"
@@ -37,11 +37,11 @@ func main() {
 	root := &cobra.Command{
 		Use:           "lgtm",
 		Version:       version,
-		Short:         "Settings of the LGTM pipeline",
+		Short:         "Settings and state of an LGTM run",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(configCmd(), checkCmd(), pipelineCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
+	root.AddCommand(configCmd(), checkCmd(), workflowCmd(), taskCmd(), advanceCmd(), statusCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -140,36 +140,61 @@ func sourceOf(task string) string {
 	return "task " + task
 }
 
-func pipelineCmd() *cobra.Command {
+func workflowCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
-		Use:   "pipeline",
-		Short: "Print the pipeline as a Mermaid flowchart, its loops with their limits; with --task, the task's step and the limited transitions it took",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if task == "" {
-				s, err := load()
+		Use:   "workflow [<name>]",
+		Short: "Print each workflow, or the one named, as a Mermaid flowchart with its loops and their limits; with --task, the task's workflow with its step and the limited transitions it took",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
+			if task != "" {
+				if len(args) > 0 {
+					return fmt.Errorf("--task draws the workflow of the task: name no workflow with it")
+				}
+				r, err := openRun(task, values{})
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprint(cmd.OutOrStdout(), s.Pipeline.Mermaid("", nil))
-				return err
+				defer r.db.Close()
+				t, ok := r.state.Tasks[task]
+				if !ok {
+					return fmt.Errorf("task %s has not started", task)
+				}
+				m := r.settings.Workflows[r.settings.Workflow]
+				return printWorkflow(out, r.settings.Workflow, m.Mermaid(t.Step, t.Taken(m)))
 			}
-			r, err := openRun(task, values{})
+			s, err := load()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
-			t, ok := r.state.Tasks[task]
-			if !ok {
-				return fmt.Errorf("task %s has not started", task)
+			names := slices.Sorted(maps.Keys(s.Workflows))
+			if len(args) > 0 {
+				if _, ok := s.Workflows[args[0]]; !ok {
+					return fmt.Errorf("%s is not a workflow of the settings: %s", args[0], strings.Join(names, ", "))
+				}
+				names = args
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), r.settings.Pipeline.Mermaid(t.Step, t.Taken(&r.settings.Pipeline)))
-			return err
+			for i, name := range names {
+				if i > 0 {
+					if _, err := fmt.Fprintln(out); err != nil {
+						return err
+					}
+				}
+				if err := printWorkflow(out, name, s.Workflows[name].Mermaid("", nil)); err != nil {
+					return err
+				}
+			}
+			return nil
 		},
 	}
-	c.Flags().StringVar(&task, "task", "", "with the step and the counts of this task")
+	c.Flags().StringVar(&task, "task", "", "the workflow of this task, with its step and counts")
 	return c
+}
+
+func printWorkflow(out io.Writer, name, mermaid string) error {
+	_, err := fmt.Fprintf(out, "## %s\n\n```mermaid\n%s```\n", name, mermaid)
+	return err
 }
 
 func layersOf(db *store.DB, run int64, task string) ([]settings.Layer, error) {
@@ -212,8 +237,8 @@ type taskReport struct {
 	Held    map[string]string        `yaml:"held,omitempty"`
 }
 
-func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
-	m := &s.Pipeline
+func printTask(cmd *cobra.Command, id string, task *workflow.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
+	m := s.Workflows[s.Workflow]
 	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator}
@@ -299,7 +324,7 @@ func taskCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
-			task := r.state.Task(args[0], &r.settings.Pipeline)
+			task := r.state.Task(args[0], r.settings.Workflows[r.settings.Workflow])
 			if err := r.needGit(args[0], task); err != nil {
 				return err
 			}
@@ -332,7 +357,7 @@ func advanceCmd() *cobra.Command {
 				return err
 			}
 			defer r.db.Close()
-			task, err := r.state.Advance(args[0], args[1], &r.settings.Pipeline)
+			task, err := r.state.Advance(args[0], args[1], r.settings.Workflows[r.settings.Workflow])
 			if err != nil {
 				return err
 			}
@@ -387,7 +412,7 @@ type run struct {
 	settings *settings.Settings
 	db       *store.DB
 	id       int64
-	state    *pipeline.State
+	state    *workflow.State
 }
 
 func openRun(task string, v values) (*run, error) {
@@ -421,8 +446,8 @@ func openRun(task string, v values) (*run, error) {
 	return &run{repo: root, git: git, settings: s, db: db, id: id, state: st}, nil
 }
 
-func (r *run) needGit(id string, task *pipeline.Task) error {
-	if r.git || !r.settings.Pipeline.Branch(task.Step) {
+func (r *run) needGit(id string, task *workflow.Task) error {
+	if r.git || !r.settings.Workflows[r.settings.Workflow].Branch(task.Step) {
 		return nil
 	}
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
@@ -674,7 +699,7 @@ func reportCmd() *cobra.Command {
 				for name := range s.Roles {
 					roles = append(roles, name)
 				}
-				m = &s.Pipeline
+				m = s.Workflows[s.Workflow]
 			}
 			build := func() (*report.Report, error) {
 				if err := usage.Ingest(db, true); err != nil {
@@ -709,7 +734,7 @@ func checkCmd() *cobra.Command {
 	var v values
 	c := &cobra.Command{
 		Use:   "check",
-		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
+		Short: "Check that the run can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
 		Long:  "Settings given with -f and --set hold for the run from now on, over the settings files: every later lgtm call in the run uses them.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -787,7 +812,7 @@ func checkCmd() *cobra.Command {
 				fmt.Fprintf(out, "ok    limits: %s\n", reading)
 			}
 			if len(failures) > 0 {
-				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
+				return fmt.Errorf("the run cannot start: %d checks failed", len(failures))
 			}
 			fmt.Fprintf(out, "ok    %d roles, their files, skills and commands\n", len(s.Roles))
 			if soul, ok := s.File(root, s.Orchestrator.Soul); ok {

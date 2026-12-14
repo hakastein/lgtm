@@ -39,9 +39,12 @@ type Settings struct {
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
 	// Models is the model of every agent role that names none.
 	Models []string `json:"models,omitempty" yaml:"models,omitempty"`
-	// Roles is the catalogue of roles; the states of Pipeline seat them.
-	Roles    map[string]Role `json:"roles" yaml:"roles"`
-	Pipeline machine.Machine `json:"pipeline" yaml:"pipeline"`
+	// Roles is the catalogue of roles; the states of the workflows seat them.
+	Roles map[string]Role `json:"roles" yaml:"roles"`
+	// Workflows are the state machines a task may go through, by name.
+	Workflows map[string]*machine.Machine `json:"workflows" yaml:"workflows"`
+	// Workflow names the workflow a task goes through.
+	Workflow string          `json:"workflow" yaml:"workflow"`
 	Tools    map[string]Tool `json:"tools,omitempty" yaml:"tools,omitempty"`
 	// Orchestrator is what the orchestrator itself works with.
 	Orchestrator Orchestrator `json:"orchestrator,omitzero" yaml:"orchestrator,omitempty"`
@@ -127,11 +130,16 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if layer.Exists("sources") {
 			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
 		}
-		// A pipeline is one machine: a layer's pipeline replaces the one before it instead of patching it.
 		if layer.Exists("pipeline") {
-			merged.Delete("pipeline")
+			return fmt.Errorf("%s: pipeline is now a workflow: move it to workflows.task, or to workflows.<name> with workflow: <name>; the setup-lgtm skill moves it", source)
+		}
+		// A workflow is one machine: a layer's workflow replaces the one of that name before it instead of patching it.
+		workflows, _ := layer.Get("workflows").(map[string]any)
+		for name := range workflows {
+			at := "workflows." + name
+			merged.Delete(at)
 			for key := range sources {
-				if strings.HasPrefix(key, "pipeline.") {
+				if key == at || strings.HasPrefix(key, at+".") {
 					delete(sources, key)
 				}
 			}
@@ -233,13 +241,22 @@ func (s *Settings) validate() error {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	problems = s.Pipeline.Validate(func(name string) bool { _, ok := s.Roles[name]; return ok })
+	isRole := func(name string) bool { _, ok := s.Roles[name]; return ok }
+	if _, ok := s.Workflows[s.Workflow]; !ok && s.Workflow != "" {
+		add("workflow: %s is not in workflows", s.Workflow)
+	} else if !ok {
+		add("workflow names no workflow")
+	}
 	seated := map[string]bool{}
-	for _, step := range s.Pipeline.Order() {
-		state, _ := s.Pipeline.State(step)
-		for _, name := range state.Meta.Roles {
-			if _, ok := s.Roles[name]; ok {
-				seated[name] = true
+	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
+		w := s.Workflows[name]
+		problems = append(problems, w.Validate("workflows."+name, isRole)...)
+		for _, step := range w.Order() {
+			state, _ := w.State(step)
+			for _, role := range state.Meta.Roles {
+				if isRole(role) {
+					seated[role] = true
+				}
 			}
 		}
 	}

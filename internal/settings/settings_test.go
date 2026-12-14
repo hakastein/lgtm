@@ -31,11 +31,11 @@ func TestLoadGivesDefaultRolesTheTopLevelModels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, s.Roles, 10)
 	assert.Equal(t, []string{"sonnet high"}, s.Roles["architect"].Models)
-	assert.Equal(t, []string{"lead", "security-assessment"}, s.Pipeline.States["plan"].States["design-review"].Meta.Roles)
+	assert.Equal(t, []string{"lead", "security-assessment"}, s.Workflows["task"].States["plan"].States["design-review"].Meta.Roles)
 	assert.Equal(t, "pass: tests", s.Roles["reviewer-tests"].Assignment)
 }
 
-func TestLoadSeatsOnlyThePipelinesRoles(t *testing.T) {
+func TestLoadSeatsOnlyTheWorkflowsRoles(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\n")
 	write(t, filepath.Join(repo, settings.FileName), `
@@ -43,13 +43,14 @@ roles:
   security-check: {models: [opus high, sonnet high]}
   reviewer-task: {command: "review {brief}"}
   reviewer-comments: {file: docs/agents/comments.md}
-pipeline:
-  initial: review
-  states:
-    review:
-      meta: {roles: [reviewer-task, reviewer-comments, security-check]}
-      on: {PASS: done}
-    done: {type: final}
+workflows:
+  task:
+    initial: review
+    states:
+      review:
+        meta: {roles: [reviewer-task, reviewer-comments, security-check]}
+        on: {PASS: done}
+      done: {type: final}
 tools:
   mytool: {for: [reviewer-comments, orchestrator], check: "true"}
 `)
@@ -98,12 +99,18 @@ roles:
   architect: {models: [opus high], command: "both"}
   developer: {helpers: [ghost], harness: codex}
   lead: {}
-pipeline:
-  initial: development
-  states:
-    development: {meta: {roles: [developer, architect]}, on: {DONE: standup}}
-    standup: {meta: {roles: [lead]}}
-    qa: {meta: {roles: [qa, tester]}}
+workflows:
+  task:
+    initial: development
+    states:
+      development: {meta: {roles: [developer, architect]}, on: {DONE: standup}}
+      standup: {meta: {roles: [lead]}}
+      qa: {meta: {roles: [qa, tester]}}
+  short:
+    initial: scan
+    states:
+      scan: {meta: {roles: [scout]}, on: {DONE: done}}
+      done: {type: final}
 limits:
   claude: {seven_day: 120}
 tools:
@@ -116,8 +123,9 @@ tools:
 	for _, want := range []string{
 		"roles.architect has both models and command",
 		"roles.developer.helpers: ghost is not in roles",
-		"pipeline.states.standup has no transitions",
-		"pipeline.states.qa.meta.roles: tester is not in roles",
+		"workflows.task.states.standup has no transitions",
+		"workflows.task.states.qa.meta.roles: tester is not in roles",
+		"workflows.short.states.scan.meta.roles: scout is not in roles",
 		"roles.lead needs models or command",
 		`for "nobody"`,
 		"roles.developer.harness is for a command role",
@@ -177,12 +185,13 @@ roles:
   runner: {file: docs/runner.md, models: [haiku], helpers: [summarizer]}
   summarizer: {file: docs/summarizer.md}
   unused: {file: docs/unused.md}
-pipeline:
-  states:
-    development: {meta: {roles: [developer, developer-second]}}
+workflows:
+  task:
+    states:
+      development: {meta: {roles: [developer, developer-second]}}
 `)
 	_, err := settings.Load(configDir, repo)
-	assert.ErrorContains(t, err, "pipeline.states.development.meta.roles: developer-second is not in roles")
+	assert.ErrorContains(t, err, "workflows.task.states.development.meta.roles: developer-second is not in roles")
 
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
@@ -206,12 +215,12 @@ func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\nlimits: {claude: {seven_day: 95}}\n")
 
 	s, err := settings.Load(configDir, repo,
-		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}, "limits": {"claude": {"five_hour": 90}}}`)},
+		settings.Layer{Source: "run", Doc: []byte(`{"workflows": {"task": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}}, "limits": {"claude": {"five_hour": 90}}}`)},
 		settings.Layer{Source: "task T-1", Doc: []byte("roles: {architect: {models: [opus high]}}\nlimits: {claude: {seven_day: 80}}\n")})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"design", "done"}, s.Pipeline.Order(), "the run's pipeline replaces the built-in one whole")
-	assert.Equal(t, "run", s.Sources["pipeline.initial"])
+	assert.Equal(t, []string{"design", "done"}, s.Workflows["task"].Order(), "the run's task workflow replaces the built-in one whole")
+	assert.Equal(t, "run", s.Sources["workflows.task.initial"])
 	assert.NotContains(t, s.Roles, "lead")
 	assert.Equal(t, []string{"opus high"}, s.Roles["architect"].Models)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
@@ -250,29 +259,113 @@ func TestValuesRefuseAPairWithoutAValue(t *testing.T) {
 	require.ErrorContains(t, err, "want key=value")
 }
 
-func TestTheRepositorysPipelineReplacesThePersonalOneWhole(t *testing.T) {
+func TestTheRepositorysWorkflowReplacesThePersonalOneWhole(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), `
 models: [sonnet high]
-pipeline:
-  initial: design
-  states:
-    design: {meta: {roles: [architect]}, on: {DONE: done, CHANGES_REQUESTED: done}}
-    done: {type: final}
+workflows:
+  task:
+    initial: design
+    states:
+      design: {meta: {roles: [architect]}, on: {DONE: done, CHANGES_REQUESTED: done}}
+      done: {type: final}
 `)
 	write(t, filepath.Join(repo, settings.FileName), `
-pipeline:
-  initial: development
-  states:
-    development: {meta: {roles: [developer]}, on: {DONE: landed}}
-    landed: {type: final}
+workflows:
+  task:
+    initial: development
+    states:
+      development: {meta: {roles: [developer]}, on: {DONE: landed}}
+      landed: {type: final}
 `)
 
 	s, err := settings.Load(configDir, repo)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"development", "landed"}, s.Pipeline.Order())
+	assert.Equal(t, []string{"development", "landed"}, s.Workflows["task"].Order())
 	assert.NotContains(t, s.Roles, "architect")
-	assert.NotContains(t, s.Sources, "pipeline.states.design.on.DONE")
-	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["pipeline.initial"])
+	assert.NotContains(t, s.Sources, "workflows.task.states.design.on.DONE")
+	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["workflows.task.initial"])
+}
+
+func TestASecondWorkflowKeepsTheBuiltInOneAndSeatsItsRoles(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+roles:
+  scout: {file: docs/scout.md}
+workflows:
+  short:
+    initial: scan
+    states:
+      scan: {meta: {roles: [scout]}, on: {DONE: done}}
+      done: {type: final}
+`)
+	write(t, filepath.Join(repo, settings.LocalFileName), "workflow: short\n")
+
+	s, err := settings.Load(configDir, repo)
+
+	require.NoError(t, err)
+	assert.Equal(t, "short", s.Workflow)
+	assert.Equal(t, []string{"scan", "done"}, s.Workflows["short"].Order())
+	assert.Contains(t, s.Workflows["task"].Order(), "design", "the built-in workflow stays beside the new one")
+	assert.Contains(t, s.Roles, "scout")
+	assert.Contains(t, s.Roles, "architect", "roles of every workflow are seated")
+	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["workflows.short.initial"])
+	assert.Equal(t, filepath.Join(repo, settings.LocalFileName), s.Sources["workflow"])
+}
+
+func TestNullRemovesAWorkflow(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [sonnet high]
+workflow: short
+workflows:
+  short:
+    initial: development
+    states:
+      development: {meta: {roles: [developer]}, on: {DONE: done}}
+      done: {type: final}
+`)
+	write(t, filepath.Join(repo, settings.LocalFileName), "workflows: {task: null}\n")
+
+	s, err := settings.Load(configDir, repo)
+
+	require.NoError(t, err)
+	assert.NotContains(t, s.Workflows, "task")
+	assert.NotContains(t, s.Roles, "architect")
+}
+
+func TestWorkflowNamesAWorkflowOfTheSettings(t *testing.T) {
+	for name, doc := range map[string]string{
+		"unknown": "models: [a]\nworkflow: nope\n",
+		"removed": "models: [a]\nworkflows: {task: null}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), doc)
+
+			_, err := settings.Load(configDir, repo)
+
+			assert.ErrorContains(t, err, "is not in workflows")
+		})
+	}
+}
+
+func TestTheOldPipelineKeyIsRefusedWithWhereItWent(t *testing.T) {
+	configDir, repo := dirs(t)
+	file := filepath.Join(repo, settings.FileName)
+	write(t, file, "models: [a]\npipeline:\n  initial: design\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	require.ErrorContains(t, err, file)
+	assert.ErrorContains(t, err, "workflows.task")
+
+	write(t, file, "models: [a]\n")
+
+	_, err = settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"initial": "plan"}}`)})
+
+	require.ErrorContains(t, err, "run: ")
+	assert.ErrorContains(t, err, "workflows.task")
 }

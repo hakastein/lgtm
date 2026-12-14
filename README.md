@@ -1,6 +1,6 @@
 # LGTM
 
-A development pipeline that agents run and you control.
+Development that agents run and you control.
 
 You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
@@ -75,8 +75,8 @@ flowchart LR
 
 ## Why
 
-- **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a state machine in your settings.
-- **No endless loops, and no stop you did not ask for.** A loop goes round by itself only up to its limit, then the task stops for you: above, review sends the work back to development three times, then you decide at `review-gate` — more rounds, a new design, or the end of the task. Your decision starts the limits anew. `lgtm` refuses a pipeline with a loop that passes neither a limit nor you.
+- **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: a task goes through a workflow, a state machine in your settings.
+- **No endless loops, and no stop you did not ask for.** A loop goes round by itself only up to its limit, then the task stops for you: above, review sends the work back to development three times, then you decide at `review-gate` — more rounds, a new design, or the end of the task. Your decision starts the limits anew. `lgtm` refuses a workflow with a loop that passes neither a limit nor you.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
 - **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
@@ -118,7 +118,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, proposes the pipeline for this repository, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose and runs `lgtm check`.
+1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, proposes the workflow, roles, models and tools for this repository, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose and runs `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:
@@ -169,7 +169,7 @@ tools:
     check: gh auth status
 ```
 
-A pipeline of your own goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. [lgtm.example.yaml](skills/setup-lgtm/lgtm.example.yaml) has one.
+A workflow of your own goes into a file whole, under `workflows.task` in place of the built-in one: in your personal file for every repository, or in a repository's file for that one. [lgtm.example.yaml](skills/setup-lgtm/lgtm.example.yaml) has one. A workflow under another name runs a task when `workflow` names it: `lgtm task <id> --set workflow=<name>`.
 
 Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 
@@ -182,7 +182,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | Skill | Does |
 |---|---|
 | [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
-| [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains the pipeline and writes your settings |
+| [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains LGTM and writes your settings |
 
 **Built-in roles**
 
@@ -203,10 +203,10 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Command | Does |
 |---|---|
-| `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
+| `lgtm check` | tells whether the run can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's settings |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
-| `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
+| `lgtm workflow [<name>]` | draws every workflow of the settings, or the one named, as a Mermaid flowchart with its groups, loops and limits; `--task <id>` the task's workflow with its step and how often it took each limited transition |
 | `lgtm task <id>` | prints the step a task stands at, the roles to launch and the events the step takes; `-f` and `--set` give settings for the task |
 | `lgtm advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step |
 | `lgtm status` | prints the step of every task |

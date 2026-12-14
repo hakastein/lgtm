@@ -4,7 +4,7 @@ description: Runs a queue of tasks through the LGTM roles until each one lands.
 disable-model-invocation: true
 ---
 
-# The LGTM pipeline
+# LGTM
 
 You are the orchestrator: you assign, accept and land. Roles write the code, the tests and every fix. How you speak with the owner is the file `lgtm check` names as `soul`: read it before your first message to the owner and after context compaction.
 
@@ -77,7 +77,7 @@ flowchart LR
   %% qa FAIL → failed ≤ 3 caps 3 loops through development, review-gate, review, qa
 ```
 
-The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. Bold arrows are the way a task goes when every step passes. A step with roles launches them all in parallel. A dotted arrow is limited, `≤ n`: once the task has taken it `n` times, the same event takes the one marked `> n`, to a step of the owner. The owner's decision there starts every limit anew; a loop goes round only by a limit or by the owner. Each phase ends a task its own way: `rejected` — the task is wrong; `abandoned` — the owner stopped it; `done` — it landed. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
+A task goes through a workflow: a state machine in the settings. The diagram is the built-in workflow `task`, as `lgtm workflow task` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. Bold arrows are the way a task goes when every step passes. A step with roles launches them all in parallel. A dotted arrow is limited, `≤ n`: once the task has taken it `n` times, the same event takes the one marked `> n`, to a step of the owner. The owner's decision there starts every limit anew; a loop goes round only by a limit or by the owner. Each phase ends a task its own way: `rejected` — the task is wrong; `abandoned` — the owner stopped it; `done` — it landed. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
 
 Each assignment goes to a fresh agent. The roles at `design` are the exception where the harness keeps agents alive: one agent for the whole run.
 
@@ -87,10 +87,10 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 
 | Command | When | Prints |
 |---|---|---|
-| `lgtm check` | at the start of the run | whether the pipeline can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
+| `lgtm check` | at the start of the run | whether the run can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
 | `lgtm task <ID>` | when you take a task up, and whenever you are unsure where it stands | its step, the roles to launch with their models, skills and tools, your own skills and soul, the events the step takes, the limited transitions the task took against their limits (`loops`), a limit that ran out on the way to this step (`ran-out`), the subscription windows against their limits, the roles `held` by a window at its limit |
 | `lgtm advance <ID> <event>` | when a step is finished | the step the task enters, in the same form |
-| `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid flowchart, with the task's step and counts |
+| `lgtm workflow [<name>] [--task <ID>]` | when the owner asks how a workflow or a task's loops look | each workflow, or the one named, as a Mermaid flowchart; with a task, its workflow with its step and counts |
 | `lgtm status` | after context compaction | the step of every task |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
 
@@ -183,11 +183,11 @@ A command role runs in the task's worktree with its substitutions filled; for `{
   The queue audit goes with the first approval.
 - **Acceptance** — of the result of the interview's **Acceptance** tasks. Attach the evidence from `qa/<ID>/` and a way to look in person.
 - **Owner action** — an **Owner-only** action: what to do, where, and what it unblocks.
-- **Decision** — the pipeline cannot go on by itself, or the task stands at a gate of the owner with a `BLOCKING` finding, a `FAIL` or a design that does not fit:
+- **Decision** — a task cannot go on by itself, or the task stands at a gate of the owner with a `BLOCKING` finding, a `FAIL` or a design that does not fit:
 
   ```markdown
   ## <ID>: <the task in one line>
-  Stopped at: <what the pipeline was doing — designing, writing code, reviewing, verifying, landing>
+  Stopped at: <what the run was doing — designing, writing code, reviewing, verifying, landing>
   What happened: <what was tried and what it ran into, shown on the code, input or output>
   Options:
   1. <what to do> — <what it costs and what follows>

@@ -77,7 +77,7 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) 
 	require.NoError(t, err, out)
 	assert.Equal(t, "T-1\tapproval\tround 1", strings.TrimSpace(out))
 
-	out, err = lgtm(dir, "pipeline", "--task", "T-1")
+	out, err = lgtm(dir, "workflow", "--task", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "flowchart LR")
 	assert.Contains(t, out, `s0 <---|"CHANGES_REQUESTED"| s3`)
@@ -100,4 +100,44 @@ func TestCheckRunsToolChecksInItsOwnShell(t *testing.T) {
 	assert.Contains(t, out, "ok    tools.ready")
 	assert.Contains(t, out, "FAIL  tools.missing")
 	assert.Contains(t, out, "--    run: ")
+}
+
+func TestWorkflowDrawsEachWorkflowByName(t *testing.T) {
+	dir, lgtm := workspace(t, `workflows:
+  short:
+    initial: scan
+    states:
+      scan: {meta: {by: orchestrator}, on: {DONE: done}}
+      done: {type: final}
+`)
+
+	out, err := lgtm(dir, "workflow")
+	require.NoError(t, err, out)
+	assert.Regexp(t, "(?s)^## short\n\n```mermaid\nflowchart LR\n.*\n```\n\n## task\n\n```mermaid\nflowchart LR\n", out)
+
+	out, err = lgtm(dir, "workflow", "short")
+	require.NoError(t, err, out)
+	assert.True(t, strings.HasPrefix(out, "## short\n"), out)
+	assert.NotContains(t, out, "## task")
+
+	out, err = lgtm(dir, "workflow", "nope")
+	require.Error(t, err)
+	assert.Contains(t, out, "short, task")
+
+	out, err = lgtm(dir, "workflow", "short", "--task", "T-1")
+	require.Error(t, err, out)
+}
+
+func TestTheOldPipelineKeyIsRefusedFromAFileAndFromSet(t *testing.T) {
+	dir, lgtm := workspace(t, "pipeline:\n  initial: design\n")
+
+	out, err := lgtm(dir, "config")
+	require.Error(t, err)
+	assert.Contains(t, out, "lgtm.yaml")
+	assert.Contains(t, out, "workflows.task")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lgtm.yaml"), []byte("models: [m]\n"), 0o644))
+	out, err = lgtm(dir, "check", "--set", "pipeline.initial=plan")
+	require.Error(t, err)
+	assert.Contains(t, out, "workflows.task")
 }

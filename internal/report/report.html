@@ -603,7 +603,7 @@ const pages = {
     return {crumbs: [['tasks', '#/tasks'], [t.id]], body: [
       head(t.id, null, [stepTag(t.step), t.round ? h('span', {class: 'tag'}, `round ${t.round}`) : null], true),
       kpis([
-        {label: 'in pipeline', value: dur(span), sub: plural(t.visits.length, 'visit')},
+        {label: 'in the run', value: dur(span), sub: plural(t.visits.length, 'visit')},
         {label: 'agent active', value: dur(t.activeMs), sub: `wait ${dur(t.waitMs)}`},
         {label: 'approval & gate', value: dur(t.ownerMs)},
         {label: 'tokens', value: (summed.some(k => missing(t, k)) ? '≥ ' : '') + compact(tokSum(t)), title: fmt(tokSum(t)),

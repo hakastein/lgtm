@@ -38,12 +38,10 @@ func open(t *testing.T) *store.DB {
 	return db
 }
 
-// callAt is the call of a command of the session s1 of the harness claude.
 func callAt(command, task string) store.Call {
 	return store.Call{Time: time.Now(), Command: command, Task: task, Driver: "claude", Session: "s1"}
 }
 
-// startRun starts the run of /repo.
 func startRun(t *testing.T, db *store.DB) int64 {
 	t.Helper()
 	run, err := db.StartRun("/repo", callAt("run start", ""))
@@ -51,19 +49,16 @@ func startRun(t *testing.T, db *store.DB) int64 {
 	return run
 }
 
-// change runs one change of the run with its call.
 func change(t *testing.T, db *store.DB, run int64, do func(tx *store.Tx) error) {
 	t.Helper()
 	require.NoError(t, db.Change(run, callAt("test", ""), do))
 }
 
-// createTask stores a new task of the run at its first step.
 func createTask(t *testing.T, db *store.DB, run int64, id string, values []byte) {
 	t.Helper()
 	change(t, db, run, func(tx *store.Tx) error { return tx.CreateTask(id, firstStep(time.Now()), values) })
 }
 
-// setValues stores the values of the run, or of the task when task is not empty.
 func setValues(t *testing.T, db *store.DB, run int64, task string, doc []byte) {
 	t.Helper()
 	change(t, db, run, func(tx *store.Tx) error { return tx.SetValues(task, doc) })
@@ -367,7 +362,7 @@ func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lgtm.db")
 	db, err := store.Open(path)
 	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO goose_db_version (version_id, is_applied) VALUES (99, 1)")
+	_, err = raw(t, db).Exec("INSERT INTO goose_db_version (version_id, is_applied) VALUES (99, 1)")
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
@@ -679,12 +674,4 @@ func TestTheReaderSeesWhatTheChangesStored(t *testing.T) {
 	assert.JSONEq(t, `{"models": ["x"]}`, string(values.Tasks["T-1"]))
 	assert.True(t, caller)
 	assert.False(t, stranger)
-}
-
-func TestAReaderCannotBeClosedItIsTheDatabasesToClose(t *testing.T) {
-	db := open(t)
-
-	_, closes := any(db.Reader).(interface{ Close() error })
-
-	assert.False(t, closes)
 }

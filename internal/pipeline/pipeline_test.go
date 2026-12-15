@@ -23,7 +23,6 @@ func builtin(t *testing.T) *machine.Machine {
 	return &s.Pipeline
 }
 
-// begin returns the built-in pipeline and a state in which T-1 has just started.
 func begin(t *testing.T) (*pipeline.State, *machine.Machine) {
 	t.Helper()
 	st, m := pipeline.NewState(nil), builtin(t)

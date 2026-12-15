@@ -63,6 +63,9 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, out, "task T-1 does not exist")
 
+	out, err = lgtm(sub, "run", "start")
+	require.NoError(t, err, out)
+
 	out, err = lgtm(sub, "task", "create", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "step: design")
@@ -107,7 +110,9 @@ pipeline:
     stuck: {type: final}
     done: {type: final}
 `)
-	out, err := lgtm(dir, "task", "create", "T-1")
+	out, err := lgtm(dir, "run", "start")
+	require.NoError(t, err, out)
+	out, err = lgtm(dir, "task", "create", "T-1")
 	require.NoError(t, err, out)
 	for _, ev := range []string{"DONE", "FAIL", "DONE"} {
 		out, err = lgtm(dir, "task", "advance", "T-1", ev)
@@ -159,7 +164,9 @@ func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v2\n"), 0o644))
 	git("commit", "-am", "feat")
 
-	out, err := lgtm(dir, "task", "create", "T-1")
+	out, err := lgtm(dir, "run", "start")
+	require.NoError(t, err, out)
+	out, err = lgtm(dir, "task", "create", "T-1")
 	require.NoError(t, err, out)
 	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE", "DONE"} {
 		out, err = lgtm(dir, "task", "advance", "T-1", ev)

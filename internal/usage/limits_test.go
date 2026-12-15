@@ -34,7 +34,7 @@ func TestTheOrchestratorHearsOfWindowsNearTheirLimitsAndRolesAtALimitAreHeld(t *
 		"antigravity": {"five_hour": 90},
 	}}
 
-	readings, err := usage.Readings(db, s)
+	readings, err := usage.Readings(db.Reader, s)
 	require.NoError(t, err)
 	warning := usage.Warning(readings)
 

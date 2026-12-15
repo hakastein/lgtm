@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hakastein/smith/agent"
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -40,9 +42,9 @@ func TestTheStateSurvivesAReload(t *testing.T) {
 	run, err := db.StartRun("/repo", time.Now())
 	require.NoError(t, err)
 	m := builtin(t)
+	require.NoError(t, db.CreateTask(run, "T-1", pipeline.Start(m, time.Now()), nil))
 	st, err := db.State(run)
 	require.NoError(t, err)
-	st.Task("T-1", m)
 	task, err := st.Advance("T-1", "DONE", m)
 	require.NoError(t, err)
 	require.NoError(t, db.SaveTask(run, "T-1", task))
@@ -90,6 +92,9 @@ func TestARunAndEachOfItsTasksKeepTheirValues(t *testing.T) {
 	db := open(t)
 	run, err := db.StartRun("/repo", time.Now())
 	require.NoError(t, err)
+	m := builtin(t)
+	require.NoError(t, db.CreateTask(run, "T-1", pipeline.Start(m, time.Now()), nil))
+	require.NoError(t, db.CreateTask(run, "T-2", pipeline.Start(m, time.Now()), nil))
 	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["sonnet high"]}`)))
 	require.NoError(t, db.SetValues(run, "T-1", []byte(`{"models": ["opus high"]}`)))
 	require.NoError(t, db.SetValues(run, "T-2", []byte(`{}`)))
@@ -164,6 +169,75 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALU
 	next, err := st.Advance("T-1", "NEEDS_FIX", builtin(t))
 	require.NoError(t, err)
 	assert.Equal(t, "development", next.Step)
+}
+
+// aDatabaseAtMigration4 holds what an LGTM that knew four migrations left: the run /repo with run values and the
+// task T-1 with values, the run /other with run values and no task, and values of tasks that do not exist
+// (as LGTM 0.7.0 left them when it stored a task's values and then refused the task).
+func aDatabaseAtMigration4(t *testing.T) string {
+	t.Helper()
+	known := t.TempDir()
+	files, err := filepath.Glob("migrations/0000[1-4]_*.sql")
+	require.NoError(t, err)
+	require.Len(t, files, 4)
+	for _, f := range files {
+		body, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
+	}
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer raw.Close()
+	p, err := goose.NewProvider(goose.DialectSQLite3, raw, os.DirFS(known))
+	require.NoError(t, err)
+	_, err = p.Up(context.Background())
+	require.NoError(t, err)
+	_, err = raw.Exec(`
+INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z'), (2, '/other', '2026-12-01T00:00:00.000Z');
+INSERT INTO tasks (run, id, step, round) VALUES (1, 'T-1', 'write', 1);
+INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALUES (1, 'T-1', 0, 'write', 1, '', '', '');
+INSERT INTO settings_values (run, task, doc) VALUES
+  (1, '', '{"models": ["run"]}'),
+  (1, 'T-1', '{"models": ["task"]}'),
+  (1, 'ghost', '{"models": ["left over"]}'),
+  (2, '', '{"models": ["other run"]}'),
+  (2, 'T-1', '{"models": ["a task of the other run, which has none"]}');`)
+	require.NoError(t, err)
+	return path
+}
+
+func TestOpeningADatabaseDropsValuesOfTasksThatDoNotExistAndKeepsTheRest(t *testing.T) {
+	db, err := store.Open(aDatabaseAtMigration4(t))
+	require.NoError(t, err)
+	defer db.Close()
+
+	runValues, err := db.Values(1, "")
+	require.NoError(t, err)
+	taskValues, err := db.Values(1, "T-1")
+	require.NoError(t, err)
+	ghost, err := db.Values(1, "ghost")
+	require.NoError(t, err)
+	otherRunValues, err := db.Values(2, "")
+	require.NoError(t, err)
+	otherRunTask, err := db.Values(2, "T-1")
+	require.NoError(t, err)
+	withValues, err := db.TasksWithValues(1)
+	require.NoError(t, err)
+	st, err := db.State(1)
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `{"models": ["run"]}`, string(runValues), "the run's own values have no task and stay")
+	assert.JSONEq(t, `{"models": ["task"]}`, string(taskValues))
+	assert.Nil(t, ghost)
+	assert.JSONEq(t, `{"models": ["other run"]}`, string(otherRunValues))
+	assert.Nil(t, otherRunTask, "a task is looked up in its own run")
+	assert.Equal(t, []string{"T-1"}, withValues)
+	assert.Equal(t, []string{"T-1"}, st.IDs())
+	assert.NoError(t, db.CreateTask(1, "ghost", firstStep(time.Now()), nil), "a task made later starts with no values")
+	again, err := db.Values(1, "ghost")
+	require.NoError(t, err)
+	assert.Nil(t, again)
 }
 
 func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {

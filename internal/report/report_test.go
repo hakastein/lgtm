@@ -95,7 +95,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	st := pipeline.NewState(nil)
 	clock := t0
 	st.Now = func() time.Time { return clock }
-	st.Task("T-1", &s.Pipeline)
+	st.Tasks["T-1"] = pipeline.Start(&s.Pipeline, st.Now())
 	clock = t0.Add(10 * time.Minute)
 	_, err = st.Advance("T-1", "DONE", &s.Pipeline)
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	require.NoError(t, db.Call(run, t0, "task", "T-1", "claude", "orch"))
 	require.NoError(t, usage.Ingest(db, true))
 
-	r, err := report.Build(db, repo, []string{"reviewer-task", "reviewer-tests"}, &s.Pipeline, t0.Add(time.Hour))
+	r, err := report.Build(db.Reader, repo, []string{"reviewer-task", "reviewer-tests"}, &s.Pipeline, t0.Add(time.Hour))
 	require.NoError(t, err)
 
 	require.Len(t, r.Sessions, 3)

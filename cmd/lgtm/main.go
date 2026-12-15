@@ -270,14 +270,6 @@ func (r *run) loadOver(values settings.StoredValues) error {
 	return err
 }
 
-func (r *run) harnesses() ([]string, error) {
-	values, err := r.db.StoredValues(r.id)
-	if err != nil {
-		return nil, err
-	}
-	return harnesses(r.repo, values)
-}
-
 func (r *run) taskDir(id string) string {
 	wt := filepath.Join(r.main, ".lgtm", "worktrees", id)
 	if _, err := os.Lstat(filepath.Join(wt, ".git")); err == nil {
@@ -432,18 +424,20 @@ func runValues(db *store.Reader, run int64) (string, settings.StoredValues, erro
 	return repo, values, err
 }
 
-func harnesses(repo string, values settings.StoredValues) ([]string, error) {
+// harnesses lists the harnesses the run or any of its tasks limits. A scope that does not load is skipped: it holds
+// no roles, and its own commands name what is wrong with it.
+func harnesses(repo string, values settings.StoredValues) []string {
 	seen := map[string]bool{}
 	for _, task := range append([]string{""}, slices.Sorted(maps.Keys(values.Tasks))...) {
 		s, err := loadAt(repo, values.Layers(task)...)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		for harness := range s.Limits {
 			seen[harness] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(seen)), nil
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // limitsMaxAge is how old a reading of the windows may be before lgtm asks the harness again.
@@ -469,11 +463,7 @@ func refreshCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			hs, err := harnesses(repo, values)
-			if err != nil {
-				return err
-			}
-			return usage.Refresh(db, hs, time.Now(), limitsMaxAge, false)
+			return usage.Refresh(db, harnesses(repo, values), time.Now(), limitsMaxAge, false)
 		},
 	}
 }
@@ -500,11 +490,7 @@ func limitsCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			hs, err := r.harnesses()
-			if err != nil {
-				return err
-			}
-			if len(hs) > 0 {
+			if hs := slices.Sorted(maps.Keys(r.settings.Limits)); len(hs) > 0 {
 				if err := usage.Refresh(db, hs, time.Now(), limitsMaxAge, true); err != nil {
 					return err
 				}
@@ -639,11 +625,7 @@ func checkCmd() *cobra.Command {
 			if err := usage.Ingest(db, true); err != nil {
 				return err
 			}
-			hs, err := r.harnesses()
-			if err != nil {
-				return err
-			}
-			if len(hs) > 0 {
+			if hs := slices.Sorted(maps.Keys(s.Limits)); len(hs) > 0 {
 				if err := usage.Refresh(db, hs, time.Now(), 0, true); err != nil {
 					return err
 				}

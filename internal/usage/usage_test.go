@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
 )
@@ -38,15 +39,17 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
-	repo := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "lgtm.yaml"), []byte(files), 0o644))
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
+	main, err := repo.Main(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte(files), 0o644))
 	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Close() })
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	call := store.Call{Time: now, Command: "run start", Driver: "claude", Session: "orch"}
-	run, err := db.StartRun(repo, call)
+	run, err := db.StartRun(main, call)
 	require.NoError(t, err)
 	if values != "" {
 		call.Command = "config set"
@@ -56,7 +59,7 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 	answer := `{"type": "assistant", "sessionId": "orch", "timestamp": "` + now.Format(time.RFC3339Nano) + `", "message": {"id": "a1", "model": "` + model +
 		`", "usage": {"input_tokens": 1000, "output_tokens": 50}}}`
 	require.NoError(t, os.WriteFile(journal, []byte(answer+"\n"), 0o644))
-	hook, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "session_id": "orch", "transcript_path": journal, "cwd": repo})
+	hook, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "session_id": "orch", "transcript_path": journal, "cwd": main})
 	require.NoError(t, err)
 	recorded, err := usage.Hook(db.Cache, "claude", hook, now)
 	require.NoError(t, err)

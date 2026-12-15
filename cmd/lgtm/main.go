@@ -201,9 +201,10 @@ type run struct {
 	settings *settings.Settings
 }
 
+// change is the run as a changing command sees it: with the database it changes the run's state in.
 type change struct {
 	*run
-	db *store.DB
+	database *store.DB
 }
 
 var errNoRun = errors.New("no run: lgtm run start")
@@ -237,7 +238,7 @@ func writeRun(db *store.DB) (*change, error) {
 	if r.id == 0 {
 		return nil, errNoRun
 	}
-	return &change{run: r, db: db}, nil
+	return &change{run: r, database: db}, nil
 }
 
 func (r *run) find(id string) error {
@@ -257,12 +258,13 @@ func (r *run) findFlag(cmd *cobra.Command, id string) error {
 	return r.find(id)
 }
 
-func (r *run) load(layers ...settings.Layer) error {
-	stored, err := layersOf(r.db, r.id, r.taskID)
+// load loads the settings of the task found, or of the run when the command names no task.
+func (r *run) load() error {
+	values, err := r.db.StoredValues(r.id)
 	if err != nil {
 		return err
 	}
-	r.settings, err = load(append(stored, layers...)...)
+	r.settings, err = load(values.Layers(r.taskID)...)
 	return err
 }
 
@@ -306,17 +308,15 @@ func (r *run) needGit(id string, task *pipeline.Task) error {
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
 }
 
-// apply is the only place a command with a run records its call, so it cannot store a change and leave the call out.
-func (c *change) apply(command, task string, write func() error) error {
-	if err := write(); err != nil {
-		return err
-	}
-	return record(c.db, c.id, command, task)
+// apply stores the change do makes with the command's call, in one transaction.
+func (w *change) apply(command, task string, do func(*store.Tx) error) error {
+	return w.database.Change(w.id, callOf(command, task), do)
 }
 
-func record(db *store.DB, run int64, command, task string) error {
+// callOf is the call of the command by the harness session lgtm runs in, now.
+func callOf(command, task string) store.Call {
 	driver, session := usage.Caller()
-	return db.Call(run, time.Now(), command, task, driver, session)
+	return store.Call{Time: time.Now(), Command: command, Task: task, Driver: driver, Session: session}
 }
 
 func openDB() (*store.DB, error) {
@@ -395,7 +395,7 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	if orchestrator, err := db.Caller(e.Run, e.Driver, e.Session); err != nil || !orchestrator {
 		return "", err
 	}
-	s, err := runSettings(db.Reader, e.Run, "")
+	s, err := runSettings(db.Reader, e.Run)
 	if err != nil {
 		return "", err
 	}
@@ -406,26 +406,31 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	return usage.Warning(readings), nil
 }
 
-func runSettings(db *store.Reader, run int64, task string) (*settings.Settings, error) {
+func runSettings(db *store.Reader, run int64) (*settings.Settings, error) {
+	repo, values, err := runValues(db, run)
+	if err != nil {
+		return nil, err
+	}
+	return loadAt(repo, values.Layers("")...)
+}
+
+func runValues(db *store.Reader, run int64) (string, settings.StoredValues, error) {
 	repo, err := db.RunRepo(run)
 	if err != nil {
-		return nil, err
+		return "", settings.StoredValues{}, err
 	}
-	layers, err := layersOf(db, run, task)
-	if err != nil {
-		return nil, err
-	}
-	return loadAt(repo, layers...)
+	values, err := db.StoredValues(run)
+	return repo, values, err
 }
 
 func harnesses(db *store.Reader, run int64) ([]string, error) {
-	tasks, err := db.TasksWithValues(run)
+	repo, values, err := runValues(db, run)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	for _, task := range append([]string{""}, tasks...) {
-		s, err := runSettings(db, run, task)
+	for _, task := range append([]string{""}, slices.Sorted(maps.Keys(values.Tasks))...) {
+		s, err := loadAt(repo, values.Layers(task)...)
 		if err != nil {
 			return nil, err
 		}

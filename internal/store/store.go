@@ -41,16 +41,12 @@ type Reader struct {
 	db *sql.DB
 }
 
-func (r *Reader) Close() error { return r.db.Close() }
-
 // DB is the database with its writes, over the queries of its Reader.
 type DB struct {
 	*Reader
 	*sql.DB
 	Path string
 }
-
-func (db *DB) Close() error { return db.DB.Close() }
 
 func Path() (string, error) {
 	dir := os.Getenv("XDG_DATA_HOME")
@@ -124,15 +120,63 @@ func (r *Reader) Run(repo string) (int64, error) {
 	return id, err
 }
 
-func (db *DB) StartRun(repo string, now time.Time) (int64, error) {
-	if _, err := db.Exec("INSERT OR IGNORE INTO runs (repo, started) VALUES (?, ?)", repo, FormatTime(now)); err != nil {
-		return 0, err
-	}
-	return db.Run(repo)
+// Call is a call of a changing command, as the calls of a run record it.
+type Call struct {
+	Time    time.Time
+	Command string
+	// Task is the task the command names; empty when it names none.
+	Task string
+	// Driver and Session name the harness session that called; empty outside one.
+	Driver, Session string
 }
 
-func (db *DB) Call(run int64, now time.Time, command, task, driver, session string) error {
-	_, err := db.Exec("INSERT INTO calls (run, time, command, task, driver, session) VALUES (?, ?, ?, ?, ?, ?)",
-		run, FormatTime(now), command, task, driver, session)
+// StartRun starts the run of the repository when it has none, with the call's time as its start, and records the call
+// in the same transaction. It returns the run, new or found.
+func (db *DB) StartRun(repo string, call Call) (int64, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT OR IGNORE INTO runs (repo, started) VALUES (?, ?)", repo, FormatTime(call.Time)); err != nil {
+		return 0, err
+	}
+	var run int64
+	if err := tx.QueryRow("SELECT id FROM runs WHERE repo = ?", repo).Scan(&run); err != nil {
+		return 0, err
+	}
+	if err := insertCall(tx, run, call); err != nil {
+		return 0, err
+	}
+	return run, tx.Commit()
+}
+
+// Tx is a change of the state of a run. Only Change makes one, and it records the change's call before it commits,
+// so a change without its call does not compile.
+type Tx struct {
+	tx  *sql.Tx
+	run int64
+}
+
+// Change runs do on a Tx of the run and records the call; both commit together or not at all. do writes through its
+// Tx only: a query on db inside it runs on another connection and does not see the change.
+func (db *DB) Change(run int64, call Call, do func(*Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := do(&Tx{tx: tx, run: run}); err != nil {
+		return err
+	}
+	if err := insertCall(tx, run, call); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertCall(tx *sql.Tx, run int64, call Call) error {
+	_, err := tx.Exec("INSERT INTO calls (run, time, command, task, driver, session) VALUES (?, ?, ?, ?, ?, ?)",
+		run, FormatTime(call.Time), call.Command, call.Task, call.Driver, call.Session)
 	return err
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
+	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
 )
 
@@ -39,7 +40,7 @@ func taskCreateCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			c, err := writeRun(db)
+			w, err := writeRun(db)
 			if err != nil {
 				return err
 			}
@@ -47,21 +48,26 @@ func taskCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := c.load(withLayer(nil, id, doc)...); err != nil {
-				return err
-			}
-			task := pipeline.Start(&c.settings.Pipeline, time.Now())
-			if err := c.needGit(id, task); err != nil {
-				return err
-			}
-			if err := c.apply("task create", id, func() error { return c.db.CreateTask(c.id, id, task, doc) }); err != nil {
-				return err
-			}
-			readings, err := usage.Readings(c.db.Reader, c.settings)
+			values, err := w.db.StoredValues(w.id)
 			if err != nil {
 				return err
 			}
-			return printTask(cmd, id, task, c.settings, c.repo, readings)
+			values.Tasks = map[string][]byte{id: doc}
+			if w.settings, err = load(values.Layers(id)...); err != nil {
+				return err
+			}
+			task := pipeline.Start(&w.settings.Pipeline, time.Now())
+			if err := w.needGit(id, task); err != nil {
+				return err
+			}
+			if err := w.apply("task create", id, func(tx *store.Tx) error { return tx.CreateTask(id, task, doc) }); err != nil {
+				return err
+			}
+			readings, err := usage.Readings(w.db, w.settings)
+			if err != nil {
+				return err
+			}
+			return printTask(cmd, id, task, w.settings, w.repo, readings)
 		},
 	}
 	c.Flags().StringArrayVarP(&v.files, "values", "f", nil, "a settings file whose settings are task values; repeat to merge several in order")
@@ -115,9 +121,6 @@ func taskListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := r.load(); err != nil {
-				return err
-			}
 			type row struct {
 				Task  string `yaml:"task"`
 				Step  string `yaml:"step"`
@@ -148,50 +151,50 @@ func taskAdvanceCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			c, err := writeRun(db)
+			w, err := writeRun(db)
 			if err != nil {
 				return err
 			}
-			if err := c.find(id); err != nil {
+			if err := w.find(id); err != nil {
 				return err
 			}
-			if err := c.load(); err != nil {
+			if err := w.load(); err != nil {
 				return err
 			}
-			prev := c.task.Step
-			if event == "LANDED" && c.settings.Pipeline.Branch(prev) {
-				if err := c.checkVerified(id, c.task); err != nil {
+			prev := w.task.Step
+			if event == "LANDED" && w.settings.Pipeline.Branch(prev) {
+				if err := w.checkVerified(id, w.task); err != nil {
 					return err
 				}
 			}
-			task, err := c.state.Advance(id, event, &c.settings.Pipeline)
+			task, err := w.state.Advance(id, event, &w.settings.Pipeline)
 			if err != nil {
 				return err
 			}
-			if err := c.needGit(id, task); err != nil {
+			if err := w.needGit(id, task); err != nil {
 				return err
 			}
-			if c.git {
+			if w.git {
 				switch {
-				case event == "PASS" && c.settings.Pipeline.Branch(prev):
-					if branch, commit, err := repo.Head(c.taskDir(id)); err == nil && commit != "" {
+				case event == "PASS" && w.settings.Pipeline.Branch(prev):
+					if branch, commit, err := repo.Head(w.taskDir(id)); err == nil && commit != "" {
 						task.VerifiedBranch, task.VerifiedCommit = branch, commit
 					}
-				case !c.settings.Pipeline.Branch(task.Step) || task.Step == "development":
+				case !w.settings.Pipeline.Branch(task.Step) || task.Step == "development":
 					task.VerifiedBranch, task.VerifiedCommit = "", ""
 				}
 			}
-			if err := c.apply("task advance "+event, id, func() error { return c.db.SaveTask(c.id, id, task) }); err != nil {
+			if err := w.apply("task advance "+event, id, func(tx *store.Tx) error { return tx.SaveTask(id, task) }); err != nil {
 				return err
 			}
-			if err := usage.Ingest(c.db, true); err != nil {
+			if err := usage.Ingest(w.database, true); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "usage not read:", err)
 			}
-			readings, err := usage.Readings(c.db.Reader, c.settings)
+			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
 				return err
 			}
-			return printTask(cmd, id, task, c.settings, c.repo, readings)
+			return printTask(cmd, id, task, w.settings, w.repo, readings)
 		},
 	}
 }
@@ -209,17 +212,17 @@ func taskDeleteCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			c, err := writeRun(db)
+			w, err := writeRun(db)
 			if err != nil {
 				return err
 			}
-			if err := c.find(id); err != nil {
+			if err := w.find(id); err != nil {
 				return err
 			}
-			if !c.task.Untouched() {
+			if !w.task.Untouched() {
 				return fmt.Errorf("task %s has left the step it was created at: it ends by the events of its workflow", id)
 			}
-			return c.apply("task delete", id, func() error { return c.db.DeleteTask(c.id, id) })
+			return w.apply("task delete", id, func(tx *store.Tx) error { return tx.DeleteTask(id) })
 		},
 	}
 }

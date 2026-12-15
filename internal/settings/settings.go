@@ -64,6 +64,59 @@ type Layer struct {
 	Doc []byte
 }
 
+// StoredValues are the values of a run: its own document and the document of each task given values of its own. A
+// nil document is none.
+type StoredValues struct {
+	Run   []byte
+	Tasks map[string][]byte
+}
+
+// Layers are what a scope loads over the settings files: the run's document for the run (task ""), and for a task the
+// run's document and then the task's.
+func (v StoredValues) Layers(task string) []Layer {
+	var out []Layer
+	if v.Run != nil {
+		out = append(out, Layer{Source: "run", Doc: v.Run})
+	}
+	if doc := v.Tasks[task]; task != "" && doc != nil {
+		out = append(out, Layer{Source: "task " + task, Doc: doc})
+	}
+	return out
+}
+
+// CheckChange refuses doc as the new document of the task, or of the run when task is empty, when a scope it affects
+// loads before the change and does not load after it; a nil doc removes the document. A run change affects the run's
+// scope and that of each task with values, a task change that task's scope. A scope that does not load before blocks
+// nothing, so values that stopped loading can be repaired. load is the caller's load of the settings files with the
+// layers over them.
+func (v StoredValues) CheckChange(task string, doc []byte, load func(...Layer) error) error {
+	after := v
+	after.Tasks = maps.Clone(v.Tasks)
+	scopes := []string{task}
+	if task == "" {
+		after.Run = doc
+		scopes = append(scopes, slices.Sorted(maps.Keys(v.Tasks))...)
+	} else if doc == nil {
+		delete(after.Tasks, task)
+	} else {
+		if after.Tasks == nil {
+			after.Tasks = map[string][]byte{}
+		}
+		after.Tasks[task] = doc
+	}
+	for _, scope := range scopes {
+		err := load(after.Layers(scope)...)
+		if err == nil || load(v.Layers(scope)...) != nil {
+			continue
+		}
+		if scope == "" {
+			return fmt.Errorf("the run would no longer load: %w", err)
+		}
+		return fmt.Errorf("task %s would no longer load: %w", scope, err)
+	}
+	return nil
+}
+
 // Role is performed by a child agent on Models, or by Command.
 type Role struct {
 	File       string   `json:"file,omitempty" yaml:"file,omitempty"`
@@ -198,33 +251,30 @@ func withoutNulls(m map[string]any) map[string]any {
 
 // Values merges, over the values in base, the settings files and the key=value pairs, in that order, and returns the
 // result as JSON. A key is a dotted path of the settings, such as limits.claude.seven_day; a value is read as YAML, so
-// [a, b] is a list and 80 a number. An empty base starts from no values.
+// [a, b] is a list and 80 a number. The pairs apply one at a time, so a later pair wins over an earlier one. An empty
+// base starts from no values.
 func Values(base []byte, files, pairs []string) ([]byte, error) {
-	merged := koanf.New(".")
-	if len(base) > 0 {
-		if err := merged.Load(rawbytes.Provider(base), kyaml.Parser()); err != nil {
-			return nil, fmt.Errorf("values: %w", err)
-		}
+	merged, err := parseValues(base)
+	if err != nil {
+		return nil, err
 	}
 	for _, path := range files {
 		if err := merged.Load(file.Provider(path), kyaml.Parser()); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	set := map[string]any{}
 	for _, pair := range pairs {
 		key, text, ok := strings.Cut(pair, "=")
 		if !ok || key == "" {
-			return nil, fmt.Errorf("--set %s: want key=value", pair)
+			return nil, fmt.Errorf("%s: want key=value", pair)
 		}
 		var value any
 		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
-			return nil, fmt.Errorf("--set %s: %w", pair, err)
+			return nil, fmt.Errorf("%s: %w", pair, err)
 		}
-		set[key] = value
-	}
-	if err := merged.Load(confmap.Provider(set, "."), nil); err != nil {
-		return nil, err
+		if err := merged.Load(confmap.Provider(map[string]any{key: value}, "."), nil); err != nil {
+			return nil, fmt.Errorf("%s: %w", pair, err)
+		}
 	}
 	return json.Marshal(merged.Raw())
 }
@@ -232,11 +282,9 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 // Unset removes each dotted key, with everything under it, from the values in base and returns the rest as JSON, or
 // nil when nothing is left. A key that base does not hold is refused.
 func Unset(base []byte, keys []string) ([]byte, error) {
-	values := koanf.New(".")
-	if len(base) > 0 {
-		if err := values.Load(rawbytes.Provider(base), kyaml.Parser()); err != nil {
-			return nil, fmt.Errorf("values: %w", err)
-		}
+	values, err := parseValues(base)
+	if err != nil {
+		return nil, err
 	}
 	for _, key := range keys {
 		if !values.Exists(key) {
@@ -249,6 +297,16 @@ func Unset(base []byte, keys []string) ([]byte, error) {
 		return nil, nil
 	}
 	return json.Marshal(raw)
+}
+
+func parseValues(base []byte) (*koanf.Koanf, error) {
+	values := koanf.New(".")
+	if len(base) > 0 {
+		if err := values.Load(rawbytes.Provider(base), kyaml.Parser()); err != nil {
+			return nil, fmt.Errorf("values: %w", err)
+		}
+	}
+	return values, nil
 }
 
 func (s *Settings) validate() error {

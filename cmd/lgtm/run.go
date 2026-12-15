@@ -1,8 +1,6 @@
 package main
 
 import (
-	"time"
-
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -34,11 +32,7 @@ func runStartCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			id, err := db.StartRun(main, time.Now())
-			if err != nil {
-				return err
-			}
-			if err := record(db, id, "run start", ""); err != nil {
+			if _, err := db.StartRun(main, callOf("run start", "")); err != nil {
 				return err
 			}
 			enc := yaml.NewEncoder(cmd.OutOrStdout())

@@ -7,46 +7,43 @@ import (
 	"time"
 
 	"github.com/hakastein/smith/agent"
+
+	"github.com/hakastein/lgtm/internal/settings"
 )
 
-// Values returns the values given for the task of the run, or for the run itself when task is empty, as a
-// JSON document. It returns nil and no error when none were given.
-func (r *Reader) Values(run int64, task string) ([]byte, error) {
-	var doc string
-	err := r.db.QueryRow("SELECT doc FROM settings_values WHERE run = ? AND task = ?", run, task).Scan(&doc)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return []byte(doc), err
-}
-
-// TasksWithValues returns the tasks of the run that were given values of their own, sorted.
-func (r *Reader) TasksWithValues(run int64) ([]string, error) {
-	rows, err := r.db.Query("SELECT task FROM settings_values WHERE run = ? AND task != '' ORDER BY task", run)
+// StoredValues returns the values of the run: its own document and that of each task with values.
+func (r *Reader) StoredValues(run int64) (settings.StoredValues, error) {
+	v := settings.StoredValues{}
+	rows, err := r.db.Query("SELECT task, doc FROM settings_values WHERE run = ?", run)
 	if err != nil {
-		return nil, err
+		return v, err
 	}
 	defer rows.Close()
-	var out []string
 	for rows.Next() {
-		var task string
-		if err := rows.Scan(&task); err != nil {
-			return nil, err
+		var task, doc string
+		if err := rows.Scan(&task, &doc); err != nil {
+			return v, err
 		}
-		out = append(out, task)
+		if task == "" {
+			v.Run = []byte(doc)
+			continue
+		}
+		if v.Tasks == nil {
+			v.Tasks = map[string][]byte{}
+		}
+		v.Tasks[task] = []byte(doc)
 	}
-	return out, rows.Err()
+	return v, rows.Err()
 }
 
-// SetValues replaces the values of the task of the run, or of the run itself when task is empty. A nil doc
-// removes them.
-func (db *DB) SetValues(run int64, task string, doc []byte) error {
+// SetValues replaces the values of the task, or of the run when task is empty. A nil doc removes them.
+func (tx *Tx) SetValues(task string, doc []byte) error {
 	if doc == nil {
-		_, err := db.Exec("DELETE FROM settings_values WHERE run = ? AND task = ?", run, task)
+		_, err := tx.tx.Exec("DELETE FROM settings_values WHERE run = ? AND task = ?", tx.run, task)
 		return err
 	}
-	_, err := db.Exec(`INSERT INTO settings_values (run, task, doc) VALUES (?, ?, ?)
-		ON CONFLICT (run, task) DO UPDATE SET doc = excluded.doc`, run, task, string(doc))
+	_, err := tx.tx.Exec(`INSERT INTO settings_values (run, task, doc) VALUES (?, ?, ?)
+		ON CONFLICT (run, task) DO UPDATE SET doc = excluded.doc`, tx.run, task, string(doc))
 	return err
 }
 
@@ -102,7 +99,7 @@ func (db *DB) SaveSubscription(driver string, checked time.Time, limits *agent.L
 	return err
 }
 
-// Caller reports whether the session of the harness has called lgtm in the run.
+// Caller reports whether the session of the harness has called a changing lgtm command in the run.
 func (r *Reader) Caller(run int64, driver, session string) (bool, error) {
 	var n int
 	err := r.db.QueryRow("SELECT count(*) FROM calls WHERE run = ? AND driver = ? AND session = ?", run, driver, session).Scan(&n)

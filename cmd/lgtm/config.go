@@ -61,22 +61,22 @@ func configSetCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			c, err := writeRun(db)
+			w, err := writeRun(db)
 			if err != nil {
 				return err
 			}
-			if err := c.findFlag(cmd, task); err != nil {
+			if err := w.findFlag(cmd, task); err != nil {
 				return err
 			}
-			base, err := c.db.Values(c.id, c.taskID)
+			values, err := w.db.StoredValues(w.id)
 			if err != nil {
 				return err
 			}
-			doc, err := v.doc(base)
+			doc, err := v.doc(w.valuesOf(values))
 			if err != nil {
 				return err
 			}
-			return c.storeValues("config set", doc)
+			return w.storeValues("config set", values, doc)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "store task values of this task instead of run values")
@@ -99,24 +99,24 @@ func configUnsetCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			c, err := writeRun(db)
+			w, err := writeRun(db)
 			if err != nil {
 				return err
 			}
-			if err := c.findFlag(cmd, task); err != nil {
+			if err := w.findFlag(cmd, task); err != nil {
+				return err
+			}
+			values, err := w.db.StoredValues(w.id)
+			if err != nil {
 				return err
 			}
 			var doc []byte
 			if !all {
-				base, err := c.db.Values(c.id, c.taskID)
-				if err != nil {
-					return err
-				}
-				if doc, err = settings.Unset(base, keys); err != nil {
-					return fmt.Errorf("%s: %w", valuesName(c.taskID), err)
+				if doc, err = settings.Unset(w.valuesOf(values), keys); err != nil {
+					return fmt.Errorf("%s: %w", valuesName(w.taskID), err)
 				}
 			}
-			return c.storeValues("config unset", doc)
+			return w.storeValues("config unset", values, doc)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "remove from the task values of this task instead of the run values")
@@ -137,65 +137,24 @@ func (v values) doc(base []byte) ([]byte, error) {
 	return settings.Values(base, v.files, v.pairs)
 }
 
-// storeValues replaces the values of the task found, or the run values, with doc; nil removes them.
-func (c *change) storeValues(command string, doc []byte) error {
-	if err := c.checkValues(doc); err != nil {
-		return err
+// valuesOf is the document of the task found, or of the run when the command names no task.
+func (w *change) valuesOf(values settings.StoredValues) []byte {
+	if w.taskID == "" {
+		return values.Run
 	}
-	return c.apply(command, c.taskID, func() error { return c.db.SetValues(c.id, c.taskID, doc) })
+	return values.Tasks[w.taskID]
 }
 
-// checkValues never loads the layer doc replaces on its own account, so values that stopped loading can be
-// repaired. A run change is refused only for a task that loaded over the old run values and would not over doc.
-func (c *change) checkValues(doc []byte) error {
-	runDoc, err := c.db.Values(c.id, "")
-	if err != nil {
+// storeValues replaces the document of the task found, or the run's, with doc; nil removes it.
+func (w *change) storeValues(command string, values settings.StoredValues, doc []byte) error {
+	check := func(layers ...settings.Layer) error {
+		_, err := load(layers...)
 		return err
 	}
-	if c.taskID != "" {
-		if doc == nil {
-			return nil
-		}
-		_, err := load(withLayer(withLayer(nil, "", runDoc), c.taskID, doc)...)
+	if err := values.CheckChange(w.taskID, doc, check); err != nil {
 		return err
 	}
-	if doc != nil {
-		if _, err := load(withLayer(nil, "", doc)...); err != nil {
-			return err
-		}
-	}
-	tasks, err := c.db.TasksWithValues(c.id)
-	if err != nil {
-		return err
-	}
-	for _, t := range tasks {
-		taskDoc, err := c.db.Values(c.id, t)
-		if err != nil {
-			return err
-		}
-		_, after := load(withLayer(withLayer(nil, "", doc), t, taskDoc)...)
-		if after == nil {
-			continue
-		}
-		if _, before := load(withLayer(withLayer(nil, "", runDoc), t, taskDoc)...); before == nil {
-			return fmt.Errorf("the task values of %s would no longer load over these run values: %w", t, after)
-		}
-	}
-	return nil
-}
-
-func withLayer(layers []settings.Layer, task string, doc []byte) []settings.Layer {
-	if doc == nil {
-		return layers
-	}
-	return append(layers, settings.Layer{Source: sourceOf(task), Doc: doc})
-}
-
-func sourceOf(task string) string {
-	if task == "" {
-		return "run"
-	}
-	return "task " + task
+	return w.apply(command, w.taskID, func(tx *store.Tx) error { return tx.SetValues(w.taskID, doc) })
 }
 
 func valuesName(task string) string {
@@ -203,23 +162,4 @@ func valuesName(task string) string {
 		return "run values"
 	}
 	return "task values of " + task
-}
-
-func layersOf(db *store.Reader, run int64, task string) ([]settings.Layer, error) {
-	if run == 0 {
-		return nil, nil
-	}
-	scopes := []string{""}
-	if task != "" {
-		scopes = append(scopes, task)
-	}
-	var out []settings.Layer
-	for _, scope := range scopes {
-		doc, err := db.Values(run, scope)
-		if err != nil {
-			return nil, err
-		}
-		out = withLayer(out, scope, doc)
-	}
-	return out, nil
 }

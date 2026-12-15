@@ -26,7 +26,7 @@ func builtin(t *testing.T) *machine.Machine {
 // begin returns the built-in pipeline and a state in which T-1 has just started.
 func begin(t *testing.T) (*pipeline.State, *machine.Machine) {
 	t.Helper()
-	st, m := begin(t)
+	st, m := pipeline.NewState(nil), builtin(t)
 	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
 	return st, m
 }
@@ -251,7 +251,13 @@ pipeline:
   initial: write
   states:
     write: {meta: {roles: [worker]}, on: {DONE: check}}
-    check: {meta: {roles: [checker]}, on: {PASS: done, FAIL: write}}
+    check:
+      meta: {roles: [checker]}
+      on:
+        PASS: done
+        FAIL:
+          - {target: write, guard: {type: limit, params: {max: 3}}}
+          - done
     done: {type: final}
 `), 0o644))
 	s, err := settings.Load(t.TempDir(), repo)

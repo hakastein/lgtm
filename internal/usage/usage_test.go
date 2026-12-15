@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,14 @@ func priceList(t *testing.T, input, output string) string {
 	doc := `{"` + model + `": {"litellm_provider": "anthropic", "mode": "chat", "input_cost_per_token": ` + input + `, "output_cost_per_token": ` + output + `}}`
 	require.NoError(t, os.WriteFile(path, []byte(doc), 0o644))
 	return path
+}
+
+// pricesValue is the stored settings value that names a price list, escaped as JSON on every OS.
+func pricesValue(t *testing.T, list string) string {
+	t.Helper()
+	values, err := json.Marshal(map[string]string{"prices": list})
+	require.NoError(t, err)
+	return string(values)
 }
 
 // ingested prices its one answer by the model in `model`.
@@ -47,8 +56,9 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 	answer := `{"type": "assistant", "sessionId": "orch", "timestamp": "` + now.Format(time.RFC3339Nano) + `", "message": {"id": "a1", "model": "` + model +
 		`", "usage": {"input_tokens": 1000, "output_tokens": 50}}}`
 	require.NoError(t, os.WriteFile(journal, []byte(answer+"\n"), 0o644))
-	hook := `{"hook_event_name": "Stop", "session_id": "orch", "transcript_path": "` + journal + `", "cwd": "` + repo + `"}`
-	recorded, err := usage.Hook(db.Cache, "claude", []byte(hook), now)
+	hook, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "session_id": "orch", "transcript_path": journal, "cwd": repo})
+	require.NoError(t, err)
+	recorded, err := usage.Hook(db.Cache, "claude", hook, now)
 	require.NoError(t, err)
 	require.NotNil(t, recorded)
 
@@ -65,7 +75,7 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 func TestIngestPricesAJournalFromThePriceListOfTheRunValuesWhenTheFilesNameNone(t *testing.T) {
 	list := priceList(t, "4e-06", "2e-05")
 
-	session, requests := ingested(t, "models: [m]\nprices: \"\"\n", `{"prices": "`+list+`"}`)
+	session, requests := ingested(t, "models: [m]\nprices: \"\"\n", pricesValue(t, list))
 
 	assert.Empty(t, session.Error, "the settings of the run load with its stored values")
 	require.Len(t, requests, 1)
@@ -77,7 +87,7 @@ func TestIngestPricesAJournalFromThePriceListOfTheRunValuesOverTheFiles(t *testi
 	files := priceList(t, "1e-06", "1e-06")
 	run := priceList(t, "4e-06", "2e-05")
 
-	session, requests := ingested(t, "models: [m]\nprices: "+files+"\n", `{"prices": "`+run+`"}`)
+	session, requests := ingested(t, "models: [m]\nprices: "+files+"\n", pricesValue(t, run))
 
 	assert.Empty(t, session.Error)
 	require.Len(t, requests, 1)

@@ -39,6 +39,7 @@ var toReview = []string{"DONE", "DONE", "APPROVED", "DONE", "DONE"}
 var (
 	fix      = machine.Edge{From: "review-triage", Event: "FIX", To: "development"}
 	fixTests = machine.Edge{From: "review-triage", Event: "FIX_TESTS", To: "tests"}
+	qaFail   = machine.Edge{From: "qa", Event: "FAIL", To: "failed"}
 )
 
 func limit(t *testing.T, m *machine.Machine, e machine.Edge) int {
@@ -148,7 +149,8 @@ func TestAFailedQAStartsTheTestsOverWithReview(t *testing.T) {
 	assert.Equal(t, "tests", task.Step)
 	assert.Equal(t, "review", walk(t, st, m, "DONE", "DONE").Step)
 
-	for range limit(t, m, machine.Edge{From: "qa", Event: "FAIL", To: "failed"}) - 1 {
+	failsLeftAfterTheFirst := limit(t, m, qaFail) - 1
+	for range failsLeftAfterTheFirst {
 		walk(t, st, m, "PASS", "FAIL", "DONE", "DONE")
 	}
 	task = walk(t, st, m, "PASS", "FAIL")

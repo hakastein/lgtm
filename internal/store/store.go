@@ -35,8 +35,7 @@ func ParseTime(s string) time.Time {
 	return t
 }
 
-// Reader runs the queries of the database and no write: a command that only reads holds a Reader, so a write in it
-// does not compile.
+// Reader runs the queries of the database and no write.
 type Reader struct {
 	db *sql.DB
 }

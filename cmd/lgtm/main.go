@@ -537,9 +537,10 @@ func ingestCmd() *cobra.Command {
 }
 
 func reportCmd() *cobra.Command {
-	return &cobra.Command{
+	var open bool
+	c := &cobra.Command{
 		Use:   "report",
-		Short: "Open the report on the run's time, tokens and cost in the browser; Ctrl+C stops it",
+		Short: "Serve the report on the run's time, tokens and cost; the address is printed, --open opens it in the browser; Ctrl+C stops it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
@@ -571,10 +572,14 @@ func reportCmd() *cobra.Command {
 			}
 			url := "http://" + ln.Addr().String() + "/"
 			fmt.Fprintln(cmd.OutOrStdout(), url)
-			report.Browse(url)
+			if open {
+				report.Browse(url)
+			}
 			return http.Serve(ln, report.Handler(build))
 		},
 	}
+	c.Flags().BoolVar(&open, "open", false, "open the address in the browser")
+	return c
 }
 
 func checkCmd() *cobra.Command {

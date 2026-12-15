@@ -105,7 +105,7 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 | `lgtm task list` | after context compaction | the step of every task |
 | `lgtm config set [--task <ID>] <key>=<value>…`, `lgtm config unset [--task <ID>] <key>…` | when the owner changes the settings of the run or of one task | a refusal, with exit 1, when the change would break the run or a task |
 | `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid flowchart, with the task's step and counts |
-| `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
+| `lgtm report [--open]` | when the owner asks how the run went | the address of a page with time, tokens and cost by task, role, model and session, served until stopped; `--open` opens it in the browser. Leave it running and give the owner the address |
 
 Load the skills that `lgtm task create`, `lgtm task show` and `lgtm task advance` print under `orchestrator` before you act on a step. Read what `task create` or `task advance` printed before you launch anything: do the step it printed and no other.
 

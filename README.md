@@ -229,7 +229,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm task list` | prints the step of every task as YAML |
 | `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
-| `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session |
+| `lgtm report [--open]` | serves the report on the run (time, tokens, cache, cost and waiting by task, role, model and session) and prints its address until stopped; `--open` also opens it in the browser |
 
 A command either reads or changes state, and a read is safe to run at any time; [SETTINGS.md](skills/setup-lgtm/SETTINGS.md) says which is which.
 

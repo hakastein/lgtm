@@ -11,7 +11,6 @@ import (
 	"github.com/hakastein/lgtm/internal/settings"
 )
 
-// StoredValues returns the values of the run: its own document and that of each task with values.
 func (r *Reader) StoredValues(run int64) (settings.StoredValues, error) {
 	v := settings.StoredValues{}
 	rows, err := r.db.Query("SELECT task, doc FROM settings_values WHERE run = ?", run)

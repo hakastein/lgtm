@@ -249,7 +249,7 @@ func TestValuesApplyThePairsInTheOrderGiven(t *testing.T) {
 	whole := `tools.t={check: "true", for: [all]}`
 	narrow := `tools.t.check="false"`
 
-	// The pairs went into one map before, and its iteration order decided which one won.
+	// A map would pick the winner at random, so the pairs are applied 40 times in both orders.
 	for range 40 {
 		later, err := settings.Values(nil, nil, []string{whole, narrow})
 		require.NoError(t, err)

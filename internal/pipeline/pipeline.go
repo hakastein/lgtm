@@ -94,7 +94,6 @@ func (st *State) IDs() []string {
 	return ids
 }
 
-// Start returns a new task that entered the initial step of m at now.
 func Start(m *machine.Machine, now time.Time) *Task {
 	task := &Task{}
 	task.enter(m.Start(), m, now)

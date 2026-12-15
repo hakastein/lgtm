@@ -44,8 +44,11 @@ type Reader struct {
 // DB is the database with its writes, over the queries of its Reader.
 type DB struct {
 	*Reader
-	*sql.DB
 	Path string
+}
+
+func (db *DB) Close() error {
+	return db.db.Close()
 }
 
 func Path() (string, error) {
@@ -77,7 +80,7 @@ func Open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return &DB{Reader: &Reader{db: db}, DB: db, Path: path}, nil
+	return &DB{Reader: &Reader{db: db}, Path: path}, nil
 }
 
 func migrate(db *sql.DB, path string) error {
@@ -133,7 +136,7 @@ type Call struct {
 // StartRun starts the run of the repository when it has none, with the call's time as its start, and records the call
 // in the same transaction. It returns the run, new or found.
 func (db *DB) StartRun(repo string, call Call) (int64, error) {
-	tx, err := db.Begin()
+	tx, err := db.db.Begin()
 	if err != nil {
 		return 0, err
 	}
@@ -161,7 +164,7 @@ type Tx struct {
 // Change runs do on a Tx of the run and records the call; both commit together or not at all. do writes through its
 // Tx only: a query on db inside it runs on another connection and does not see the change.
 func (db *DB) Change(run int64, call Call, do func(*Tx) error) error {
-	tx, err := db.Begin()
+	tx, err := db.db.Begin()
 	if err != nil {
 		return err
 	}

@@ -56,14 +56,6 @@ func pipelineCmd() *cobra.Command {
 		Short: "Print the pipeline as a Mermaid flowchart, its loops with their limits; with --task, the task's step and the limited transitions it took",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !cmd.Flags().Changed("task") {
-				s, err := load()
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprint(cmd.OutOrStdout(), s.Pipeline.Mermaid("", nil))
-				return err
-			}
 			db, err := openDB()
 			if err != nil {
 				return err
@@ -73,13 +65,18 @@ func pipelineCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := r.find(task); err != nil {
+			if err := r.findFlag(cmd, task); err != nil {
 				return err
 			}
 			if err := r.load(); err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), r.settings.Pipeline.Mermaid(r.task.Step, r.task.Taken(&r.settings.Pipeline)))
+			m := &r.settings.Pipeline
+			if r.task == nil {
+				_, err = fmt.Fprint(cmd.OutOrStdout(), m.Mermaid("", nil))
+				return err
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), m.Mermaid(r.task.Step, r.task.Taken(m)))
 			return err
 		},
 	}
@@ -264,8 +261,21 @@ func (r *run) load() error {
 	if err != nil {
 		return err
 	}
-	r.settings, err = load(values.Layers(r.taskID)...)
+	return r.loadOver(values)
+}
+
+func (r *run) loadOver(values settings.StoredValues) error {
+	var err error
+	r.settings, err = loadAt(r.repo, values.Layers(r.taskID)...)
 	return err
+}
+
+func (r *run) harnesses() ([]string, error) {
+	values, err := r.db.StoredValues(r.id)
+	if err != nil {
+		return nil, err
+	}
+	return harnesses(r.repo, values)
 }
 
 func (r *run) taskDir(id string) string {
@@ -313,7 +323,6 @@ func (w *change) apply(command, task string, do func(*store.Tx) error) error {
 	return w.database.Change(w.id, callOf(command, task), do)
 }
 
-// callOf is the call of the command by the harness session lgtm runs in, now.
 func callOf(command, task string) store.Call {
 	driver, session := usage.Caller()
 	return store.Call{Time: time.Now(), Command: command, Task: task, Driver: driver, Session: session}
@@ -423,11 +432,7 @@ func runValues(db *store.Reader, run int64) (string, settings.StoredValues, erro
 	return repo, values, err
 }
 
-func harnesses(db *store.Reader, run int64) ([]string, error) {
-	repo, values, err := runValues(db, run)
-	if err != nil {
-		return nil, err
-	}
+func harnesses(repo string, values settings.StoredValues) ([]string, error) {
 	seen := map[string]bool{}
 	for _, task := range append([]string{""}, slices.Sorted(maps.Keys(values.Tasks))...) {
 		s, err := loadAt(repo, values.Layers(task)...)
@@ -460,7 +465,11 @@ func refreshCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			hs, err := harnesses(db.Reader, run)
+			repo, values, err := runValues(db.Reader, run)
+			if err != nil {
+				return err
+			}
+			hs, err := harnesses(repo, values)
 			if err != nil {
 				return err
 			}
@@ -491,11 +500,9 @@ func limitsCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			hs := slices.Sorted(maps.Keys(r.settings.Limits))
-			if r.id != 0 {
-				if hs, err = harnesses(r.db, r.id); err != nil {
-					return err
-				}
+			hs, err := r.harnesses()
+			if err != nil {
+				return err
 			}
 			if len(hs) > 0 {
 				if err := usage.Refresh(db, hs, time.Now(), limitsMaxAge, true); err != nil {
@@ -546,28 +553,28 @@ func reportCmd() *cobra.Command {
 		Short: "Open the report on the run's time, tokens and cost in the browser; Ctrl+C stops it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			main, err := mainRepo()
-			if err != nil {
-				return err
-			}
 			db, err := openDB()
 			if err != nil {
 				return err
 			}
 			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
 			var roles []string
 			var m *machine.Machine
-			if s, err := load(); err == nil {
-				for name := range s.Roles {
+			if err := r.load(); err == nil {
+				for name := range r.settings.Roles {
 					roles = append(roles, name)
 				}
-				m = &s.Pipeline
+				m = &r.settings.Pipeline
 			}
 			build := func() (*report.Report, error) {
 				if err := usage.Ingest(db, true); err != nil {
 					return nil, err
 				}
-				return report.Build(db.Reader, main, roles, m, time.Now())
+				return report.Build(db.Reader, r.main, roles, m, time.Now())
 			}
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -632,7 +639,11 @@ func checkCmd() *cobra.Command {
 			if err := usage.Ingest(db, true); err != nil {
 				return err
 			}
-			if hs := slices.Sorted(maps.Keys(s.Limits)); len(hs) > 0 {
+			hs, err := r.harnesses()
+			if err != nil {
+				return err
+			}
+			if len(hs) > 0 {
 				if err := usage.Refresh(db, hs, time.Now(), 0, true); err != nil {
 					return err
 				}
@@ -669,14 +680,6 @@ func checkCmd() *cobra.Command {
 			return nil
 		},
 	}
-}
-
-func load(layers ...settings.Layer) (*settings.Settings, error) {
-	root, _, err := repoRoot()
-	if err != nil {
-		return nil, err
-	}
-	return loadAt(root, layers...)
 }
 
 func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {

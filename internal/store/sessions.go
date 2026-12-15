@@ -21,7 +21,7 @@ type Event struct {
 }
 
 func (db *DB) Event(e Event) error {
-	tx, err := db.Begin()
+	tx, err := db.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func (r *Reader) Sessions(run int64) ([]Session, error) {
 }
 
 func (db *DB) Failed(journal string, err error) error {
-	_, e := db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
+	_, e := db.db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
 	return e
 }
 
@@ -115,7 +115,7 @@ type Request struct {
 }
 
 func (db *DB) Read(s Session, j *Batch) (bool, error) {
-	tx, err := db.Begin()
+	tx, err := db.db.Begin()
 	if err != nil {
 		return false, err
 	}

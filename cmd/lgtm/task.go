@@ -53,7 +53,8 @@ func taskCreateCmd() *cobra.Command {
 				return err
 			}
 			values.Tasks = map[string][]byte{id: doc}
-			if w.settings, err = load(values.Layers(id)...); err != nil {
+			w.taskID = id
+			if err := w.loadOver(values); err != nil {
 				return err
 			}
 			task := pipeline.Start(&w.settings.Pipeline, time.Now())

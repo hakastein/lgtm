@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/hakastein/lgtm/internal/machine"
+	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 )
@@ -176,4 +177,158 @@ func TestADatabaseOfANewerLgtmIsRefused(t *testing.T) {
 	_, err = store.Open(path)
 
 	assert.ErrorContains(t, err, "update LGTM")
+}
+
+func ownPipeline(t *testing.T) *machine.Machine {
+	t.Helper()
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+roles:
+  worker: {assignment: write}
+  checker: {assignment: check}
+pipeline:
+  initial: write
+  states:
+    write: {meta: {roles: [worker]}, on: {DONE: check}}
+    check: {meta: {roles: [checker]}, on: {PASS: done}}
+    done: {type: final}
+`), 0o644))
+	s, err := settings.Load(t.TempDir(), repo)
+	require.NoError(t, err)
+	return &s.Pipeline
+}
+
+func firstStep(now time.Time) *pipeline.Task {
+	return &pipeline.Task{Step: "write", Round: 1, Visits: []pipeline.Visit{{Step: "write", Round: 1, Entered: now}}}
+}
+
+func TestCreateTaskStoresTheTaskItsFirstVisitAndItsValuesTogether(t *testing.T) {
+	db := open(t)
+	run, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+	now := time.Now()
+
+	require.NoError(t, db.CreateTask(run, "T-1", firstStep(now), []byte(`{"models": ["x"]}`)))
+
+	st, err := db.State(run)
+	require.NoError(t, err)
+	task := st.Tasks["T-1"]
+	require.NotNil(t, task)
+	assert.Equal(t, "write", task.Step)
+	assert.Equal(t, 1, task.Round)
+	require.Len(t, task.Visits, 1)
+	assert.Equal(t, "write", task.Visits[0].Step)
+	assert.WithinDuration(t, now, task.Visits[0].Entered, time.Millisecond)
+	assert.Empty(t, task.Visits[0].Outcome)
+	doc, err := db.Values(run, "T-1")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"models": ["x"]}`, string(doc))
+}
+
+func TestCreateTaskWithoutValuesStoresNone(t *testing.T) {
+	db := open(t)
+	run, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+
+	require.NoError(t, db.CreateTask(run, "T-1", firstStep(time.Now()), nil))
+
+	tasks, err := db.TasksWithValues(run)
+	require.NoError(t, err)
+	assert.Empty(t, tasks)
+	doc, err := db.Values(run, "T-1")
+	require.NoError(t, err)
+	assert.Nil(t, doc)
+}
+
+func TestCreateTaskRefusesAnExistingIDAndChangesNothing(t *testing.T) {
+	db := open(t)
+	run, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.CreateTask(run, "T-1", firstStep(time.Now()), []byte(`{"models": ["x"]}`)))
+	st, err := db.State(run)
+	require.NoError(t, err)
+	task, err := st.Advance("T-1", "DONE", ownPipeline(t))
+	require.NoError(t, err)
+	require.NoError(t, db.SaveTask(run, "T-1", task))
+
+	err = db.CreateTask(run, "T-1", firstStep(time.Now()), []byte(`{"models": ["y"]}`))
+
+	assert.EqualError(t, err, "task T-1 exists")
+	st, err = db.State(run)
+	require.NoError(t, err)
+	assert.Equal(t, "check", st.Tasks["T-1"].Step)
+	assert.Len(t, st.Tasks["T-1"].Visits, 2)
+	doc, err := db.Values(run, "T-1")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"models": ["x"]}`, string(doc))
+}
+
+func TestTheSameIDIsAFreshTaskInAnotherRun(t *testing.T) {
+	db := open(t)
+	first, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+	other, err := db.StartRun("/other", time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.CreateTask(first, "T-1", firstStep(time.Now()), nil))
+
+	assert.NoError(t, db.CreateTask(other, "T-1", firstStep(time.Now()), nil))
+}
+
+func TestDeleteTaskRemovesTheTaskItsVisitsAndItsValuesAndNoOther(t *testing.T) {
+	db := open(t)
+	run, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["run"]}`)))
+	require.NoError(t, db.CreateTask(run, "T-1", firstStep(time.Now()), []byte(`{"models": ["x"]}`)))
+	require.NoError(t, db.CreateTask(run, "T-2", firstStep(time.Now()), []byte(`{"models": ["y"]}`)))
+
+	require.NoError(t, db.DeleteTask(run, "T-1"))
+
+	st, err := db.State(run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"T-2"}, st.IDs())
+	assert.Len(t, st.Tasks["T-2"].Visits, 1)
+	tasks, err := db.TasksWithValues(run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"T-2"}, tasks)
+	doc, err := db.Values(run, "T-1")
+	require.NoError(t, err)
+	assert.Nil(t, doc)
+	runDoc, err := db.Values(run, "")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"models": ["run"]}`, string(runDoc))
+	assert.NoError(t, db.CreateTask(run, "T-1", firstStep(time.Now()), nil), "the ID is free again")
+}
+
+func TestTheReaderSeesWhatTheWritesStored(t *testing.T) {
+	db := open(t)
+	run, err := db.StartRun("/repo", time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.SetValues(run, "", []byte(`{"models": ["run"]}`)))
+	require.NoError(t, db.CreateTask(run, "T-1", firstStep(time.Now()), []byte(`{"models": ["x"]}`)))
+	require.NoError(t, db.Call(run, time.Now(), "task create", "T-1", "claude", "s1"))
+	var reader *store.Reader = db.Reader
+
+	found, err := reader.Run("/repo")
+	require.NoError(t, err)
+	repo, err := reader.RunRepo(run)
+	require.NoError(t, err)
+	st, err := reader.State(run)
+	require.NoError(t, err)
+	doc, err := reader.Values(run, "")
+	require.NoError(t, err)
+	tasks, err := reader.TasksWithValues(run)
+	require.NoError(t, err)
+	caller, err := reader.Caller(run, "claude", "s1")
+	require.NoError(t, err)
+	stranger, err := reader.Caller(run, "claude", "s2")
+	require.NoError(t, err)
+
+	assert.Equal(t, run, found)
+	assert.Equal(t, "/repo", repo)
+	assert.Equal(t, []string{"T-1"}, st.IDs())
+	assert.JSONEq(t, `{"models": ["run"]}`, string(doc))
+	assert.Equal(t, []string{"T-1"}, tasks)
+	assert.True(t, caller)
+	assert.False(t, stranger)
 }

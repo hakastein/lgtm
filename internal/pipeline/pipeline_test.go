@@ -196,3 +196,26 @@ func TestEveryStepIsTimedFromEntryToEvent(t *testing.T) {
 	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
 	assert.Equal(t, pipeline.Visit{Step: "tests", Round: 1, Entered: clock}, task.Visits[3])
 }
+
+func TestFindReturnsTheTaskAndRefusesAnUnknownOne(t *testing.T) {
+	known := &pipeline.Task{Step: "design", Round: 1}
+	st := pipeline.NewState(map[string]*pipeline.Task{"T-1": known})
+
+	got, err := st.Find("T-1")
+	require.NoError(t, err)
+	assert.Same(t, known, got)
+
+	got, err = st.Find("T1")
+	assert.Nil(t, got)
+	assert.EqualError(t, err, "task T1 does not exist")
+	assert.Len(t, st.Tasks, 1, "a lookup brings no task into being")
+}
+
+func TestAdvanceRefusesAnUnknownTaskLikeFind(t *testing.T) {
+	st := pipeline.NewState(nil)
+
+	_, err := st.Advance("T-1", "DONE", builtin(t))
+
+	assert.EqualError(t, err, "task T-1 does not exist")
+	assert.Empty(t, st.Tasks)
+}

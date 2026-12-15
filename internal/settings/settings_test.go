@@ -250,6 +250,52 @@ func TestValuesRefuseAPairWithoutAValue(t *testing.T) {
 	require.ErrorContains(t, err, "want key=value")
 }
 
+func TestUnsetRemovesTheKeyAndLeavesItsSiblings(t *testing.T) {
+	base := []byte(`{"limits": {"claude": {"seven_day": 80, "five_hour": 90}}, "roles": {"lead": {"models": ["a"]}}, "models": ["m"]}`)
+
+	doc, err := settings.Unset(base, []string{"limits.claude.seven_day", "models"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"limits": {"claude": {"five_hour": 90}}, "roles": {"lead": {"models": ["a"]}}}`, string(doc))
+}
+
+func TestUnsetOfAKeyWithChildrenRemovesThemAll(t *testing.T) {
+	base := []byte(`{"tools": {"t": {"check": true, "for": ["all"]}, "u": {"check": false}}}`)
+
+	doc, err := settings.Unset(base, []string{"tools.t"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"tools": {"u": {"check": false}}}`, string(doc))
+}
+
+func TestUnsetOfTheLastKeyLeavesNothing(t *testing.T) {
+	base := []byte(`{"limits": {"claude": {"seven_day": 80}}}`)
+
+	doc, err := settings.Unset(base, []string{"limits.claude.seven_day"})
+
+	require.NoError(t, err)
+	assert.Nil(t, doc)
+}
+
+func TestUnsetRefusesAKeyThatIsNotInTheValues(t *testing.T) {
+	base := []byte(`{"limits": {"claude": {"seven_day": 80}}}`)
+
+	for _, key := range []string{"nope", "limits.codex", "limits.claude.seven_day.deeper"} {
+		_, err := settings.Unset(base, []string{key})
+
+		assert.ErrorContains(t, err, key)
+	}
+}
+
+func TestUnsetKeepsANullThatHidesAKeyOfTheLayersBelow(t *testing.T) {
+	base := []byte(`{"models": null, "limits": {"claude": {"seven_day": 80}}}`)
+
+	doc, err := settings.Unset(base, []string{"limits.claude.seven_day"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"models": null}`, string(doc))
+}
+
 func TestTheRepositorysPipelineReplacesThePersonalOneWhole(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), `

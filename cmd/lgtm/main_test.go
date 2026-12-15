@@ -5,11 +5,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 var lgtm string
@@ -59,23 +59,32 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "models:\n  - m", "lgtm.yaml of the parent directory applies")
 
-	out, err = lgtm(sub, "task", "T-1")
+	out, err = lgtm(sub, "task", "show", "T-1")
+	require.Error(t, err)
+	assert.Contains(t, out, "task T-1 does not exist")
+
+	out, err = lgtm(sub, "task", "create", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "step: design")
 	assert.Contains(t, out, "events:\n  - DONE")
+	out, err = lgtm(sub, "task", "create", "T-1")
+	require.Error(t, err)
+	assert.Contains(t, out, "task T-1 exists")
 	for _, want := range []string{"step: design-review", "step: approval"} {
-		out, err = lgtm(dir, "advance", "T-1", "DONE")
+		out, err = lgtm(dir, "task", "advance", "T-1", "DONE")
 		require.NoError(t, err, out)
 		assert.Contains(t, out, want)
 	}
 
-	out, err = lgtm(sub, "advance", "T-1", "APPROVED")
+	out, err = lgtm(sub, "task", "advance", "T-1", "APPROVED")
 	require.Error(t, err)
 	assert.Contains(t, out, "git")
 
-	out, err = lgtm(dir, "status")
+	out, err = lgtm(dir, "task", "list")
 	require.NoError(t, err, out)
-	assert.Equal(t, "T-1\tapproval\tround 1", strings.TrimSpace(out))
+	var listed []map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(out), &listed), out)
+	assert.Equal(t, []map[string]any{{"task": "T-1", "step": "approval", "round": 1}}, listed)
 }
 
 func TestPipelineOfATaskShowsItsStepAndLoopCount(t *testing.T) {
@@ -98,10 +107,10 @@ pipeline:
     stuck: {type: final}
     done: {type: final}
 `)
-	out, err := lgtm(dir, "task", "T-1")
+	out, err := lgtm(dir, "task", "create", "T-1")
 	require.NoError(t, err, out)
 	for _, ev := range []string{"DONE", "FAIL", "DONE"} {
-		out, err = lgtm(dir, "advance", "T-1", ev)
+		out, err = lgtm(dir, "task", "advance", "T-1", ev)
 		require.NoError(t, err, out)
 	}
 
@@ -150,19 +159,19 @@ func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v2\n"), 0o644))
 	git("commit", "-am", "feat")
 
-	out, err := lgtm(dir, "task", "T-1")
+	out, err := lgtm(dir, "task", "create", "T-1")
 	require.NoError(t, err, out)
 	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE", "DONE"} {
-		out, err = lgtm(dir, "advance", "T-1", ev)
+		out, err = lgtm(dir, "task", "advance", "T-1", ev)
 		require.NoError(t, err, out)
 	}
-	out, err = lgtm(dir, "advance", "T-1", "NEEDS_FIX")
+	out, err = lgtm(dir, "task", "advance", "T-1", "NEEDS_FIX")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "step: review-triage")
 	assert.Contains(t, out, "review-triage.md")
 
 	for _, ev := range []string{"FIX", "DONE", "PASS", "PASS"} {
-		out, err = lgtm(dir, "advance", "T-1", ev)
+		out, err = lgtm(dir, "task", "advance", "T-1", ev)
 		require.NoError(t, err, out)
 	}
 	assert.Contains(t, out, "step: landing")
@@ -170,13 +179,13 @@ func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
 	// Editing the task branch after QA must block landing.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v3\n"), 0o644))
 	git("commit", "-am", "unreviewed")
-	out, err = lgtm(dir, "advance", "T-1", "LANDED")
+	out, err = lgtm(dir, "task", "advance", "T-1", "LANDED")
 	require.Error(t, err)
 	assert.Contains(t, out, "cannot land: branch feat")
 
 	// Resetting back to the verified commit lets landing succeed.
 	git("reset", "--hard", "HEAD~1")
-	out, err = lgtm(dir, "advance", "T-1", "LANDED")
+	out, err = lgtm(dir, "task", "advance", "T-1", "LANDED")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "step: done")
 }

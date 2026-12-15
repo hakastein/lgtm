@@ -31,29 +31,33 @@ func taskCreateCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
-			c, err := writeRun("")
+			if err := pipeline.CheckID(id); err != nil {
+				return err
+			}
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer c.db.Close()
+			defer db.Close()
+			c, err := writeRun(db)
+			if err != nil {
+				return err
+			}
 			doc, err := v.doc(nil)
 			if err != nil {
 				return err
 			}
-			if c.settings, err = c.validate(id, doc); err != nil {
+			if err := c.load(withLayer(nil, id, doc)...); err != nil {
 				return err
 			}
 			task := pipeline.Start(&c.settings.Pipeline, time.Now())
 			if err := c.needGit(id, task); err != nil {
 				return err
 			}
-			if err := c.db.CreateTask(c.id, id, task, doc); err != nil {
+			if err := c.apply("task create", id, func() error { return c.db.CreateTask(c.id, id, task, doc) }); err != nil {
 				return err
 			}
-			if err := c.call("task create", id); err != nil {
-				return err
-			}
-			readings, err := usage.Readings(c.db, c.settings)
+			readings, err := usage.Readings(c.db.Reader, c.settings)
 			if err != nil {
 				return err
 			}
@@ -71,16 +75,27 @@ func taskShowCmd() *cobra.Command {
 		Short: "Print the step a task stands at, the roles to launch and the events the step takes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := readRun(args[0])
+			id := args[0]
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.find(id); err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
 			readings, err := usage.Readings(r.db, r.settings)
 			if err != nil {
 				return err
 			}
-			return printTask(cmd, args[0], r.task, r.settings, r.repo, readings)
+			return printTask(cmd, id, r.task, r.settings, r.repo, readings)
 		},
 	}
 }
@@ -91,20 +106,27 @@ func taskListCmd() *cobra.Command {
 		Short: "Print the step of every task of the run as YAML",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := readRun("")
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
-			type entry struct {
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
+			type row struct {
 				Task  string `yaml:"task"`
 				Step  string `yaml:"step"`
 				Round int    `yaml:"round,omitempty"`
 			}
-			list := []entry{}
+			list := []row{}
 			for _, id := range r.state.IDs() {
 				task := r.state.Tasks[id]
-				list = append(list, entry{Task: id, Step: task.Step, Round: task.Round})
+				list = append(list, row{Task: id, Step: task.Step, Round: task.Round})
 			}
 			enc := yaml.NewEncoder(cmd.OutOrStdout())
 			enc.SetIndent(2)
@@ -121,11 +143,21 @@ func taskAdvanceCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, event := args[0], args[1]
-			c, err := writeRun(id)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer c.db.Close()
+			defer db.Close()
+			c, err := writeRun(db)
+			if err != nil {
+				return err
+			}
+			if err := c.find(id); err != nil {
+				return err
+			}
+			if err := c.load(); err != nil {
+				return err
+			}
 			prev := c.task.Step
 			if event == "LANDED" && c.settings.Pipeline.Branch(prev) {
 				if err := c.checkVerified(id, c.task); err != nil {
@@ -149,16 +181,13 @@ func taskAdvanceCmd() *cobra.Command {
 					task.VerifiedBranch, task.VerifiedCommit = "", ""
 				}
 			}
-			if err := c.db.SaveTask(c.id, id, task); err != nil {
-				return err
-			}
-			if err := c.call("task advance "+event, id); err != nil {
+			if err := c.apply("task advance "+event, id, func() error { return c.db.SaveTask(c.id, id, task) }); err != nil {
 				return err
 			}
 			if err := usage.Ingest(c.db, true); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "usage not read:", err)
 			}
-			readings, err := usage.Readings(c.db, c.settings)
+			readings, err := usage.Readings(c.db.Reader, c.settings)
 			if err != nil {
 				return err
 			}
@@ -175,18 +204,22 @@ func taskDeleteCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
-			c, err := writeRun(id)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer c.db.Close()
-			if len(c.task.Visits) != 1 || c.task.Visits[0].Outcome != "" {
-				return fmt.Errorf("task %s has left the step it was created at: it ends by the events of its workflow", id)
-			}
-			if err := c.db.DeleteTask(c.id, id); err != nil {
+			defer db.Close()
+			c, err := writeRun(db)
+			if err != nil {
 				return err
 			}
-			return c.call("task delete", id)
+			if err := c.find(id); err != nil {
+				return err
+			}
+			if !c.task.Untouched() {
+				return fmt.Errorf("task %s has left the step it was created at: it ends by the events of its workflow", id)
+			}
+			return c.apply("task delete", id, func() error { return c.db.DeleteTask(c.id, id) })
 		},
 	}
 }

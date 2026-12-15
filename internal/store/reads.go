@@ -5,20 +5,17 @@ import (
 	"time"
 )
 
-// Started returns when the run began.
 func (r *Reader) Started(run int64) (time.Time, error) {
 	var started string
 	err := r.db.QueryRow("SELECT started FROM runs WHERE id = ?", run).Scan(&started)
 	return ParseTime(started), err
 }
 
-// HarnessSession names a session of a harness.
 type HarnessSession struct {
 	Driver  string
 	Session string
 }
 
-// CallerSessions returns the sessions that called lgtm in the run.
 func (r *Reader) CallerSessions(run int64) ([]HarnessSession, error) {
 	rows, err := r.db.Query("SELECT DISTINCT driver, session FROM calls WHERE run = ? AND session != ''", run)
 	if err != nil {
@@ -36,7 +33,6 @@ func (r *Reader) CallerSessions(run int64) ([]HarnessSession, error) {
 	return out, rows.Err()
 }
 
-// Requests returns the requests of the run's sessions by journal, each journal's in time order.
 func (r *Reader) Requests(run int64) (map[string][]Request, error) {
 	rows, err := r.db.Query(`SELECT r.journal, r.id, r.time, r.model, r.input, r.output, r.cache_read, r.cache_write,
 		r.cache_write_1h, r.reasoning, r.cost FROM requests r JOIN sessions s ON s.journal = r.journal WHERE s.run = ? ORDER BY r.time`, run)
@@ -63,7 +59,6 @@ func (r *Reader) Requests(run int64) (map[string][]Request, error) {
 	return out, rows.Err()
 }
 
-// Prompts returns the times of the prompts of the run's sessions by journal, in time order.
 func (r *Reader) Prompts(run int64) (map[string][]time.Time, error) {
 	rows, err := r.db.Query(`SELECT p.journal, p.time FROM prompts p JOIN sessions s ON s.journal = p.journal WHERE s.run = ?
 		ORDER BY p.time`, run)
@@ -82,14 +77,12 @@ func (r *Reader) Prompts(run int64) (map[string][]time.Time, error) {
 	return out, rows.Err()
 }
 
-// DriverEvents counts the hook events of one harness.
 type DriverEvents struct {
 	Driver string
 	Events int
 	Last   time.Time
 }
 
-// EventsByDriver counts the hook events of the run by harness.
 func (r *Reader) EventsByDriver(run int64) ([]DriverEvents, error) {
 	rows, err := r.db.Query("SELECT driver, count(*), max(time) FROM events WHERE run = ? GROUP BY driver", run)
 	if err != nil {
@@ -120,7 +113,6 @@ type HookStats struct {
 	LastError string
 }
 
-// HookStats returns what the hooks of the harness recorded in every run.
 func (r *Reader) HookStats(driver string) (HookStats, error) {
 	var h HookStats
 	var last string

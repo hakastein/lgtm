@@ -147,21 +147,9 @@ type request struct {
 	cost  *float64
 }
 
-// Source is the database the report reads, as a store.Reader holds it.
-type Source interface {
-	Run(repo string) (int64, error)
-	Started(run int64) (time.Time, error)
-	State(run int64) (*pipeline.State, error)
-	Sessions(run int64) ([]store.Session, error)
-	CallerSessions(run int64) ([]store.HarnessSession, error)
-	Requests(run int64) (map[string][]store.Request, error)
-	Prompts(run int64) (map[string][]time.Time, error)
-	EventsByDriver(run int64) ([]store.DriverEvents, error)
-}
-
 // Build returns the report on the run of repo, empty when repo has no run. roles are the role names a brief file
 // name may carry; m is the pipeline, nil when the settings do not load.
-func Build(db Source, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
+func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
 	r := &Report{Repo: repo, Generated: now, Tasks: []Task{}, Roles: []Group{}, Models: []Group{}, Steps: []Step{},
 		Sessions: []Session{}, Drivers: []Driver{}, StepOrder: []string{}}
 	if m != nil {
@@ -436,7 +424,7 @@ func longestPrefix(s string, names []string) string {
 	return best
 }
 
-func orchestrators(db Source, run int64) (map[string]bool, error) {
+func orchestrators(db *store.Reader, run int64) (map[string]bool, error) {
 	sessions, err := db.CallerSessions(run)
 	if err != nil {
 		return nil, err
@@ -448,7 +436,7 @@ func orchestrators(db Source, run int64) (map[string]bool, error) {
 	return out, nil
 }
 
-func activity(db Source, run int64) (map[string][]request, map[string][]time.Time, error) {
+func activity(db *store.Reader, run int64) (map[string][]request, map[string][]time.Time, error) {
 	stored, err := db.Requests(run)
 	if err != nil {
 		return nil, nil, err
@@ -469,7 +457,7 @@ func activity(db Source, run int64) (map[string][]request, map[string][]time.Tim
 	return requests, prompts, nil
 }
 
-func driverStats(db Source, run int64, sessions []store.Session) ([]Driver, error) {
+func driverStats(db *store.Reader, run int64, sessions []store.Session) ([]Driver, error) {
 	events, err := db.EventsByDriver(run)
 	if err != nil {
 		return nil, err

@@ -42,7 +42,7 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(configCmd(), checkCmd(), pipelineCmd(), taskCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
+	root.AddCommand(runCmd(), configCmd(), checkCmd(), pipelineCmd(), taskCmd(), limitsCmd(), hookCmd(), ingestCmd(), refreshCmd(), reportCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -56,7 +56,7 @@ func pipelineCmd() *cobra.Command {
 		Short: "Print the pipeline as a Mermaid flowchart, its loops with their limits; with --task, the task's step and the limited transitions it took",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if task == "" {
+			if !cmd.Flags().Changed("task") {
 				s, err := load()
 				if err != nil {
 					return err
@@ -64,11 +64,21 @@ func pipelineCmd() *cobra.Command {
 				_, err = fmt.Fprint(cmd.OutOrStdout(), s.Pipeline.Mermaid("", nil))
 				return err
 			}
-			r, err := readRun(task)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.find(task); err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
 			_, err = fmt.Fprint(cmd.OutOrStdout(), r.settings.Pipeline.Mermaid(r.task.Step, r.task.Taken(&r.settings.Pipeline)))
 			return err
 		},
@@ -177,73 +187,38 @@ func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
 // run is the run of the working directory as a command that only reads sees it: through a Reader, so it has no
 // write to make.
 type run struct {
-	repo     string
-	main     string
-	git      bool
-	settings *settings.Settings
-	db       *store.Reader
+	repo string
+	main string
+	git  bool
+	db   *store.Reader
 	// id is zero while the directory has no run.
 	id    int64
 	state *pipeline.State
-	// task is the task the command names, nil when it names none.
-	task *pipeline.Task
+	// taskID and task are the task the command names; empty and nil when it names none.
+	taskID string
+	task   *pipeline.Task
+	// settings are nil until load.
+	settings *settings.Settings
 }
 
-// change is the run of a command that changes state: it starts the run and records the call.
 type change struct {
 	*run
 	db *store.DB
 }
 
-// readRun opens the run of the working directory with the run values and, when task is given, its task values; a
-// task the run does not have is refused.
-func readRun(task string) (*run, error) {
-	main, err := mainRepo()
+var errNoRun = errors.New("no run: lgtm run start")
+
+// readRun looks up the run of the working directory and its tasks; with no run it has ID 0 and no tasks.
+func readRun(db *store.Reader) (*run, error) {
+	root, git, err := repoRoot()
 	if err != nil {
 		return nil, err
 	}
-	db, err := openDB()
+	main, err := mainRepo()
 	if err != nil {
 		return nil, err
 	}
 	id, err := db.Run(main)
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	r, err := openRun(db.Reader, id, main, task)
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	return r, nil
-}
-
-// writeRun is readRun for a command that changes state; it starts the run when the directory has none.
-func writeRun(task string) (*change, error) {
-	main, err := mainRepo()
-	if err != nil {
-		return nil, err
-	}
-	db, err := openDB()
-	if err != nil {
-		return nil, err
-	}
-	id, err := db.StartRun(main, time.Now())
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	r, err := openRun(db.Reader, id, main, task)
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	return &change{run: r, db: db}, nil
-}
-
-func openRun(db *store.Reader, id int64, main, task string) (*run, error) {
-	root, git, err := repoRoot()
 	if err != nil {
 		return nil, err
 	}
@@ -251,20 +226,44 @@ func openRun(db *store.Reader, id int64, main, task string) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{repo: root, main: main, git: git, db: db, id: id, state: st}
-	if task != "" {
-		if r.task, err = st.Find(task); err != nil {
-			return nil, err
-		}
-	}
-	layers, err := layersOf(db, id, task)
+	return &run{repo: root, main: main, git: git, db: db, id: id, state: st}, nil
+}
+
+func writeRun(db *store.DB) (*change, error) {
+	r, err := readRun(db.Reader)
 	if err != nil {
 		return nil, err
 	}
-	if r.settings, err = load(layers...); err != nil {
-		return nil, err
+	if r.id == 0 {
+		return nil, errNoRun
 	}
-	return r, nil
+	return &change{run: r, db: db}, nil
+}
+
+func (r *run) find(id string) error {
+	task, err := r.state.Find(id)
+	if err != nil {
+		return err
+	}
+	r.taskID, r.task = id, task
+	return nil
+}
+
+// findFlag finds the task of --task when the flag is given: a given empty --task is refused, not read as no task.
+func (r *run) findFlag(cmd *cobra.Command, id string) error {
+	if !cmd.Flags().Changed("task") {
+		return nil
+	}
+	return r.find(id)
+}
+
+func (r *run) load(layers ...settings.Layer) error {
+	stored, err := layersOf(r.db, r.id, r.taskID)
+	if err != nil {
+		return err
+	}
+	r.settings, err = load(append(stored, layers...)...)
+	return err
 }
 
 func (r *run) taskDir(id string) string {
@@ -307,9 +306,17 @@ func (r *run) needGit(id string, task *pipeline.Task) error {
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
 }
 
-func (c *change) call(command, task string) error {
+// apply is the only place a command with a run records its call, so it cannot store a change and leave the call out.
+func (c *change) apply(command, task string, write func() error) error {
+	if err := write(); err != nil {
+		return err
+	}
+	return record(c.db, c.id, command, task)
+}
+
+func record(db *store.DB, run int64, command, task string) error {
 	driver, session := usage.Caller()
-	return c.db.Call(c.id, time.Now(), command, task, driver, session)
+	return db.Call(run, time.Now(), command, task, driver, session)
 }
 
 func openDB() (*store.DB, error) {
@@ -392,7 +399,7 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	readings, err := usage.Readings(db, s)
+	readings, err := usage.Readings(db.Reader, s)
 	if err != nil {
 		return "", err
 	}
@@ -464,19 +471,31 @@ func limitsCmd() *cobra.Command {
 		Short: "Print the subscription windows the settings limit, read at most a minute ago",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := readRun(task)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.findFlag(cmd, task); err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
 			hs := slices.Sorted(maps.Keys(r.settings.Limits))
 			if r.id != 0 {
 				if hs, err = harnesses(r.db, r.id); err != nil {
 					return err
 				}
 			}
-			if err := refresh(false, hs, limitsMaxAge); err != nil {
-				return err
+			if len(hs) > 0 {
+				if err := usage.Refresh(db, hs, time.Now(), limitsMaxAge, true); err != nil {
+					return err
+				}
 			}
 			readings, err := usage.Readings(r.db, r.settings)
 			if err != nil {
@@ -526,11 +545,11 @@ func reportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			reader, err := openReader()
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer reader.Close()
+			defer db.Close()
 			var roles []string
 			var m *machine.Machine
 			if s, err := load(); err == nil {
@@ -540,10 +559,10 @@ func reportCmd() *cobra.Command {
 				m = &s.Pipeline
 			}
 			build := func() (*report.Report, error) {
-				if err := refresh(true, nil, 0); err != nil {
+				if err := usage.Ingest(db, true); err != nil {
 					return nil, err
 				}
-				return report.Build(reader, main, roles, m, time.Now())
+				return report.Build(db.Reader, main, roles, m, time.Now())
 			}
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -563,11 +582,18 @@ func checkCmd() *cobra.Command {
 		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := readRun("")
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
 			root, s := r.repo, r.settings
 			out := cmd.OutOrStdout()
 			failures := s.Preflight(root)
@@ -589,13 +615,22 @@ func checkCmd() *cobra.Command {
 			} else {
 				fmt.Fprintf(out, "ok    prices: %d models from %s\n", len(catalog), s.Prices)
 			}
-			if r.git {
-				fmt.Fprintf(out, "ok    run: %s\n", r.main)
-			} else {
+			switch {
+			case !r.git:
 				fmt.Fprintf(out, "--    run: %s, not in a git repository: a task stops before a step that works on its branch\n", r.main)
+			case r.id != 0:
+				fmt.Fprintf(out, "ok    run: %s\n", r.main)
 			}
-			if err := refresh(true, slices.Sorted(maps.Keys(s.Limits)), 0); err != nil {
+			if r.id == 0 {
+				fmt.Fprintln(out, "--    run: not started; hook events are not recorded until lgtm run start")
+			}
+			if err := usage.Ingest(db, true); err != nil {
 				return err
+			}
+			if hs := slices.Sorted(maps.Keys(s.Limits)); len(hs) > 0 {
+				if err := usage.Refresh(db, hs, time.Now(), 0, true); err != nil {
+					return err
+				}
 			}
 			hooks, err := usage.Hooks(r.db, s.Hooks)
 			if err != nil {
@@ -694,31 +729,4 @@ func shell(command string) ([]byte, error) {
 	}
 	err = runner.Run(context.Background(), file)
 	return out.Bytes(), err
-}
-
-func openReader() (*store.Reader, error) {
-	db, err := openDB()
-	if err != nil {
-		return nil, err
-	}
-	return db.Reader, nil
-}
-
-// refresh is the one place a read writes to the database: it brings caches of external data up to date, the
-// journals of recorded sessions and the subscription windows of harnesses read more than maxAge ago.
-func refresh(journals bool, harnesses []string, maxAge time.Duration) error {
-	db, err := openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if journals {
-		if err := usage.Ingest(db, true); err != nil {
-			return err
-		}
-	}
-	if len(harnesses) == 0 {
-		return nil
-	}
-	return usage.Refresh(db, harnesses, time.Now(), maxAge, true)
 }

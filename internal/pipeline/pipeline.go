@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -54,6 +55,11 @@ func (t *Task) Last() (machine.Move, bool) {
 	return moves[len(moves)-1], true
 }
 
+// Untouched reports whether the task still stands at the step it was created at, with no event taken.
+func (t *Task) Untouched() bool {
+	return len(t.Visits) == 1 && t.Visits[0].Outcome == ""
+}
+
 func (t *Task) moves() []machine.Move {
 	var out []machine.Move
 	for i := 1; i < len(t.Visits); i++ {
@@ -95,18 +101,19 @@ func Start(m *machine.Machine, now time.Time) *Task {
 	return task
 }
 
-// Task returns the task, entering it at the initial step when it is new.
-func (st *State) Task(id string, m *machine.Machine) *Task {
-	if task, ok := st.Tasks[id]; ok {
-		return task
+// CheckID refuses what cannot be a task ID. The empty ID is the run's own, so it names no task.
+func CheckID(id string) error {
+	if id == "" {
+		return errors.New("the task ID is empty")
 	}
-	task := Start(m, st.Now())
-	st.Tasks[id] = task
-	return task
+	return nil
 }
 
 // Find returns the task, and refuses a task the run does not have: only creating a task brings it into being.
 func (st *State) Find(id string) (*Task, error) {
+	if err := CheckID(id); err != nil {
+		return nil, err
+	}
 	if task, ok := st.Tasks[id]; ok {
 		return task, nil
 	}

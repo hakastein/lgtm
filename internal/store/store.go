@@ -41,7 +41,6 @@ type Reader struct {
 	db *sql.DB
 }
 
-// Close closes the database.
 func (r *Reader) Close() error { return r.db.Close() }
 
 // DB is the database with its writes, over the queries of its Reader.
@@ -51,7 +50,6 @@ type DB struct {
 	Path string
 }
 
-// Close closes the database.
 func (db *DB) Close() error { return db.DB.Close() }
 
 func Path() (string, error) {

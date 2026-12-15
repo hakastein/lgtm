@@ -18,11 +18,21 @@ func configCmd() *cobra.Command {
 		Short: "Print the merged settings as YAML with the run values and, with --task, the task values, and where each setting comes from",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := readRun(task)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer r.db.Close()
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.findFlag(cmd, task); err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
 			enc := yaml.NewEncoder(cmd.OutOrStdout())
 			enc.SetIndent(2)
 			return enc.Encode(r.settings)
@@ -35,30 +45,42 @@ func configCmd() *cobra.Command {
 
 func configSetCmd() *cobra.Command {
 	var task string
-	var files []string
+	var v values
 	c := &cobra.Command{
 		Use:   "set [--task <id>] <key=value>... [-f file]...",
 		Short: "Store run values, or task values with --task",
 		Long: "A key is a dotted path such as limits.claude.seven_day; a value is YAML such as 80 or [a, b]. key=null hides the key of the layers below. " +
 			"Every later lgtm call in the run, or about the task, uses the stored values.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			v := values{files: files, pairs: args}
+			v.pairs = args
 			if v.empty() {
 				return errors.New("config set: give a key=value or a settings file with -f")
 			}
-			c, err := writeRun(task)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer c.db.Close()
-			if err := v.save(c, task); err != nil {
+			defer db.Close()
+			c, err := writeRun(db)
+			if err != nil {
 				return err
 			}
-			return c.call("config set", task)
+			if err := c.findFlag(cmd, task); err != nil {
+				return err
+			}
+			base, err := c.db.Values(c.id, c.taskID)
+			if err != nil {
+				return err
+			}
+			doc, err := v.doc(base)
+			if err != nil {
+				return err
+			}
+			return c.storeValues("config set", doc)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "store task values of this task instead of run values")
-	c.Flags().StringArrayVarP(&files, "values", "f", nil, "a settings file to store as values; repeat to merge several in order, before the pairs")
+	c.Flags().StringArrayVarP(&v.files, "values", "f", nil, "a settings file to store as values; repeat to merge several in order, before the pairs")
 	return c
 }
 
@@ -72,28 +94,29 @@ func configUnsetCmd() *cobra.Command {
 			if all == (len(keys) > 0) {
 				return errors.New("config unset: give the keys to remove, or --all")
 			}
-			c, err := writeRun(task)
+			db, err := openDB()
 			if err != nil {
 				return err
 			}
-			defer c.db.Close()
+			defer db.Close()
+			c, err := writeRun(db)
+			if err != nil {
+				return err
+			}
+			if err := c.findFlag(cmd, task); err != nil {
+				return err
+			}
 			var doc []byte
 			if !all {
-				base, err := c.db.Values(c.id, task)
+				base, err := c.db.Values(c.id, c.taskID)
 				if err != nil {
 					return err
 				}
 				if doc, err = settings.Unset(base, keys); err != nil {
-					return fmt.Errorf("%s: %w", valuesName(task), err)
+					return fmt.Errorf("%s: %w", valuesName(c.taskID), err)
 				}
 			}
-			if _, err := c.validate(task, doc); err != nil {
-				return err
-			}
-			if err := c.db.SetValues(c.id, task, doc); err != nil {
-				return err
-			}
-			return c.call("config unset", task)
+			return c.storeValues("config unset", doc)
 		},
 	}
 	c.Flags().StringVar(&task, "task", "", "remove from the task values of this task instead of the run values")
@@ -114,49 +137,51 @@ func (v values) doc(base []byte) ([]byte, error) {
 	return settings.Values(base, v.files, v.pairs)
 }
 
-func (v values) save(c *change, task string) error {
-	base, err := c.db.Values(c.id, task)
-	if err != nil {
+// storeValues replaces the values of the task found, or the run values, with doc; nil removes them.
+func (c *change) storeValues(command string, doc []byte) error {
+	if err := c.checkValues(doc); err != nil {
 		return err
 	}
-	doc, err := v.doc(base)
-	if err != nil {
-		return err
-	}
-	if _, err := c.validate(task, doc); err != nil {
-		return err
-	}
-	return c.db.SetValues(c.id, task, doc)
+	return c.apply(command, c.taskID, func() error { return c.db.SetValues(c.id, c.taskID, doc) })
 }
 
-// New run values must not break the loading of the task values already stored.
-func (c *change) validate(task string, doc []byte) (*settings.Settings, error) {
-	var layers []settings.Layer
-	if task != "" {
-		runDoc, err := c.db.Values(c.id, "")
-		if err != nil {
-			return nil, err
-		}
-		layers = withLayer(layers, "", runDoc)
+// checkValues never loads the layer doc replaces on its own account, so values that stopped loading can be
+// repaired. A run change is refused only for a task that loaded over the old run values and would not over doc.
+func (c *change) checkValues(doc []byte) error {
+	runDoc, err := c.db.Values(c.id, "")
+	if err != nil {
+		return err
 	}
-	s, err := load(withLayer(layers, task, doc)...)
-	if err != nil || task != "" {
-		return s, err
+	if c.taskID != "" {
+		if doc == nil {
+			return nil
+		}
+		_, err := load(withLayer(withLayer(nil, "", runDoc), c.taskID, doc)...)
+		return err
+	}
+	if doc != nil {
+		if _, err := load(withLayer(nil, "", doc)...); err != nil {
+			return err
+		}
 	}
 	tasks, err := c.db.TasksWithValues(c.id)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, t := range tasks {
 		taskDoc, err := c.db.Values(c.id, t)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if _, err := load(withLayer(withLayer(nil, "", doc), t, taskDoc)...); err != nil {
-			return nil, fmt.Errorf("the task values of %s would no longer load over these run values: %w", t, err)
+		_, after := load(withLayer(withLayer(nil, "", doc), t, taskDoc)...)
+		if after == nil {
+			continue
+		}
+		if _, before := load(withLayer(withLayer(nil, "", runDoc), t, taskDoc)...); before == nil {
+			return fmt.Errorf("the task values of %s would no longer load over these run values: %w", t, after)
 		}
 	}
-	return s, nil
+	return nil
 }
 
 func withLayer(layers []settings.Layer, task string, doc []byte) []settings.Layer {

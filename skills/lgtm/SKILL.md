@@ -97,7 +97,8 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 
 | Command | When | Prints |
 |---|---|---|
-| `lgtm check` | at the start of the run | whether the pipeline can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
+| `lgtm run start` | first, at the start of the run | the run's directory |
+| `lgtm check` | after `lgtm run start` | whether the pipeline can start, the run's directory and your soul. A failed check stops the run: give the owner the output and tell them to invoke the `setup-lgtm` skill |
 | `lgtm task create <ID>` | when you take a task up | its first step, the roles to launch with their models, skills and tools, your own skills and soul, the events the step takes, the limited transitions the task took against their limits (`loops`), a limit that ran out on the way to this step (`ran-out`), the subscription windows against their limits, the roles `held` by a window at its limit |
 | `lgtm task show <ID>` | whenever you are unsure where a task stands | its step, in the same form |
 | `lgtm task advance <ID> <event>` | when a step is finished | the step the task enters, in the same form |
@@ -106,13 +107,13 @@ Each assignment goes to a fresh agent. The roles at `design` are the exception w
 | `lgtm pipeline [--task <ID>]` | when the owner asks how the pipeline or a task's loops look | the pipeline as a Mermaid flowchart, with the task's step and counts |
 | `lgtm report` | when the owner asks how the run went | a report in the browser: time, tokens and cost by task, role, model and session |
 
-Every command but `task create` refuses an ID that has no task: a typo never starts one. Load the skills `task show` and `task advance` print under `orchestrator` before you act on a step. Read what `task advance` printed before you launch anything: do the step it printed and no other.
+Load the skills `task create`, `task show` and `task advance` print under `orchestrator` before you act on a step. Read what `task create` or `task advance` printed before you launch anything: do the step it printed and no other.
 
 A role under `held` waits for its window to reset; launch the step's other roles. Every role of the step held: a **decision** for the owner, with the windows and when they reset. A prompt that brings `lgtm`'s note of windows near their limits: bring the work in progress to a point where it can wait.
 
 ## Run directory
 
-`.lgtm/` in the run's directory `lgtm check` names, kept out of git. Briefs carry absolute paths. A role's prompt names its brief by that path: the report counts the session to the brief's task and role.
+`.lgtm/` in the run's directory `lgtm run start` and `lgtm check` name, kept out of git. Briefs carry absolute paths. A role's prompt names its brief by that path: the report counts the session to the brief's task and role.
 
 | Path | Written by | Holds |
 |---|---|---|
@@ -136,7 +137,7 @@ Find the repository, the target branch, the check commands, the queue's tasks an
 - **Landing** — a commit on the target branch, or a pull request per task.
 - **Settings** — the steps, models and limits this run, or one of its tasks, takes apart from the settings files.
 
-Write the answers to `interview.md`. Give the run's **Settings** to `lgtm config set`, a task's to `lgtm task create <ID> --set …` or `-f`, as [SETTINGS.md](../setup-lgtm/SETTINGS.md) says. Then start the role at `design`: doctrine, the first task's design, the queue audit.
+Write the answers to `interview.md`. Give the run's **Settings** to `lgtm config set`, a task's to `lgtm task create <ID> --set …` or `-f`, as [SETTINGS.md](../setup-lgtm/SETTINGS.md) says. After `lgtm config set`, run `lgtm check` again; a failed check stops the run as above. `lgtm config set` checks that the values load, `lgtm check` that the roles, skills and tools they name are there. Then start the role at `design`: doctrine, the first task's design, the queue audit.
 
 ## Task
 

@@ -129,7 +129,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, proposes the pipeline for this repository, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose and runs `lgtm check`.
+1. Invoke the `setup-lgtm` skill. It tells you what it will look through and change, looks at what you have, proposes the pipeline for this repository, writes your settings once you accept, adds the `lgtm hook` hooks to the harnesses you choose, starts the run with `lgtm run start` and runs `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
 The smallest settings file that starts a run:
@@ -149,7 +149,7 @@ Three files, each a patch over the one before it:
 | `<repo>/lgtm.yaml` | what works on any machine with LGTM installed and what the repository's development needs; in git |
 | `<repo>/lgtm.local.yaml` | what you use in this repository only; out of git |
 
-`lgtm config set` takes the same settings on the command line, `limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keeps them as run values; `lgtm task create <id> --set …` keeps them as the task's values. `lgtm config unset <key>` removes a stored key again.
+Once `lgtm run start` has started the run of the repository, `lgtm config set` takes the same settings on the command line, `limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keeps them as run values; `lgtm task create <id> --set …` keeps them as the task's values. `lgtm config unset <key>` removes a stored key again.
 
 ```yaml
 skill-dirs: [~/.claude/skills, .claude/skills]
@@ -216,6 +216,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Command | Does |
 |---|---|
+| `lgtm run start` | starts the run of the repository and prints its directory; until then `lgtm hook` records nothing and the other commands that change state refuse |
 | `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's values |
 | `lgtm config set <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides the key of the layers below |
@@ -230,7 +231,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
 | `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session |
 
-A command either reads or changes state. A read changes nothing but its caches of the harnesses' journals and subscription windows, so `check`, `config`, `task show`, `task list`, `pipeline`, `limits` and `report` are safe to run at any time. Every command but `task create` refuses a task ID it does not know with `task <id> does not exist`, and every refusal or failed check exits 1.
+A command either reads or changes state, and a read is safe to run at any time; [SETTINGS.md](skills/setup-lgtm/SETTINGS.md) says which is which.
 
 `lgtm` keeps the runs in `~/.local/share/lgtm/lgtm.db`, on Windows in `%LocalAppData%\lgtm\lgtm.db`; every path on every system is in [SETTINGS.md](skills/setup-lgtm/SETTINGS.md). It reads the session journals of Claude Code, Codex and Antigravity CLI through the drivers of [smith](https://github.com/hakastein/smith); prices are LiteLLM's.
 

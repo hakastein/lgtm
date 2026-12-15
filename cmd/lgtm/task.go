@@ -83,7 +83,7 @@ func taskShowCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -113,7 +113,7 @@ func taskListCmd() *cobra.Command {
 		Short: "Print the step of every task of the run as YAML",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -188,7 +188,7 @@ func taskAdvanceCmd() *cobra.Command {
 			if err := w.apply("task advance "+event, id, func(tx *store.Tx) error { return tx.SaveTask(id, task) }); err != nil {
 				return err
 			}
-			if err := usage.Ingest(w.database, true); err != nil {
+			if err := usage.Ingest(w.database.Cache, true); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "usage not read:", err)
 			}
 			readings, err := usage.Readings(w.db, w.settings)

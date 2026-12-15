@@ -55,7 +55,6 @@ func (t *Task) Last() (machine.Move, bool) {
 	return moves[len(moves)-1], true
 }
 
-// Untouched reports whether the task still stands at the step it was created at, with no event taken.
 func (t *Task) Untouched() bool {
 	return len(t.Visits) == 1 && t.Visits[0].Outcome == ""
 }

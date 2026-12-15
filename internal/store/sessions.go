@@ -20,8 +20,8 @@ type Event struct {
 	Payload []byte
 }
 
-func (db *DB) Event(e Event) error {
-	tx, err := db.db.Begin()
+func (c *Cache) Event(e Event) error {
+	tx, err := c.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -88,8 +88,8 @@ func (r *Reader) Sessions(run int64) ([]Session, error) {
 	return out, rows.Err()
 }
 
-func (db *DB) Failed(journal string, err error) error {
-	_, e := db.db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
+func (c *Cache) Failed(journal string, err error) error {
+	_, e := c.db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
 	return e
 }
 
@@ -114,8 +114,8 @@ type Request struct {
 	Cost  *float64
 }
 
-func (db *DB) Read(s Session, j *Batch) (bool, error) {
-	tx, err := db.db.Begin()
+func (c *Cache) Read(s Session, j *Batch) (bool, error) {
+	tx, err := c.db.Begin()
 	if err != nil {
 		return false, err
 	}

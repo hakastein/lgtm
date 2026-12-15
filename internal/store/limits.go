@@ -82,9 +82,9 @@ func (r *Reader) Subscription(driver string) (Subscription, error) {
 
 // SaveSubscription records a reading of the harness made at checked: the windows it got, or the failure. A failed
 // reading keeps the windows of the last one that succeeded.
-func (db *DB) SaveSubscription(driver string, checked time.Time, limits *agent.Limits, failure error) error {
+func (c *Cache) SaveSubscription(driver string, checked time.Time, limits *agent.Limits, failure error) error {
 	if failure != nil {
-		_, err := db.db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, '', ?)
+		_, err := c.db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, '', ?)
 			ON CONFLICT (driver) DO UPDATE SET checked = excluded.checked, error = excluded.error`,
 			driver, FormatTime(checked), failure.Error())
 		return err
@@ -93,7 +93,7 @@ func (db *DB) SaveSubscription(driver string, checked time.Time, limits *agent.L
 	if err != nil {
 		return err
 	}
-	_, err = db.db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, ?, '')
+	_, err = c.db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, ?, '')
 		ON CONFLICT (driver) DO UPDATE SET checked = excluded.checked, limits = excluded.limits, error = ''`,
 		driver, FormatTime(checked), string(data))
 	return err

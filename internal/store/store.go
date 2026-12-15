@@ -41,14 +41,20 @@ type Reader struct {
 	db *sql.DB
 }
 
-// DB is the database with its writes, over the queries of its Reader.
-type DB struct {
+// Cache is the database as a command that only reads or records holds it: the queries of its Reader and the writes
+// of recorders and caches, without a change of a run's state or a run start.
+type Cache struct {
 	*Reader
 	Path string
 }
 
-func (db *DB) Close() error {
-	return db.db.Close()
+func (c *Cache) Close() error {
+	return c.db.Close()
+}
+
+// DB is the database with all its writes: Change and StartRun over a Cache.
+type DB struct {
+	*Cache
 }
 
 func Path() (string, error) {
@@ -80,7 +86,7 @@ func Open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return &DB{Reader: &Reader{db: db}, Path: path}, nil
+	return &DB{Cache: &Cache{Reader: &Reader{db: db}, Path: path}}, nil
 }
 
 func migrate(db *sql.DB, path string) error {

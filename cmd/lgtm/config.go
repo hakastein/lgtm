@@ -18,7 +18,7 @@ func configCmd() *cobra.Command {
 		Short: "Print the merged settings as YAML with the run values and, with --task, the task values, and where each setting comes from",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -137,7 +137,6 @@ func (v values) doc(base []byte) ([]byte, error) {
 	return settings.Values(base, v.files, v.pairs)
 }
 
-// valuesOf is the document of the task found, or of the run when the command names no task.
 func (w *change) valuesOf(values settings.StoredValues) []byte {
 	if w.taskID == "" {
 		return values.Run

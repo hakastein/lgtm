@@ -56,7 +56,7 @@ func pipelineCmd() *cobra.Command {
 		Short: "Print the pipeline as a Mermaid flowchart, its loops with their limits; with --task, the task's step and the limited transitions it took",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -198,7 +198,6 @@ type run struct {
 	settings *settings.Settings
 }
 
-// change is the run as a changing command sees it: with the database it changes the run's state in.
 type change struct {
 	*run
 	database *store.DB
@@ -255,7 +254,6 @@ func (r *run) findFlag(cmd *cobra.Command, id string) error {
 	return r.find(id)
 }
 
-// load loads the settings of the task found, or of the run when the command names no task.
 func (r *run) load() error {
 	values, err := r.db.StoredValues(r.id)
 	if err != nil {
@@ -310,7 +308,6 @@ func (r *run) needGit(id string, task *pipeline.Task) error {
 	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
 }
 
-// apply stores the change do makes with the command's call, in one transaction.
 func (w *change) apply(command, task string, do func(*store.Tx) error) error {
 	return w.database.Change(w.id, callOf(command, task), do)
 }
@@ -326,6 +323,14 @@ func openDB() (*store.DB, error) {
 		return nil, err
 	}
 	return store.Open(path)
+}
+
+func openCache() (*store.Cache, error) {
+	db, err := openDB()
+	if err != nil {
+		return nil, err
+	}
+	return db.Cache, nil
 }
 
 func mainRepo() (string, error) {
@@ -367,7 +372,7 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	db, err := openDB()
+	db, err := openCache()
 	if err != nil {
 		return "", err
 	}
@@ -407,20 +412,20 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	return usage.Warning(readings), nil
 }
 
-func runSettings(db *store.Reader, run int64) (*settings.Settings, error) {
-	repo, values, err := runValues(db, run)
+func runSettings(db *store.Reader, runID int64) (*settings.Settings, error) {
+	repo, values, err := runValues(db, runID)
 	if err != nil {
 		return nil, err
 	}
 	return loadAt(repo, values.Layers("")...)
 }
 
-func runValues(db *store.Reader, run int64) (string, settings.StoredValues, error) {
-	repo, err := db.RunRepo(run)
+func runValues(db *store.Reader, runID int64) (string, settings.StoredValues, error) {
+	repo, err := db.RunRepo(runID)
 	if err != nil {
 		return "", settings.StoredValues{}, err
 	}
-	values, err := db.StoredValues(run)
+	values, err := db.StoredValues(runID)
 	return repo, values, err
 }
 
@@ -450,16 +455,16 @@ func refreshCmd() *cobra.Command {
 		Args:   cobra.ExactArgs(1),
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			run, err := strconv.ParseInt(args[0], 10, 64)
+			runID, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil {
 				return err
 			}
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			repo, values, err := runValues(db.Reader, run)
+			repo, values, err := runValues(db.Reader, runID)
 			if err != nil {
 				return err
 			}
@@ -475,7 +480,7 @@ func limitsCmd() *cobra.Command {
 		Short: "Print the subscription windows the settings limit, read at most a minute ago",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -490,10 +495,8 @@ func limitsCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			if hs := slices.Sorted(maps.Keys(r.settings.Limits)); len(hs) > 0 {
-				if err := usage.Refresh(db, hs, time.Now(), limitsMaxAge, true); err != nil {
-					return err
-				}
+			if err := usage.Refresh(db, slices.Sorted(maps.Keys(r.settings.Limits)), time.Now(), limitsMaxAge, true); err != nil {
+				return err
 			}
 			readings, err := usage.Readings(r.db, r.settings)
 			if err != nil {
@@ -523,7 +526,7 @@ func ingestCmd() *cobra.Command {
 		Args:   cobra.NoArgs,
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -539,7 +542,7 @@ func reportCmd() *cobra.Command {
 		Short: "Open the report on the run's time, tokens and cost in the browser; Ctrl+C stops it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -580,7 +583,7 @@ func checkCmd() *cobra.Command {
 		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openCache()
 			if err != nil {
 				return err
 			}
@@ -625,10 +628,8 @@ func checkCmd() *cobra.Command {
 			if err := usage.Ingest(db, true); err != nil {
 				return err
 			}
-			if hs := slices.Sorted(maps.Keys(s.Limits)); len(hs) > 0 {
-				if err := usage.Refresh(db, hs, time.Now(), 0, true); err != nil {
-					return err
-				}
+			if err := usage.Refresh(db, slices.Sorted(maps.Keys(s.Limits)), time.Now(), 0, true); err != nil {
+				return err
 			}
 			hooks, err := usage.Hooks(r.db, s.Hooks)
 			if err != nil {

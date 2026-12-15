@@ -44,7 +44,8 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 	return pipeline.NewState(tasks), rows.Err()
 }
 
-// SaveTask replaces the task's step and visits with those of t.
+// SaveTask replaces the task's stored state with that of t: its step, visits, round, verified branch and verified
+// commit.
 func (tx *Tx) SaveTask(id string, t *pipeline.Task) error {
 	if _, err := tx.tx.Exec(`INSERT INTO tasks (run, id, step, round, verified_branch, verified_commit) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run, id) DO UPDATE SET step = excluded.step, round = excluded.round,

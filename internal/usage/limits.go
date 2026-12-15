@@ -84,9 +84,14 @@ func (r Reading) String() string {
 	return line
 }
 
+// Subscriptions gives the last reading of a harness, as a store.Reader does.
+type Subscriptions interface {
+	Subscription(driver string) (store.Subscription, error)
+}
+
 // Readings returns a Reading for every window s.Limits names, sorted by harness and window, from the last reading
 // of each harness in db. It reads no harness itself; Refresh does.
-func Readings(db *store.DB, s *settings.Settings) ([]Reading, error) {
+func Readings(db Subscriptions, s *settings.Settings) ([]Reading, error) {
 	var out []Reading
 	for _, harness := range slices.Sorted(maps.Keys(s.Limits)) {
 		sub, err := db.Subscription(harness)
@@ -148,5 +153,5 @@ func Warning(readings []Reading) string {
 		return ""
 	}
 	return "lgtm: subscription windows near their limits:\n" + strings.Join(lines, "\n") +
-		"\nAt a limit, lgtm task and lgtm advance hold the roles on that harness until the window resets: bring the work in progress to a point where it can wait."
+		"\nAt a limit, lgtm task create, show and advance hold the roles on that harness until the window resets: bring the work in progress to a point where it can wait."
 }

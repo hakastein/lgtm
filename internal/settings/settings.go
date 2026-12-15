@@ -229,6 +229,28 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 	return json.Marshal(merged.Raw())
 }
 
+// Unset removes each dotted key, with everything under it, from the values in base and returns the rest as JSON, or
+// nil when nothing is left. A key that base does not hold is refused.
+func Unset(base []byte, keys []string) ([]byte, error) {
+	values := koanf.New(".")
+	if len(base) > 0 {
+		if err := values.Load(rawbytes.Provider(base), kyaml.Parser()); err != nil {
+			return nil, fmt.Errorf("values: %w", err)
+		}
+	}
+	for _, key := range keys {
+		if !values.Exists(key) {
+			return nil, fmt.Errorf("no key %s", key)
+		}
+		values.Delete(key)
+	}
+	raw := values.Raw()
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(raw)
+}
+
 func (s *Settings) validate() error {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }

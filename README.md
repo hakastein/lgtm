@@ -1,6 +1,6 @@
 # LGTM
 
-A development pipeline that agents run and you control.
+A development pipeline that agents run and you control. LGTM is the configuration and visualisation of the software development life cycle: every stage is a step of a workflow in your settings, and `lgtm` prints it, enforces it and draws it.
 
 You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, tests, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
@@ -149,7 +149,7 @@ Three files, each a patch over the one before it:
 | `<repo>/lgtm.yaml` | what works on any machine with LGTM installed and what the repository's development needs; in git |
 | `<repo>/lgtm.local.yaml` | what you use in this repository only; out of git |
 
-`lgtm check` and `lgtm task <id>` take the same settings on the command line, `--set limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keep them for the run or the task.
+`lgtm config set` takes the same settings on the command line, `limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keeps them as run values; `lgtm task create <id> --set …` keeps them as the task's values. `lgtm config unset <key>` removes a stored key again.
 
 ```yaml
 skill-dirs: [~/.claude/skills, .claude/skills]
@@ -216,15 +216,21 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Command | Does |
 |---|---|
-| `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names; `-f` and `--set` give settings for the run |
-| `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's settings |
+| `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names |
+| `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's values |
+| `lgtm config set <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides the key of the layers below |
+| `lgtm config unset <key>…` | removes stored keys from the run values, or the task values with `--task <id>`, so the layer below shows; `--all` removes the whole layer |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
 | `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
-| `lgtm task <id>` | prints the step a task stands at, the roles to launch and the events the step takes; `-f` and `--set` give settings for the task |
-| `lgtm advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step |
-| `lgtm status` | prints the step of every task |
+| `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch and the events the step takes; `--set` and `-f` give the task's values; refuses an ID that exists |
+| `lgtm task show <id>` | prints the step a task stands at, in the same form |
+| `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step |
+| `lgtm task list` | prints the step of every task as YAML |
+| `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
-| `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session; `--json` prints it |
+| `lgtm report` | opens the report on the run in the browser: time, tokens, cache, cost and waiting by task, role, model and session |
+
+A command either reads or changes state. A read changes nothing but its caches of the harnesses' journals and subscription windows, so `check`, `config`, `task show`, `task list`, `pipeline`, `limits` and `report` are safe to run at any time. Every command but `task create` refuses a task ID it does not know with `task <id> does not exist`, and every refusal or failed check exits 1.
 
 `lgtm` keeps the runs in `~/.local/share/lgtm/lgtm.db`, on Windows in `%LocalAppData%\lgtm\lgtm.db`; every path on every system is in [SETTINGS.md](skills/setup-lgtm/SETTINGS.md). It reads the session journals of Claude Code, Codex and Antigravity CLI through the drivers of [smith](https://github.com/hakastein/smith); prices are LiteLLM's.
 

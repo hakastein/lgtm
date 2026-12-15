@@ -88,22 +88,36 @@ func (st *State) IDs() []string {
 	return ids
 }
 
+// Start returns a new task that entered the initial step of m at now.
+func Start(m *machine.Machine, now time.Time) *Task {
+	task := &Task{}
+	task.enter(m.Start(), m, now)
+	return task
+}
+
 // Task returns the task, entering it at the initial step when it is new.
 func (st *State) Task(id string, m *machine.Machine) *Task {
 	if task, ok := st.Tasks[id]; ok {
 		return task
 	}
-	task := &Task{}
-	task.enter(m.Start(), m, st.Now())
+	task := Start(m, st.Now())
 	st.Tasks[id] = task
 	return task
 }
 
+// Find returns the task, and refuses a task the run does not have: only creating a task brings it into being.
+func (st *State) Find(id string) (*Task, error) {
+	if task, ok := st.Tasks[id]; ok {
+		return task, nil
+	}
+	return nil, fmt.Errorf("task %s does not exist", id)
+}
+
 // Advance moves the task by the event its step ended with.
 func (st *State) Advance(id, event string, m *machine.Machine) (*Task, error) {
-	task, ok := st.Tasks[id]
-	if !ok {
-		return nil, fmt.Errorf("task %s has not started", id)
+	task, err := st.Find(id)
+	if err != nil {
+		return nil, err
 	}
 	next, err := m.Next(task.Step, event, task.Taken(m))
 	if err != nil {

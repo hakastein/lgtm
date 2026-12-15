@@ -67,12 +67,12 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	return s, err
 }
 
-func (db *DB) Sessions(run int64) ([]Session, error) {
+func (r *Reader) Sessions(run int64) ([]Session, error) {
 	query, args := "SELECT "+sessionColumns+" FROM sessions ORDER BY first, journal", []any{}
 	if run != 0 {
 		query, args = "SELECT "+sessionColumns+" FROM sessions WHERE run = ? ORDER BY first, journal", []any{run}
 	}
-	rows, err := db.Query(query, args...)
+	rows, err := r.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

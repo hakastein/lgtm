@@ -35,10 +35,24 @@ func ParseTime(s string) time.Time {
 	return t
 }
 
+// Reader runs the queries of the database and no write: a command that only reads holds a Reader, so a write in it
+// does not compile.
+type Reader struct {
+	db *sql.DB
+}
+
+// Close closes the database.
+func (r *Reader) Close() error { return r.db.Close() }
+
+// DB is the database with its writes, over the queries of its Reader.
 type DB struct {
+	*Reader
 	*sql.DB
 	Path string
 }
+
+// Close closes the database.
+func (db *DB) Close() error { return db.DB.Close() }
 
 func Path() (string, error) {
 	dir := os.Getenv("XDG_DATA_HOME")
@@ -69,7 +83,7 @@ func Open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return &DB{DB: db, Path: path}, nil
+	return &DB{Reader: &Reader{db: db}, DB: db, Path: path}, nil
 }
 
 func migrate(db *sql.DB, path string) error {
@@ -98,14 +112,14 @@ func migrate(db *sql.DB, path string) error {
 	return err
 }
 
-func (db *DB) RunRepo(run int64) (string, error) {
+func (r *Reader) RunRepo(run int64) (string, error) {
 	var repo string
-	return repo, db.QueryRow("SELECT repo FROM runs WHERE id = ?", run).Scan(&repo)
+	return repo, r.db.QueryRow("SELECT repo FROM runs WHERE id = ?", run).Scan(&repo)
 }
 
-func (db *DB) Run(repo string) (int64, error) {
+func (r *Reader) Run(repo string) (int64, error) {
 	var id int64
-	err := db.QueryRow("SELECT id FROM runs WHERE repo = ?", repo).Scan(&id)
+	err := r.db.QueryRow("SELECT id FROM runs WHERE repo = ?", repo).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

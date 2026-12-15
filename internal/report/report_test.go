@@ -126,15 +126,15 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 		answer("orch", 4.5, "x1a", "claude-opus-5-5", 300, 10),
 	)
 
-	recorded, err := usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main, "cwd": repo})), t0)
+	recorded, err := usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main, "cwd": repo})), t0)
 	require.NoError(t, err)
 	assert.NotNil(t, recorded)
 	elsewhere := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(elsewhere, ".git"), 0o755))
-	recorded, err = usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x.jsonl", "cwd": elsewhere})), t0)
+	recorded, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x.jsonl", "cwd": elsewhere})), t0)
 	require.NoError(t, err)
 	assert.Nil(t, recorded, "a session outside every run is not recorded")
-	require.NoError(t, usage.Ingest(db, true))
+	require.NoError(t, usage.Ingest(db.Cache, true))
 
 	r, err := report.Build(db.Reader, repo, []string{"reviewer-task", "reviewer-tests"}, &s.Pipeline, t0.Add(time.Hour))
 	require.NoError(t, err)

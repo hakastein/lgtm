@@ -538,7 +538,6 @@ func aRunWithTwoTasks(t *testing.T) (*store.DB, int64) {
 	return db, run
 }
 
-// refuseCalls makes every insert into calls fail.
 func refuseCalls(t *testing.T, conn *sql.DB) {
 	t.Helper()
 	_, err := conn.Exec("CREATE TRIGGER no_calls BEFORE INSERT ON calls BEGIN SELECT RAISE(ABORT, 'no calls'); END")

@@ -23,8 +23,7 @@ func priceList(t *testing.T, input, output string) string {
 	return path
 }
 
-// ingested starts a run of a repository whose settings file is files, stores values as the run's values, writes one
-// priced answer of 1000 input and 50 output tokens to a journal of the run, and ingests the journal.
+// ingested prices its one answer by the model in `model`.
 func ingested(t *testing.T, files, values string) (store.Session, []store.Request) {
 	t.Helper()
 	config := t.TempDir()
@@ -49,11 +48,11 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 		`", "usage": {"input_tokens": 1000, "output_tokens": 50}}}`
 	require.NoError(t, os.WriteFile(journal, []byte(answer+"\n"), 0o644))
 	hook := `{"hook_event_name": "Stop", "session_id": "orch", "transcript_path": "` + journal + `", "cwd": "` + repo + `"}`
-	recorded, err := usage.Hook(db, "claude", []byte(hook), now)
+	recorded, err := usage.Hook(db.Cache, "claude", []byte(hook), now)
 	require.NoError(t, err)
 	require.NotNil(t, recorded)
 
-	require.NoError(t, usage.Ingest(db, true))
+	require.NoError(t, usage.Ingest(db.Cache, true))
 
 	sessions, err := db.Sessions(run)
 	require.NoError(t, err)

@@ -50,7 +50,7 @@ func workspace(t *testing.T, settings string) (dir string, run func(dir string, 
 	}
 }
 
-func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) {
+func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	dir, lgtm := workspace(t, "")
 	sub := filepath.Join(dir, "pkg")
 	require.NoError(t, os.Mkdir(sub, 0o755))
@@ -76,13 +76,41 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeDevelopment(t *testing.T) 
 	out, err = lgtm(dir, "status")
 	require.NoError(t, err, out)
 	assert.Equal(t, "T-1\tapproval\tround 1", strings.TrimSpace(out))
+}
+
+func TestPipelineOfATaskShowsItsStepAndLoopCount(t *testing.T) {
+	dir, lgtm := workspace(t, `roles:
+  worker: {assignment: write}
+  checker: {assignment: check}
+pipeline:
+  initial: write
+  states:
+    write:
+      meta: {roles: [worker]}
+      on: {DONE: check}
+    check:
+      meta: {roles: [checker]}
+      on:
+        PASS: done
+        FAIL:
+          - {target: write, guard: {type: limit, params: {max: 2}}}
+          - stuck
+    stuck: {type: final}
+    done: {type: final}
+`)
+	out, err := lgtm(dir, "task", "T-1")
+	require.NoError(t, err, out)
+	for _, ev := range []string{"DONE", "FAIL", "DONE"} {
+		out, err = lgtm(dir, "advance", "T-1", ev)
+		require.NoError(t, err, out)
+	}
 
 	out, err = lgtm(dir, "pipeline", "--task", "T-1")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "flowchart LR")
-	assert.Contains(t, out, `s0 <---|"CHANGES_REQUESTED"| s3`)
-	assert.Contains(t, out, `s5 <-.-|"FIX 0/3"| s13`)
-	assert.Contains(t, out, "class s3 current")
+	assert.Contains(t, out, `s0 ==>|"DONE"| s1`)
+	assert.Contains(t, out, `s0 <-.-|"FAIL 1/2, then stuck"| s1`)
+	assert.Contains(t, out, "class s1 current")
 }
 
 func TestCheckRunsToolChecksInItsOwnShell(t *testing.T) {
@@ -124,7 +152,7 @@ func TestLandingRefusesBranchChangedAfterQA(t *testing.T) {
 
 	out, err := lgtm(dir, "task", "T-1")
 	require.NoError(t, err, out)
-	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE"} {
+	for _, ev := range []string{"DONE", "DONE", "APPROVED", "DONE", "DONE"} {
 		out, err = lgtm(dir, "advance", "T-1", ev)
 		require.NoError(t, err, out)
 	}

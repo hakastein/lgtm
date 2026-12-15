@@ -2,7 +2,7 @@
 
 A development pipeline that agents run and you control.
 
-You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
+You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, tests, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
 ```mermaid
 flowchart LR
@@ -12,74 +12,81 @@ flowchart LR
     s0["design<br/><small>architect</small>"]
     s2["design-review<br/><small>lead, security-assessment</small>"]
     s3{{"approval<br/><small>owner</small>"}}
-    s21(("approved"))
+    s22(("approved"))
     e0(["rejected"])
     s0 ==>|"DONE"| s2
     s2 ==>|"DONE"| s3
-    s3 ==>|"APPROVED"| s21
+    s3 ==>|"APPROVED"| s22
     s0 <---|"CHANGES_REQUESTED"| s3
     s3 -->|"REJECTED"| e0
   end
   subgraph s4 ["build"]
     direction LR
-    s5["development<br/><small>developer</small>"]
-    s6["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
-    s12{{"review-gate<br/><small>owner</small>"}}
-    s13["review-triage<br/><small>architect</small>"]
-    s18(("redesign"))
-    s20(("reviewed"))
+    s5["tests<br/><small>test-writer</small>"]
+    s6["development<br/><small>developer</small>"]
+    s7["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
+    s13{{"review-gate<br/><small>owner</small>"}}
+    s15["review-triage<br/><small>architect</small>"]
+    s19(("redesign"))
+    s21(("reviewed"))
     e2(["abandoned"])
     e3(["rejected"])
-    s5 -->|"DESIGN_DOES_NOT_FIT"| s12
+    s5 -->|"DESIGN_DOES_NOT_FIT"| s13
     s5 ==>|"DONE"| s6
-    s6 -->|"NEEDS_FIX"| s13
-    s6 ==>|"PASS"| s20
-    s12 -->|"ABANDONED"| e2
-    s5 <---|"NEEDS_FIX"| s12
-    s12 -->|"PASS"| s20
-    s12 -->|"REDESIGN"| s18
-    s12 -->|"REJECTED"| e3
-    s5 <-.-|"FIX ≤ 3"| s13
-    s12 <---|"FIX > 3"| s13
-    s12 <---|"REDESIGN"| s13
+    s6 -->|"DESIGN_DOES_NOT_FIT"| s13
+    s6 ==>|"DONE"| s7
+    s7 -->|"NEEDS_FIX"| s15
+    s7 ==>|"PASS"| s21
+    s13 -->|"ABANDONED"| e2
+    s5 <---|"FIX_TESTS"| s13
+    s6 <---|"NEEDS_FIX"| s13
+    s13 -->|"PASS"| s21
+    s13 -->|"REDESIGN"| s19
+    s13 -->|"REJECTED"| e3
+    s6 <-.-|"FIX ≤ 3"| s15
+    s13 <---|"FIX > 3"| s15
+    s5 <-.-|"FIX_TESTS ≤ 3"| s15
+    s13 <---|"FIX_TESTS > 3"| s15
+    s13 <---|"REDESIGN"| s15
   end
-  subgraph s8 ["verify"]
+  subgraph s9 ["verify"]
     direction LR
-    s7["qa<br/><small>qa</small>"]
+    s8["qa<br/><small>qa</small>"]
     s14{{"qa-gate<br/><small>owner</small>"}}
-    s25(("failed"))
-    s26(("verified"))
+    s26(("failed"))
+    s27(("verified"))
     e4(["abandoned"])
-    s7 -.->|"FAIL ≤ 3"| s25
-    s7 -->|"FAIL > 3"| s14
-    s7 ==>|"PASS"| s26
+    s8 -.->|"FAIL ≤ 3"| s26
+    s8 -->|"FAIL > 3"| s14
+    s8 ==>|"PASS"| s27
     s14 -->|"ABANDONED"| e4
-    s14 -->|"NEEDS_FIX"| s25
-    s14 -->|"PASS"| s26
+    s14 -->|"NEEDS_FIX"| s26
+    s14 -->|"PASS"| s27
   end
-  subgraph s10 ["release"]
+  subgraph s11 ["release"]
     direction LR
-    s9(["landing<br/><small>orchestrator</small>"])
+    s10(["landing<br/><small>orchestrator</small>"])
     e1(["done"])
-    s9 ==>|"LANDED"| e1
+    s10 ==>|"LANDED"| e1
   end
   s1 ==>|"approved"| s4
   s1 <---|"redesign"| s4
-  s4 ==>|"reviewed"| s8
-  s4 <---|"failed"| s8
-  s8 ==>|"verified"| s10
+  s4 ==>|"reviewed"| s9
+  s4 <---|"failed"| s9
+  s9 ==>|"verified"| s11
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s12,s14 owner
-  class s21,e0,s18,s20,e2,e3,s25,s26,e4,e1 final
-  %% qa FAIL → failed ≤ 3 caps 3 loops through development, review-gate, review, qa, review-triage
+  class s3,s13,s14 owner
+  class s22,e0,s19,s21,e2,e3,s26,s27,e4,e1 final
+  %% qa FAIL → failed ≤ 3 caps 5 loops through tests, review-gate, development, qa, review, review-triage
   %% review-triage FIX → development ≤ 3 caps the loop development → review → review-triage → development
+  %% review-triage FIX_TESTS → tests ≤ 3 caps 2 loops through tests, review-gate, development, review, review-triage
 ```
 
 ## Why
 
 - **Your process, not ours.** One subscription or five, one harness or several, a review tool of your own in place of a reviewer agent: the pipeline is a state machine in your settings.
-- **No endless loops, and no stop you did not ask for.** A loop goes round by itself only up to its limit, then the task stops for you: above, review sends the work back to development three times, then you decide at `review-gate` — more rounds, a new design, or the end of the task. Your decision starts the limits anew. `lgtm` refuses a pipeline with a loop that passes neither a limit nor you.
+- **No endless loops, and no stop you did not ask for.** A loop goes round by itself only up to its limit, then the task stops for you: above, review sends the work back to the tests or to development, up to three times each, then you decide at `review-gate` — more rounds, a new design, or the end of the task. Your decision starts the limits anew. `lgtm` refuses a pipeline with a loop that passes neither a limit nor you.
 - **You approve before code is written.** Every design reaches you once, whole: each decision with its reason, what a second agent thinks is excess, the threats and the measures against them.
 - **A missing tool stops the run.** An agent left without the tool you require does the work "the way it can" and reports success. `lgtm check` finds it before the first task.
 - **One concern per agent.** A reviewer that looks only at whether the task is done, another only at the tests, another only at security. Narrow passes find more than one general review.
@@ -91,7 +98,7 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 ## Requirements
 
-- a directory to work in; development, review and landing need it to be a git repository;
+- a directory to work in; tests, development, review and landing need it to be a git repository;
 - an agent harness that reads skills and can launch child agents;
 - the `ponytail` skill installed in `skill-dirs` (used by the built-in `architect` role);
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
@@ -196,10 +203,11 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`architect`](skills/lgtm/architect.md) | design, review-triage | the ideal change for the task: cause, domain model, solution, traps, QA scenarios; at `review-triage`, judges findings across rounds using [review-triage.md](skills/lgtm/review-triage.md) |
 | [`lead`](skills/lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
 | [`security-assessment`](skills/lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
-| [`developer`](skills/lgtm/developer.md) | development | code and tests to the approved design |
+| [`test-writer`](skills/lgtm/test-writer.md) | tests | failing tests of the task's behaviour, from the design, before its code |
+| [`developer`](skills/lgtm/developer.md) | development | production code until the test writer's tests pass |
 | [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
 | [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
-| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour and fail without the change |
+| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour, and did only a test writer change them |
 | [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
 | [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design, module boundaries and the repository's rules |
 | [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |

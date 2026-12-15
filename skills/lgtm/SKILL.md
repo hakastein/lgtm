@@ -16,68 +16,75 @@ flowchart LR
     s0["design<br/><small>architect</small>"]
     s2["design-review<br/><small>lead, security-assessment</small>"]
     s3{{"approval<br/><small>owner</small>"}}
-    s21(("approved"))
+    s22(("approved"))
     e0(["rejected"])
     s0 ==>|"DONE"| s2
     s2 ==>|"DONE"| s3
-    s3 ==>|"APPROVED"| s21
+    s3 ==>|"APPROVED"| s22
     s0 <---|"CHANGES_REQUESTED"| s3
     s3 -->|"REJECTED"| e0
   end
   subgraph s4 ["build"]
     direction LR
-    s5["development<br/><small>developer</small>"]
-    s6["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
-    s12{{"review-gate<br/><small>owner</small>"}}
-    s13["review-triage<br/><small>architect</small>"]
-    s18(("redesign"))
-    s20(("reviewed"))
+    s5["tests<br/><small>test-writer</small>"]
+    s6["development<br/><small>developer</small>"]
+    s7["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
+    s13{{"review-gate<br/><small>owner</small>"}}
+    s15["review-triage<br/><small>architect</small>"]
+    s19(("redesign"))
+    s21(("reviewed"))
     e2(["abandoned"])
     e3(["rejected"])
-    s5 -->|"DESIGN_DOES_NOT_FIT"| s12
+    s5 -->|"DESIGN_DOES_NOT_FIT"| s13
     s5 ==>|"DONE"| s6
-    s6 -->|"NEEDS_FIX"| s13
-    s6 ==>|"PASS"| s20
-    s12 -->|"ABANDONED"| e2
-    s5 <---|"NEEDS_FIX"| s12
-    s12 -->|"PASS"| s20
-    s12 -->|"REDESIGN"| s18
-    s12 -->|"REJECTED"| e3
-    s5 <-.-|"FIX ≤ 3"| s13
-    s12 <---|"FIX > 3"| s13
-    s12 <---|"REDESIGN"| s13
+    s6 -->|"DESIGN_DOES_NOT_FIT"| s13
+    s6 ==>|"DONE"| s7
+    s7 -->|"NEEDS_FIX"| s15
+    s7 ==>|"PASS"| s21
+    s13 -->|"ABANDONED"| e2
+    s5 <---|"FIX_TESTS"| s13
+    s6 <---|"NEEDS_FIX"| s13
+    s13 -->|"PASS"| s21
+    s13 -->|"REDESIGN"| s19
+    s13 -->|"REJECTED"| e3
+    s6 <-.-|"FIX ≤ 3"| s15
+    s13 <---|"FIX > 3"| s15
+    s5 <-.-|"FIX_TESTS ≤ 3"| s15
+    s13 <---|"FIX_TESTS > 3"| s15
+    s13 <---|"REDESIGN"| s15
   end
-  subgraph s8 ["verify"]
+  subgraph s9 ["verify"]
     direction LR
-    s7["qa<br/><small>qa</small>"]
+    s8["qa<br/><small>qa</small>"]
     s14{{"qa-gate<br/><small>owner</small>"}}
-    s25(("failed"))
-    s26(("verified"))
+    s26(("failed"))
+    s27(("verified"))
     e4(["abandoned"])
-    s7 -.->|"FAIL ≤ 3"| s25
-    s7 -->|"FAIL > 3"| s14
-    s7 ==>|"PASS"| s26
+    s8 -.->|"FAIL ≤ 3"| s26
+    s8 -->|"FAIL > 3"| s14
+    s8 ==>|"PASS"| s27
     s14 -->|"ABANDONED"| e4
-    s14 -->|"NEEDS_FIX"| s25
-    s14 -->|"PASS"| s26
+    s14 -->|"NEEDS_FIX"| s26
+    s14 -->|"PASS"| s27
   end
-  subgraph s10 ["release"]
+  subgraph s11 ["release"]
     direction LR
-    s9(["landing<br/><small>orchestrator</small>"])
+    s10(["landing<br/><small>orchestrator</small>"])
     e1(["done"])
-    s9 ==>|"LANDED"| e1
+    s10 ==>|"LANDED"| e1
   end
   s1 ==>|"approved"| s4
   s1 <---|"redesign"| s4
-  s4 ==>|"reviewed"| s8
-  s4 <---|"failed"| s8
-  s8 ==>|"verified"| s10
+  s4 ==>|"reviewed"| s9
+  s4 <---|"failed"| s9
+  s9 ==>|"verified"| s11
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s12,s14 owner
-  class s21,e0,s18,s20,e2,e3,s25,s26,e4,e1 final
-  %% qa FAIL → failed ≤ 3 caps 3 loops through development, review-gate, review, qa, review-triage
+  class s3,s13,s14 owner
+  class s22,e0,s19,s21,e2,e3,s26,s27,e4,e1 final
+  %% qa FAIL → failed ≤ 3 caps 5 loops through tests, review-gate, development, qa, review, review-triage
   %% review-triage FIX → development ≤ 3 caps the loop development → review → review-triage → development
+  %% review-triage FIX_TESTS → tests ≤ 3 caps 2 loops through tests, review-gate, development, review, review-triage
 ```
 
 The pipeline is a state machine in the settings; the diagram is the built-in one, as `lgtm pipeline` draws it. A box is a group of steps: the task enters it at its first step and leaves it through one of its final states, whose name is on the arrow out of the box. Bold arrows are the way a task goes when every step passes. A step with roles launches them all in parallel. A dotted arrow is limited, `≤ n`: once the task has taken it `n` times, the same event takes the one marked `> n`, to a step of the owner. The owner's decision there starts every limit anew; a loop goes round only by a limit or by the owner. Each phase ends a task its own way: `rejected` — the task is wrong; `abandoned` — the owner stopped it; `done` — it landed. A role can have helpers: roles it hands parts of its work to while it works. `lgtm task` prints them under `helpers`. Launch each helper with a brief of its own, in the way your harness allows, and tell the role in its brief how to reach them.
@@ -140,11 +147,12 @@ A task is an ID in the owner's tracker, or a file the owner handed over. Take it
 | `design` | launch the role; it writes `designs/<ID>.md` | `DONE` |
 | `design-review` | launch the roles; they judge the design | `DONE` |
 | `approval` | **approval**: the owner approves the design | `APPROVED`; `CHANGES_REQUESTED`; `REJECTED` |
-| `development` | launch the roles; on a fix, pass the triage note and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
-| `review` | write the diff file, launch the roles. After round one they judge the fix and the earlier findings | `PASS` without findings; `NEEDS_FIX` on any finding |
-| `review-triage` | launch a fresh agent for the role with the step's `file`, the current findings and the findings of all earlier rounds | `FIX` to fix the root cause; `REDESIGN` to propose a redesign at `review-gate` |
+| `tests` | launch the roles; on a fix, pass the triage note, QA's evidence and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
+| `development` | launch the roles with the latest test writer's answer, when there is one; on a fix, pass the triage note and the findings of this and all earlier rounds | `DONE`; `DESIGN_DOES_NOT_FIT` |
+| `review` | write the diff file, launch the roles with every test writer's answer of this task. After round one they judge the fix and the earlier findings | `PASS` without findings; `NEEDS_FIX` on any finding |
+| `review-triage` | launch a fresh agent for the role with the step's `file`, the current findings and the findings of all earlier rounds | `FIX` to fix the root cause in the production code; `FIX_TESTS` to fix or add tests first; `REDESIGN` to propose a redesign at `review-gate` |
 | `qa` | launch the roles on the design's scenarios, in the interview's **Environment** | `PASS`; `FAIL` |
-| `review-gate` | a loop's limit ran out (`lgtm` prints it under `ran-out`), triage asked for `REDESIGN`, or the developer found the design does not fit. Only `MINOR` findings left (and triage did not ask for `REDESIGN`): write them to `interview.md` and `PASS`. Otherwise a **decision** for the owner showing the findings by round, the triage case when `REDESIGN` was proposed, and recommending `REDESIGN` when rounds repeat the same class of defect | `PASS` to go on as it is; `NEEDS_FIX` for more rounds; `REDESIGN`; `REJECTED`; `ABANDONED` |
+| `review-gate` | a loop's limit ran out (`lgtm` prints it under `ran-out`), triage asked for `REDESIGN`, or the developer or the test writer found the design does not fit. Only `MINOR` findings left (and triage did not ask for `REDESIGN`): write them to `interview.md` and `PASS`. Otherwise a **decision** for the owner showing the findings by round, the triage case when `REDESIGN` was proposed, and recommending `REDESIGN` when rounds repeat the same class of defect | `PASS` to go on as it is; `NEEDS_FIX` for more rounds on the code; `FIX_TESTS` for more rounds on the tests; `REDESIGN`; `REJECTED`; `ABANDONED` |
 | `qa-gate` | QA's limit ran out. A **decision** for the owner | `PASS` to land as it is; `NEEDS_FIX` to build it again; `ABANDONED` |
 | `landing` | land the verified commit as **Landing** says, by the repository's convention, without editing code; record the commit, what was verified and how, what was deferred — in the task's tracker, or in the end-of-run report | `LANDED` |
 | `rejected`, `abandoned` | the task leaves the queue for the end-of-run report, with the owner's reason | — |
@@ -157,7 +165,7 @@ For a role with several models, merge the findings: a `BLOCKING` from any run co
 
 | Answer | You do |
 |---|---|
-| developer `DONE` | accept once the task branch has new commits |
+| test writer or developer `DONE` | accept once the task branch has new commits, or the answer says why none were needed |
 | any finding, whatever the verdict; `FAIL` | `NEEDS_FIX` or `FAIL`; pass the findings of this and all earlier rounds into the next brief |
 | `CANNOT`, context missing | supply it and relaunch |
 | `CANNOT`, the design does not fit the code | `DESIGN_DOES_NOT_FIT` |

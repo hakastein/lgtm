@@ -97,9 +97,9 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	st.Now = func() time.Time { return clock }
 	st.Tasks["T-1"] = pipeline.Start(&s.Pipeline, st.Now())
 	clock = t0.Add(10 * time.Minute)
-	_, err = st.Advance("T-1", "DONE", &s.Pipeline)
+	_, err = st.Advance("T-1", "DONE", &s.Pipeline, nil)
 	require.NoError(t, err)
-	task, err := st.Advance("T-1", "DONE", &s.Pipeline)
+	task, err := st.Advance("T-1", "DONE", &s.Pipeline, nil)
 	require.NoError(t, err)
 	require.NoError(t, db.Change(run, store.Call{Time: t0, Command: "task advance", Task: "T-1", Driver: "claude", Session: "orch"}, func(tx *store.Tx) error {
 		return tx.SaveTask("T-1", task)

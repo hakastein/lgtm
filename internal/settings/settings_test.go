@@ -220,6 +220,29 @@ func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	assert.Equal(t, "task T-1", s.Sources["limits.claude.seven_day"])
 }
 
+func TestTheBranchIsEmptyUntilALayerNamesIt(t *testing.T) {
+	assert.Empty(t, loadWorktree(t, "").Branch)
+}
+
+func TestTheTasksBranchGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nbranch: main\n")
+	run := settings.Layer{Source: "run", Doc: []byte("branch: release\n")}
+	task := settings.Layer{Source: "task T-1", Doc: []byte("branch: 24-release-fix\n")}
+
+	files, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	withRun, err := settings.Load(configDir, repo, run)
+	require.NoError(t, err)
+	withTask, err := settings.Load(configDir, repo, run, task)
+	require.NoError(t, err)
+
+	assert.Equal(t, "main", files.Branch)
+	assert.Equal(t, "release", withRun.Branch)
+	assert.Equal(t, "24-release-fix", withTask.Branch)
+	assert.Equal(t, "task T-1", withTask.Sources["branch"])
+}
+
 func TestSourcesAreDerived(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\nsources: {models: elsewhere}\n")
@@ -527,4 +550,67 @@ func TestAChangeIsRefusedForAProblemOnlyTheCallersLoadFinds(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the run would no longer load")
 	assert.Contains(t, err.Error(), "limits.claud: no such harness")
+}
+
+func loadWorktree(t *testing.T, document string) *settings.Settings {
+	t.Helper()
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n"+document)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	return s
+}
+
+func TestTheWorktreeOfATaskWithoutTheKeyIsItsOwnDirectoryUnderTheRun(t *testing.T) {
+	main := t.TempDir()
+	s := loadWorktree(t, "")
+
+	first, second := s.TaskWorktree(main, "T-1"), s.TaskWorktree(main, "T-2")
+
+	assert.True(t, filepath.IsAbs(first))
+	rel, err := filepath.Rel(main, first)
+	require.NoError(t, err)
+	assert.True(t, filepath.IsLocal(rel), "the default is inside the run's directory: %s", rel)
+	assert.Equal(t, "T-1", filepath.Base(first))
+	assert.Equal(t, "T-2", filepath.Base(second))
+	assert.Equal(t, filepath.Dir(first), filepath.Dir(second))
+}
+
+func TestARelativeWorktreeIsTakenFromTheRunsDirectoryWithTheTaskIDPutIn(t *testing.T) {
+	main := t.TempDir()
+	s := loadWorktree(t, "worktree: .wt/{id}/tree\n")
+
+	assert.Equal(t, filepath.Join(main, ".wt", "T-1", "tree"), s.TaskWorktree(main, "T-1"))
+}
+
+func TestADotWorktreeIsTheRunsOwnCheckout(t *testing.T) {
+	main := t.TempDir()
+	s := loadWorktree(t, "worktree: .\n")
+
+	assert.Equal(t, main, s.TaskWorktree(main, "T-1"))
+}
+
+func TestAWorktreeFromHomeIsExpandedAndNotTakenFromTheRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	s := loadWorktree(t, "worktree: ~/trees/{id}\n")
+
+	assert.Equal(t, filepath.Join(home, "trees", "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
+}
+
+func TestAnAbsoluteWorktreeIsKept(t *testing.T) {
+	elsewhere := t.TempDir()
+	s := loadWorktree(t, "worktree: "+filepath.ToSlash(filepath.Join(elsewhere, "{id}"))+"\n")
+
+	assert.Equal(t, filepath.Join(elsewhere, "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
+}
+
+func TestAnEmptyWorktreeIsRefused(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nworktree: \"\"\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.ErrorContains(t, err, "worktree")
 }

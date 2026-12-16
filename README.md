@@ -2,7 +2,7 @@
 
 A development pipeline that agents run and you control. LGTM is the configuration and visualisation of the software development life cycle: every stage is a step of a workflow in your settings, and `lgtm` prints it, enforces it and draws it.
 
-You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, tests, development, review, QA and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
+You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
 ```mermaid
 flowchart LR
@@ -12,73 +12,85 @@ flowchart LR
     s0["design<br/><small>architect</small>"]
     s2["design-review<br/><small>lead, security-assessment</small>"]
     s3{{"approval<br/><small>owner</small>"}}
-    s22(("approved"))
+    s4(["prepare<br/><small>orchestrator</small>"])
+    s24(("approved"))
     e0(["rejected"])
     s0 ==>|"DONE"| s2
     s2 ==>|"DONE"| s3
-    s3 ==>|"APPROVED"| s22
+    s3 ==>|"APPROVED"| s4
     s0 <---|"CHANGES_REQUESTED"| s3
     s3 -->|"REJECTED"| e0
+    s4 ==>|"DONE"| s24
   end
-  subgraph s4 ["build"]
+  subgraph s5 ["build"]
     direction LR
-    s5["tests<br/><small>test-writer</small>"]
-    s6["development<br/><small>developer</small>"]
-    s7["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
-    s13{{"review-gate<br/><small>owner</small>"}}
-    s15["review-triage<br/><small>architect</small>"]
-    s19(("redesign"))
-    s21(("reviewed"))
-    e2(["abandoned"])
-    e3(["rejected"])
-    s5 -->|"DESIGN_DOES_NOT_FIT"| s13
-    s5 ==>|"DONE"| s6
-    s6 -->|"DESIGN_DOES_NOT_FIT"| s13
+    s6["tests<br/><small>test-writer</small>"]
+    s7["development<br/><small>developer</small>"]
+    s8["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
+    s15{{"review-gate<br/><small>owner</small>"}}
+    s17["review-triage<br/><small>architect</small>"]
+    s21(("redesign"))
+    s23(("reviewed"))
+    e3(["abandoned"])
+    e4(["rejected"])
+    s6 -->|"DESIGN_DOES_NOT_FIT"| s15
     s6 ==>|"DONE"| s7
-    s7 -->|"NEEDS_FIX"| s15
-    s7 ==>|"PASS"| s21
-    s13 -->|"ABANDONED"| e2
-    s5 <---|"FIX_TESTS"| s13
-    s6 <---|"NEEDS_FIX"| s13
-    s13 -->|"PASS"| s21
-    s13 -->|"REDESIGN"| s19
-    s13 -->|"REJECTED"| e3
-    s6 <-.-|"FIX ≤ 3"| s15
-    s13 <---|"FIX > 3"| s15
-    s5 <-.-|"FIX_TESTS ≤ 3"| s15
-    s13 <---|"FIX_TESTS > 3"| s15
-    s13 <---|"REDESIGN"| s15
+    s7 -->|"DESIGN_DOES_NOT_FIT"| s15
+    s7 ==>|"DONE"| s8
+    s8 -->|"NEEDS_FIX"| s17
+    s8 ==>|"PASS"| s23
+    s15 -->|"ABANDONED"| e3
+    s6 <---|"FIX_TESTS"| s15
+    s7 <---|"NEEDS_FIX"| s15
+    s15 -->|"PASS"| s23
+    s15 -->|"REDESIGN"| s21
+    s15 -->|"REJECTED"| e4
+    s7 <-.-|"FIX ≤ 3"| s17
+    s15 <---|"FIX > 3"| s17
+    s6 <-.-|"FIX_TESTS ≤ 3"| s17
+    s15 <---|"FIX_TESTS > 3"| s17
+    s15 <---|"REDESIGN"| s17
   end
-  subgraph s9 ["verify"]
+  subgraph s10 ["verify"]
     direction LR
-    s8["qa<br/><small>qa</small>"]
-    s14{{"qa-gate<br/><small>owner</small>"}}
-    s26(("failed"))
-    s27(("verified"))
-    e4(["abandoned"])
-    s8 -.->|"FAIL ≤ 3"| s26
-    s8 -->|"FAIL > 3"| s14
-    s8 ==>|"PASS"| s27
-    s14 -->|"ABANDONED"| e4
-    s14 -->|"NEEDS_FIX"| s26
-    s14 -->|"PASS"| s27
+    s9["qa<br/><small>qa</small>"]
+    s16{{"qa-gate<br/><small>owner</small>"}}
+    s30(("failed"))
+    s31(("verified"))
+    e5(["abandoned"])
+    s9 -.->|"FAIL ≤ 3"| s30
+    s9 -->|"FAIL > 3"| s16
+    s9 ==>|"PASS"| s31
+    s16 -->|"ABANDONED"| e5
+    s16 -->|"NEEDS_FIX"| s30
+    s16 -->|"PASS"| s31
   end
-  subgraph s11 ["release"]
+  subgraph s12 ["release"]
     direction LR
-    s10(["landing<br/><small>orchestrator</small>"])
-    e1(["done"])
-    s10 ==>|"LANDED"| e1
+    s11(["ci<br/><small>orchestrator</small>"])
+    s13{{"landing<br/><small>owner</small>"}}
+    s27(("failed"))
+    e1(["abandoned"])
+    e2(["done"])
+    s11 -.->|"FAIL ≤ 3"| s27
+    s11 -->|"FAIL > 3"| s13
+    s11 ==>|"PASS"| s13
+    s13 -->|"ABANDONED"| e1
+    s13 ==>|"LANDED"| e2
+    s13 -->|"NEEDS_FIX"| s27
   end
-  s1 ==>|"approved"| s4
-  s1 <---|"redesign"| s4
-  s4 ==>|"reviewed"| s9
-  s4 <---|"failed"| s9
-  s9 ==>|"verified"| s11
+  s1 ==>|"approved"| s5
+  s1 <---|"redesign"| s5
+  s5 ==>|"reviewed"| s10
+  s5 <---|"failed"| s10
+  s10 ==>|"verified"| s12
+  s5 <---|"failed"| s12
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s13,s14 owner
-  class s22,e0,s19,s21,e2,e3,s26,s27,e4,e1 final
+  class s3,s15,s16,s13 owner
+  class s24,e0,s21,s23,e3,e4,s30,s31,e5,s27,e1,e2 final
   %% qa FAIL → failed ≤ 3 caps 5 loops through tests, review-gate, development, qa, review, review-triage
+  %% ci FAIL → failed ≤ 3 caps 10 loops through tests, review-gate, development, qa, review, qa-gate, ci, review-triage
   %% review-triage FIX → development ≤ 3 caps the loop development → review → review-triage → development
   %% review-triage FIX_TESTS → tests ≤ 3 caps 2 loops through tests, review-gate, development, review, review-triage
 ```
@@ -98,7 +110,7 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 ## Requirements
 
-- a directory to work in; tests, development, review and landing need it to be a git repository;
+- a directory to work in; tests, development, review, QA, CI and landing need it to be a git repository and git 2.31 or later;
 - an agent harness that reads skills and can launch child agents;
 - the `ponytail` skill installed in `skill-dirs` (used by the built-in `architect` role);
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
@@ -223,9 +235,9 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm config unset <key>…` | removes stored keys from the run values, or the task values with `--task <id>`, so the layer below shows; `--all` removes the whole layer |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
 | `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
-| `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch and the events the step takes; `--set` and `-f` give the task's values; refuses an ID that exists |
+| `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch, the events the step takes, the task's branch and working tree; `--set` and `-f` give the task's values; refuses an ID that exists |
 | `lgtm task show <id>` | prints the step a task stands at, in the same form |
-| `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step |
+| `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step; refuses `PASS` on a commit other than the one the nearest earlier step on the branch verified |
 | `lgtm task list` | prints the step of every task as YAML |
 | `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |

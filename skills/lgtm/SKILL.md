@@ -30,11 +30,11 @@ Every step `lgtm` prints has one performer:
 - **Roles (`roles` present):** Launch every listed role in parallel.
   - Give each assignment a fresh agent. Where a role is meant for direct interactive discussion with the owner and your harness supports persistent interactive sessions or subthreads, keep one session alive for the run and wake the orchestrator only when the role reports its outcome.
   - A role with several `models` gets one separate run per model; merge their findings (the strictest verdict wins) and include disagreements in the next owner gate.
-  - A role with `command` runs in the task's worktree with its `{...}` substitutions filled (for `{task}`, save the tracker's output to a file verbatim); its output is the role's answer.
+  - A role with `command` runs in the task's working tree with its `{...}` substitutions filled (for `{task}`, save the tracker's output to a file verbatim); its output is the role's answer.
   - Launch roles listed under `helpers` with briefs of their own in the way your harness allows, and tell the parent role in its brief how to reach them.
   - When `lgtm` prints a step-level `file`, pass it to every role of the step alongside its role file.
-- **Owner (`by: owner`):** Bring the decision to the owner; the step's `events` are the possible outcomes. When `lgtm` prints `ran-out`, a loop limit ran out on the way to this step — include the history across rounds so the owner can decide.
-- **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions.
+- **Owner (`by: owner`):** Bring the decision to the owner; the step's `events` are the possible outcomes. When `lgtm` prints `ran-out`, a loop limit ran out on the way to this step — include the history across rounds so the owner can decide. A decision the owner already gave in the interview, such as who merges, is the decision of that step.
+- **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions. The step's `file`, when `lgtm` prints one, is its instruction.
 - **Final (no `events`):** The task leaves the active queue and goes into the end-of-run report with its outcome and any owner reason.
 
 ### Answers and loops
@@ -54,7 +54,9 @@ Every step `lgtm` prints has one performer:
 
 ### Branches and isolation
 
-- Each task works on its own branch off the target branch; when tasks run in parallel, each gets its own worktree at `.lgtm/worktrees/<ID>/`.
+- A task works only on the branch pinned for it, in the working tree at its path, both as `lgtm` prints them under `branch` and `worktree`. Before the task's first step on the branch, whoever prepares the task creates them by the step's instruction or the repository's conventions and pins the branch with `lgtm config set --task <ID> branch=<name>`. A branch the owner chose is the one pinned.
+- `PASS` verifies the commit the branch stands at when the task advances, so nothing is committed while a step judges. A problem found there goes back through one of the step's events and is not fixed on the spot.
+- Merge the commit of the last `PASS` in `history` that has a `commit`. A branch that has moved past it goes back through the workflow before it merges.
 - Outside a git repository, a task stops before the first step that requires a branch: `lgtm` refuses and explains why, which is a **Decision** for the owner.
 
 ## Run directory
@@ -66,8 +68,7 @@ Every step `lgtm` prints has one performer:
 | `interview.md` | interview answers, owner gate decisions, and deferred findings |
 | `briefs/<ID>-<role>[-<model>]-<round>.md` | one filled-in [brief.md](brief.md) per assignment |
 | `answers/<ID>-<role>[-<model>]-<round>.md` | each role's answer |
-| `diffs/<ID>-<round>.diff` | round 1: branch changes since the target branch; later rounds: changes since the commit the previous round judged |
-| `worktrees/<ID>/` | the task's working tree when tasks run in parallel |
+| `diffs/<ID>-<round>.diff` | round 1: branch changes since the target branch; later rounds: changes since the commit the previous round judged, as `history` records it |
 
 Role-specific artifacts (designs, audits, verification evidence, notes) live in `.lgtm/` at the paths the role files name.
 
@@ -108,7 +109,7 @@ Every gate message carries everything the owner needs to decide from that messag
 - **Acceptance** — for the interview's **Acceptance** tasks: attach verification evidence and a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
-Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (without worktrees, only up to the first step that requires a branch).
+Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).
 
 ## End of run
 

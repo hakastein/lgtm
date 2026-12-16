@@ -51,6 +51,11 @@ type Settings struct {
 	// Limits maps a harness to its subscription windows, and each window to the percent of it at which roles on
 	// the harness stop. Window names are the harness's own, such as five_hour and seven_day.
 	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty"`
+	// Branch is the name of the task's branch: a task's value, pinned when the branch is made; empty is none.
+	Branch string `json:"branch,omitempty" yaml:"branch,omitempty"`
+	// Worktree is the path of a task's working tree, with {id} for the task ID; a relative path is taken from the
+	// run's directory.
+	Worktree string `json:"worktree" yaml:"worktree"`
 	// Sources maps each setting that does not come from the built-in defaults, by its dotted path, to the layer
 	// that set it last: a settings file, "run" or "task <ID>". Load derives it; no layer sets it.
 	Sources map[string]string `json:"sources,omitempty" yaml:"sources,omitempty"`
@@ -386,12 +391,24 @@ func (s *Settings) validate() error {
 	if s.Prices == "" {
 		add("prices names no price list")
 	}
+	if s.Worktree == "" {
+		add("worktree names no working tree: .lgtm/worktrees/{id}, or . for the run's own checkout")
+	}
 	if len(problems) == 0 {
 		s.giveRolesTheirTools()
 		return nil
 	}
 	sort.Strings(problems)
 	return errors.New("settings:\n  " + strings.Join(problems, "\n  "))
+}
+
+// TaskWorktree returns the absolute path of the working tree of task id in the run whose directory is main.
+func (s *Settings) TaskWorktree(main, id string) string {
+	path := ExpandHome(strings.ReplaceAll(s.Worktree, "{id}", id))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(main, path)
+	}
+	return filepath.Clean(path)
 }
 
 // validFor reports whether who is a seated role, the orchestrator or everyone.

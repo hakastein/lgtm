@@ -1,4 +1,5 @@
 prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
+worktree: .lgtm/worktrees/{id}
 
 orchestrator:
   soul: SOUL.md
@@ -53,7 +54,10 @@ pipeline:
           on: {DONE: approval}
         approval:
           meta: {by: owner}
-          on: {APPROVED: approved, CHANGES_REQUESTED: design, REJECTED: rejected}
+          on: {APPROVED: prepare, CHANGES_REQUESTED: design, REJECTED: rejected}
+        prepare:
+          meta: {by: orchestrator}
+          on: {DONE: approved}
         approved: {type: final}
         rejected: {type: final}
       on: {approved: build, rejected: rejected}
@@ -115,14 +119,23 @@ pipeline:
         abandoned: {type: final}
       on: {verified: release, failed: build, abandoned: abandoned}
     release:
-      initial: landing
+      initial: ci
       meta: {branch: true}
       states:
-        landing:
+        ci:
           meta: {by: orchestrator}
-          on: {LANDED: landed}
+          on:
+            PASS: landing
+            FAIL:
+              - {target: failed, guard: {type: limit, params: {max: 3}}}
+              - landing
+        landing:
+          meta: {by: owner}
+          on: {LANDED: landed, NEEDS_FIX: failed, ABANDONED: abandoned}
         landed: {type: final}
-      on: {landed: done}
+        failed: {type: final}
+        abandoned: {type: final}
+      on: {landed: done, failed: build, abandoned: abandoned}
     done: {type: final}
     rejected: {type: final}
     abandoned: {type: final}

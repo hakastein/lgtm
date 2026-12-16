@@ -106,7 +106,7 @@ func TestTheStateSurvivesAReload(t *testing.T) {
 	}))
 	st, err := db.State(run)
 	require.NoError(t, err)
-	task, err := st.Advance("T-1", "DONE", m)
+	task, err := st.Advance("T-1", "DONE", m, nil)
 	require.NoError(t, err)
 	require.NoError(t, db.Change(run, callAt("task advance", "T-1"), func(tx *store.Tx) error { return tx.SaveTask("T-1", task) }))
 
@@ -293,7 +293,7 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALU
 	assert.Equal(t, []string{"design DONE", "design-review DONE", "approval APPROVED", "development DONE",
 		"review NEEDS_FIX", "development DONE", "review NEEDS_FIX", "review-gate "}, outcomes)
 	assert.Equal(t, 2, task.Visits[6].Round)
-	next, err := st.Advance("T-1", "NEEDS_FIX", builtin(t))
+	next, err := st.Advance("T-1", "NEEDS_FIX", builtin(t), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "development", next.Step)
 }
@@ -433,7 +433,7 @@ func TestCreateTaskRefusesAnExistingIDAndChangesNothing(t *testing.T) {
 	createTask(t, db, run, "T-1", []byte(`{"models": ["x"]}`))
 	st, err := db.State(run)
 	require.NoError(t, err)
-	task, err := st.Advance("T-1", "DONE", ownPipeline(t))
+	task, err := st.Advance("T-1", "DONE", ownPipeline(t), nil)
 	require.NoError(t, err)
 	change(t, db, run, func(tx *store.Tx) error { return tx.SaveTask("T-1", task) })
 	before := dump(t, raw(t, db))
@@ -564,7 +564,7 @@ func TestAChangeWhoseCallCannotBeRecordedLeavesNothingBehindAndCanBeRepeated(t *
 			db, run := aRunWithTwoTasks(t)
 			st, err := db.State(run)
 			require.NoError(t, err)
-			advanced, err := st.Advance("T-2", "DONE", m)
+			advanced, err := st.Advance("T-2", "DONE", m, nil)
 			require.NoError(t, err)
 			conn := raw(t, db)
 			before := dump(t, conn)
@@ -673,4 +673,104 @@ func TestTheReaderSeesWhatTheChangesStored(t *testing.T) {
 	assert.JSONEq(t, `{"models": ["x"]}`, string(values.Tasks["T-1"]))
 	assert.True(t, caller)
 	assert.False(t, stranger)
+}
+
+func TestTheCommitOfAVisitSurvivesSavingAndAReload(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	now := time.Now()
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	task := &pipeline.Task{Step: "check", Round: 1, Visits: []pipeline.Visit{
+		{Step: "write", Round: 1, Entered: now, Left: now, Outcome: "DONE", Commit: commit},
+		{Step: "check", Round: 1, Entered: now},
+	}}
+
+	change(t, db, run, func(tx *store.Tx) error { return tx.CreateTask("T-1", task, nil) })
+	created, err := db.State(run)
+	require.NoError(t, err)
+	task.Visits[1].Left, task.Visits[1].Outcome, task.Visits[1].Commit = now, "FAIL", "fedcba9876543210fedcba9876543210fedcba98"
+	change(t, db, run, func(tx *store.Tx) error { return tx.SaveTask("T-1", task) })
+	saved, err := db.State(run)
+	require.NoError(t, err)
+
+	require.Len(t, created.Tasks["T-1"].Visits, 2)
+	assert.Equal(t, commit, created.Tasks["T-1"].Visits[0].Commit)
+	assert.Empty(t, created.Tasks["T-1"].Visits[1].Commit, "a visit without a commit reads back without one")
+	require.Len(t, saved.Tasks["T-1"].Visits, 2)
+	assert.Equal(t, commit, saved.Tasks["T-1"].Visits[0].Commit)
+	assert.Equal(t, "fedcba9876543210fedcba9876543210fedcba98", saved.Tasks["T-1"].Visits[1].Commit)
+}
+
+// aDatabaseAtMigration5 holds what LGTM 0.8.0 left: a task at its check whose branch was pinned at a commit.
+func aDatabaseAtMigration5(t *testing.T) string {
+	t.Helper()
+	known := t.TempDir()
+	files, err := filepath.Glob("migrations/0000[1-5]_*.sql")
+	require.NoError(t, err)
+	require.Len(t, files, 5)
+	for _, f := range files {
+		body, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
+	}
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	conn, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer conn.Close()
+	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS(known))
+	require.NoError(t, err)
+	_, err = p.Up(context.Background())
+	require.NoError(t, err)
+	_, err = conn.Exec(`
+INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
+INSERT INTO tasks (run, id, step, round, verified_branch, verified_commit) VALUES (1, 'T-1', 'check', 2, 'feat', 'f7d9a10');
+INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALUES
+  (1, 'T-1', 0, 'write', 1, '', '', 'DONE'),
+  (1, 'T-1', 1, 'check', 1, '', '', 'FAIL'),
+  (1, 'T-1', 2, 'write', 2, '', '', 'DONE'),
+  (1, 'T-1', 3, 'check', 2, '', '', '');`)
+	require.NoError(t, err)
+	return path
+}
+
+func columns(t *testing.T, conn *sql.DB, table string) []string {
+	t.Helper()
+	rows, err := conn.Query("SELECT name FROM pragma_table_info(?)", table)
+	require.NoError(t, err)
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		names = append(names, name)
+	}
+	require.NoError(t, rows.Err())
+	return names
+}
+
+func TestOpeningADatabaseOfLgtm080MovesTheCommitToTheVisitsAndLeavesTheTaskItsHistory(t *testing.T) {
+	db, err := store.Open(aDatabaseAtMigration5(t))
+	require.NoError(t, err)
+	defer db.Close()
+	conn := raw(t, db)
+
+	assert.NotContains(t, columns(t, conn, "tasks"), "verified_branch")
+	assert.NotContains(t, columns(t, conn, "tasks"), "verified_commit")
+	assert.Contains(t, columns(t, conn, "visits"), "commit_sha")
+	st, err := db.State(1)
+	require.NoError(t, err)
+	task := st.Tasks["T-1"]
+	assert.Equal(t, "check", task.Step)
+	assert.Equal(t, 2, task.Round)
+	require.Len(t, task.Visits, 4)
+	for _, v := range task.Visits {
+		assert.Empty(t, v.Commit, "an old pin is not carried over: %s round %d", v.Step, v.Round)
+	}
+	assert.Equal(t, "DONE", task.Visits[2].Outcome)
+
+	task.Visits[3].Left, task.Visits[3].Outcome, task.Visits[3].Commit = time.Now(), "PASS", "0123456789abcdef0123456789abcdef01234567"
+	require.NoError(t, db.Change(1, callAt("task advance", "T-1"), func(tx *store.Tx) error { return tx.SaveTask("T-1", task) }))
+	again, err := db.State(1)
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789abcdef0123456789abcdef01234567", again.Tasks["T-1"].Visits[3].Commit, "the migrated database stores a commit")
 }

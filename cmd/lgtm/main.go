@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,67 +116,95 @@ type taskReport struct {
 	Helpers map[string]settings.Role `yaml:"helpers,omitempty"`
 	Limits  []string                 `yaml:"limits,omitempty"`
 	Held    map[string]string        `yaml:"held,omitempty"`
+	Branch  string                   `yaml:"branch,omitempty"`
+	// Worktree is where the task's working tree is, or is to be made.
+	Worktree string        `yaml:"worktree,omitempty"`
+	History  []historyLine `yaml:"history,omitempty"`
 }
 
-func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
+type historyLine pipeline.Visit
+
+// MarshalYAML prints a visit as one line: its step, round, outcome and commit.
+func (h historyLine) MarshalYAML() (any, error) {
+	var n yaml.Node
+	if err := n.Encode(struct {
+		Step    string `yaml:"step"`
+		Round   int    `yaml:"round"`
+		Outcome string `yaml:"outcome"`
+		Commit  string `yaml:"commit,omitempty"`
+	}{h.Step, h.Round, h.Outcome, h.Commit}); err != nil {
+		return nil, err
+	}
+	n.Style = yaml.FlowStyle
+	return &n, nil
+}
+
+func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
+	s := r.settings
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
-	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
-		Orchestrator: s.Orchestrator}
-	if state.Meta.File != "" {
-		r.File, _ = s.File(repo, state.Meta.File)
+	view := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
+		Orchestrator: s.Orchestrator, Branch: s.Branch}
+	if r.git && !state.Final() {
+		view.Worktree = s.TaskWorktree(r.main, id)
 	}
-	if r.Orchestrator.Soul != "" {
-		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
+	for _, v := range task.History() {
+		view.History = append(view.History, historyLine(v))
+	}
+	if state.Meta.File != "" {
+		view.File, _ = s.File(r.main, state.Meta.File)
+	}
+	if view.Orchestrator.Soul != "" {
+		view.Orchestrator.Soul, _ = s.File(r.main, view.Orchestrator.Soul)
 	}
 	if last, ok := task.Last(); ok {
 		for _, e := range m.RanOut(last) {
-			r.RanOut = append(r.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
+			view.RanOut = append(view.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
 		}
 	}
 	taken := task.Taken(m)
 	for _, e := range m.Transitions() {
 		if limit := m.Limit(e); limit > 0 && taken[e] > 0 {
-			r.Loops = append(r.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
+			view.Loops = append(view.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
 		}
 	}
 	for _, reading := range readings {
-		r.Limits = append(r.Limits, reading.String())
+		view.Limits = append(view.Limits, reading.String())
 	}
 	if names := state.Meta.Roles; len(names) > 0 {
-		r.Roles = map[string]settings.Role{}
+		view.Roles = map[string]settings.Role{}
 		for _, name := range names {
-			r.Roles[name] = withRoleFile(s, repo, name)
+			view.Roles[name] = withRoleFile(s, r.main, name)
 		}
 	}
 	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
 		for _, name := range s.Roles[queue[0]].Helpers {
-			if _, ok := r.Helpers[name]; ok {
+			if _, ok := view.Helpers[name]; ok {
 				continue
 			}
-			if r.Helpers == nil {
-				r.Helpers = map[string]settings.Role{}
+			if view.Helpers == nil {
+				view.Helpers = map[string]settings.Role{}
 			}
-			r.Helpers[name] = withRoleFile(s, repo, name)
+			view.Helpers[name] = withRoleFile(s, r.main, name)
 			queue = append(queue, name)
 		}
 	}
 	orchestrator, _ := usage.Caller()
-	for name, role := range mergedRoles(r.Roles, r.Helpers) {
+	for name, role := range mergedRoles(view.Roles, view.Helpers) {
 		harness := orchestrator
 		if role.Command != "" {
 			harness = role.Harness
 		}
 		if held := usage.Held(readings, harness); held != "" {
-			if r.Held == nil {
-				r.Held = map[string]string{}
+			if view.Held == nil {
+				view.Held = map[string]string{}
 			}
-			r.Held[name] = held
+			view.Held[name] = held
 		}
 	}
 	enc := yaml.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent(2)
-	return enc.Encode(r)
+	return enc.Encode(view)
 }
 
 func mergedRoles(groups ...map[string]settings.Role) map[string]settings.Role {
@@ -199,7 +226,7 @@ func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
 // run is the run of the working directory as a command that only reads sees it: through a Reader, so it has no
 // write to make.
 type run struct {
-	repo string
+	// main is the main tree of the repository the working directory is in; the run and its settings belong to it.
 	main string
 	git  bool
 	db   *store.Reader
@@ -222,7 +249,7 @@ var errNoRun = errors.New("no run: lgtm run start")
 
 // readRun looks up the run of the working directory and its tasks; with no run it has ID 0 and no tasks.
 func readRun(db *store.Reader) (*run, error) {
-	root, git, err := repoRoot()
+	git, err := inGit()
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +265,7 @@ func readRun(db *store.Reader) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run{repo: root, main: main, git: git, db: db, id: id, state: st}, nil
+	return &run{main: main, git: git, db: db, id: id, state: st}, nil
 }
 
 func writeRun(db *store.DB) (*change, error) {
@@ -279,48 +306,50 @@ func (r *run) load() error {
 
 func (r *run) loadOver(values settings.StoredValues) error {
 	var err error
-	r.settings, err = loadAt(r.repo, values.Layers(r.taskID)...)
+	r.settings, err = loadAt(r.main, values.Layers(r.taskID)...)
 	return err
 }
 
-func (r *run) taskDir(id string) string {
-	wt := filepath.Join(r.main, ".lgtm", "worktrees", id)
-	if _, err := os.Lstat(filepath.Join(wt, ".git")); err == nil {
-		return wt
+// worktree returns the working tree of task id and refuses a task with no branch pinned, or a tree that is not this
+// run's working tree on that branch.
+func (r *run) worktree(id string) (string, error) {
+	dir := r.settings.TaskWorktree(r.main, id)
+	if r.settings.Branch == "" {
+		// A task being created has no values to set yet: it takes its branch with its creation.
+		pin := "lgtm config set --task " + id + " branch=<name>"
+		if r.task == nil {
+			pin = "lgtm task create " + id + " --set branch=<name>"
+		}
+		return "", fmt.Errorf("the task has no branch: create it with its working tree at %s and pin it with %s", dir, pin)
 	}
-	return r.repo
+	return dir, repo.CheckWorktree(dir, r.main, r.settings.Branch)
 }
 
-func (r *run) checkVerified(id string, task *pipeline.Task) error {
-	if !r.git || task == nil || task.VerifiedCommit == "" {
+// head reads the commit of the task's working tree for Advance; nil outside git.
+func (r *run) head(id string) func() (string, error) {
+	if !r.git {
 		return nil
 	}
-	var got string
-	var err error
-	if task.VerifiedBranch != "" && task.VerifiedBranch != "HEAD" {
-		got, err = repo.BranchCommit(r.repo, task.VerifiedBranch)
-	} else {
-		_, got, err = repo.Head(r.taskDir(id))
+	return func() (string, error) {
+		dir, err := r.worktree(id)
+		if err != nil {
+			return "", err
+		}
+		return repo.Head(dir)
 	}
-	if err != nil || got == "" || got == task.VerifiedCommit {
-		return err
-	}
-	return fmt.Errorf("task %s cannot land: branch %s is at %s, but PASS verified %s; run review and qa on the new commit",
-		id, task.VerifiedBranch, shortSHA(got), shortSHA(task.VerifiedCommit))
 }
 
-func shortSHA(s string) string {
-	if len(s) > 7 {
-		return s[:7]
-	}
-	return s
-}
-
-func (r *run) needGit(id string, task *pipeline.Task) error {
-	if r.git || !r.settings.Pipeline.Branch(task.Step) {
+func (r *run) needWorktree(id string, task *pipeline.Task) error {
+	if !r.settings.Pipeline.Branch(task.Step) {
 		return nil
 	}
-	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
+	if !r.git {
+		return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.main)
+	}
+	if _, err := r.worktree(id); err != nil {
+		return fmt.Errorf("task %s cannot enter %s: %w", id, task.Step, err)
+	}
+	return nil
 }
 
 func (w *change) apply(command, task string, do func(*store.Tx) error) error {
@@ -624,7 +653,7 @@ func checkCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			root, s := r.repo, r.settings
+			root, s := r.main, r.settings
 			out := cmd.OutOrStdout()
 			failures := s.Preflight(root)
 			for _, failure := range failures {
@@ -727,13 +756,13 @@ func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 	return s, nil
 }
 
-func repoRoot() (string, bool, error) {
+func inGit() (bool, error) {
 	dir, err := os.Getwd()
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
-	root, git := repo.Root(dir)
-	return root, git, nil
+	_, git := repo.Root(dir)
+	return git, nil
 }
 
 // A built-in shell, not the system's: a check runs the same on every system, Windows without sh among them.

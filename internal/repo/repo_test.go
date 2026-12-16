@@ -132,17 +132,6 @@ func TestHeadOfARepositoryWithoutCommitsIsAnError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestCheckWorktreeAcceptsTheTreeOnTheBranchInAMainTreeAndInALinkedWorktree(t *testing.T) {
-	main := t.TempDir()
-	git(t, main, "init", "-q", "-b", "trunk")
-	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
-	tree := filepath.Join(t.TempDir(), "tree")
-	git(t, main, "worktree", "add", "-q", "-b", "task", tree)
-
-	assert.NoError(t, repo.CheckWorktree(main, main, "trunk"))
-	assert.NoError(t, repo.CheckWorktree(tree, main, "task"))
-}
-
 func TestCheckWorktreeRefusesATreeOnAnotherBranchNamingBoth(t *testing.T) {
 	main := t.TempDir()
 	git(t, main, "init", "-q", "-b", "trunk")
@@ -200,14 +189,14 @@ func TestCheckWorktreeDoesNotTakeATagOfTheBranchsNameForTheBranch(t *testing.T) 
 }
 
 func TestCheckWorktreeRefusesATreeOfAnotherRepositoryOnTheSameBranchNamingBoth(t *testing.T) {
-	main := t.TempDir()
+	main := real(t, t.TempDir())
 	git(t, main, "init", "-q", "-b", "trunk")
 	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
 	git(t, main, "checkout", "-q", "-b", "task")
-	other := t.TempDir()
+	other := real(t, t.TempDir())
 	git(t, other, "init", "-q", "-b", "trunk")
 	git(t, other, "commit", "-q", "--allow-empty", "-m", "init")
-	otherTree := filepath.Join(t.TempDir(), "tree")
+	otherTree := filepath.Join(real(t, t.TempDir()), "tree")
 	git(t, other, "worktree", "add", "-q", "-b", "task", otherTree)
 
 	err := repo.CheckWorktree(otherTree, main, "task")
@@ -217,7 +206,7 @@ func TestCheckWorktreeRefusesATreeOfAnotherRepositoryOnTheSameBranchNamingBoth(t
 	assert.ErrorContains(t, err, other, "the message names the repository the tree belongs to")
 	assert.ErrorContains(t, err, main, "the message names the repository the run belongs to")
 
-	alone := t.TempDir()
+	alone := real(t, t.TempDir())
 	git(t, alone, "init", "-q", "-b", "task")
 	git(t, alone, "commit", "-q", "--allow-empty", "-m", "init")
 	err = repo.CheckWorktree(alone, main, "task")
@@ -226,7 +215,34 @@ func TestCheckWorktreeRefusesATreeOfAnotherRepositoryOnTheSameBranchNamingBoth(t
 	assert.ErrorContains(t, err, main)
 }
 
-func TestCheckWorktreeAcceptsTheMainTreeItselfAndALinkedWorktreeOfTheRunsRepository(t *testing.T) {
+func TestCheckWorktreeRefusesATreeWhoseGitDirectoryIsSeparateEvenWhenItLiesInTheMainTree(t *testing.T) {
+	main := real(t, t.TempDir())
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	tree := filepath.Join(real(t, t.TempDir()), "tree")
+	git(t, main, "init", "-q", "-b", "task", "--separate-git-dir", filepath.Join(main, "other.git"), tree)
+	git(t, tree, "commit", "-q", "--allow-empty", "-m", "init")
+
+	err := repo.CheckWorktree(tree, main, "task")
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, tree)
+	assert.ErrorContains(t, err, main)
+}
+
+func TestCheckWorktreeAcceptsASymlinkToTheRunsMainTree(t *testing.T) {
+	main := real(t, t.TempDir())
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(main, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	assert.NoError(t, repo.CheckWorktree(link, main, "trunk"))
+}
+
+func TestCheckWorktreeAcceptsTheMainTreeAndALinkedWorktreeOfTheRunsRepository(t *testing.T) {
 	main := t.TempDir()
 	git(t, main, "init", "-q", "-b", "trunk")
 	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
@@ -236,4 +252,64 @@ func TestCheckWorktreeAcceptsTheMainTreeItselfAndALinkedWorktreeOfTheRunsReposit
 	assert.NoError(t, repo.CheckWorktree(main, main, "trunk"), "worktree: . is the main tree itself")
 	assert.NoError(t, repo.CheckWorktree(tree, main, "task"))
 	assert.NoError(t, repo.CheckWorktree(tree, real(t, main), "task"), "the run's main tree may be spelled with its links resolved")
+}
+
+func commitedRepository(t *testing.T) string {
+	t.Helper()
+	dir := real(t, t.TempDir())
+	git(t, dir, "init", "-q", "-b", "trunk")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "init")
+	return dir
+}
+
+func submodule(t *testing.T) string {
+	t.Helper()
+	super := commitedRepository(t)
+	source := commitedRepository(t)
+	git(t, super, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "sub")
+	return filepath.Join(super, "sub")
+}
+
+func TestMainOfASubmodulesTreeIsTheTreeItself(t *testing.T) {
+	sub := submodule(t)
+
+	got, err := repo.Main(sub)
+
+	require.NoError(t, err)
+	assert.Equal(t, sub, real(t, got))
+}
+
+func TestMainOfALinkedWorktreeOfASubmoduleIsTheSubmodulesTree(t *testing.T) {
+	sub := submodule(t)
+	tree := filepath.Join(real(t, t.TempDir()), "tree")
+	git(t, sub, "worktree", "add", "-q", "-b", "task", tree)
+
+	got, err := repo.Main(tree)
+
+	require.NoError(t, err)
+	assert.Equal(t, sub, real(t, got))
+}
+
+func TestMainOfASeparateGitDirectoryCheckoutIsTheTreeItself(t *testing.T) {
+	tree := filepath.Join(real(t, t.TempDir()), "tree")
+	gitdir := filepath.Join(real(t, t.TempDir()), "tree.git")
+	git(t, t.TempDir(), "init", "-q", "-b", "trunk", "--separate-git-dir", gitdir, tree)
+
+	got, err := repo.Main(tree)
+
+	require.NoError(t, err)
+	assert.Equal(t, tree, real(t, got))
+}
+
+func TestMainOfALinkedWorktreeOfABareRepositoryIsRefusedForWantOfAMainTree(t *testing.T) {
+	source := commitedRepository(t)
+	bare := filepath.Join(real(t, t.TempDir()), "bare.git")
+	git(t, source, "clone", "-q", "--bare", source, bare)
+	tree := filepath.Join(real(t, t.TempDir()), "tree")
+	git(t, bare, "worktree", "add", "-q", "-b", "task", tree)
+
+	got, err := repo.Main(tree)
+
+	assert.Empty(t, got)
+	assert.ErrorContains(t, err, "no main working tree")
 }

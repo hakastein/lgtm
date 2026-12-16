@@ -4,7 +4,7 @@ A development pipeline that agents run and you control. LGTM is the configuratio
 
 You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
-The reference workflow in [lgtm.yaml](lgtm.yaml), drawn by `lgtm pipeline`:
+The reference workflow in [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive), drawn by `lgtm pipeline`:
 
 ```mermaid
 flowchart LR
@@ -114,7 +114,7 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 - a directory to work in; tests, development, review, QA, CI and landing need it to be a git repository and git 2.31 or later;
 - an agent harness that reads skills and can launch child agents;
-- the `ponytail` skill installed in `skill-dirs` (used by the `architect` role of the `lgtm` skill);
+- the `ponytail` skill installed in `skill-dirs` (used by the `architect` role of the reference workflow);
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
 - Linux, macOS or Windows x64.
 
@@ -135,7 +135,7 @@ Expand-Archive lgtm.zip "$env:LOCALAPPDATA\Programs\lgtm"
 
 Put the directories from the archive's `skills/` where your harness reads skills. When you update LGTM, replace the binary and the skill directories together so the skills and the reference `lgtm.yaml` match the binary.
 
-With Go 1.26, `go install` builds the binary alone; copy the skill directories and the reference `lgtm.yaml` from a release archive or a checkout of the repository:
+With Go 1.26, `go install` builds the binary alone; copy the skill directories from a release archive, or from a checkout of the repository together with its root `lgtm.yaml` into `setup-lgtm/`:
 
 ```bash
 go install github.com/hakastein/lgtm/cmd/lgtm@latest
@@ -177,7 +177,7 @@ Three files, each a patch over the one before it:
 
 Once `lgtm run start` has started the run of the repository, `lgtm config set` takes the same settings on the command line, `limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keeps them as run values; `lgtm task create <id> --set …` keeps them as the task's values. `lgtm config unset <key>` removes a stored key again.
 
-A personal or local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats:
+A local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats:
 
 ```yaml
 skill-dirs: [~/.claude/skills, .claude/skills]
@@ -208,7 +208,7 @@ tools:
     check: gh auth status
 ```
 
-A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. The reference [lgtm.yaml](lgtm.yaml) holds a complete workflow with its roles, `worktree` and `prices`.
+A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. The reference [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive) holds a complete workflow with its roles, `worktree` and `prices`.
 
 Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 

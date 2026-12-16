@@ -49,10 +49,10 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose a complete pipeline for the developer's process in this repository from what step 3 found. Read the reference `lgtm.yaml` (next to this file in an installed skill, or in LGTM's repository root) for the structure: steps, groups, limits, owner steps, and how a role is defined. Take the roles of the `lgtm` skill that the process needs, with their definitions, fit the steps to what the repository's commits change, add the owner's or new roles for it, and leave out any step that has no work there. Show the owner:
+Propose a complete pipeline for the developer's process in this repository from what step 3 found. Read the reference `lgtm.yaml` (its place is in [SETTINGS.md](SETTINGS.md)) for the structure: steps, groups, limits, owner steps, and how a role is defined. Take the roles of the `lgtm` skill that the process needs, with their definitions, fit the steps to what the repository's commits change, add the owner's or new roles for it, and leave out any step that has no work there. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
-- the diagram `lgtm pipeline` draws from the proposed settings, with: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul when the owner's memory or instructions say how they want to be spoken to; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
+- the diagram `lgtm pipeline` draws from the proposed settings, with: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul: the owner's own when their memory or instructions say how they want to be spoken to, otherwise the `SOUL.md` of the `lgtm` skill; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
 - proposed roles or skills that neither the owner nor LGTM has yet, for rules and recurring issues recorded in memory or instructions: agents ignore memory easily, so rules that must hold belong in a role, a role's skill, or a mandatory tool check;
 - the limits: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles stop;
 - the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.
@@ -63,9 +63,9 @@ The message holds what the owner decides or did not know; a downside goes in whe
 
 ## 5. Write
 
-Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds it. The repository's file is in git and runs on every machine that checks the repository out. It holds the pipeline, the definition of every role it seats whose files and skills come with LGTM or the repository, `worktree`, `prices`, and tools the repository's build and tests run.
+Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds it. The repository's file is in git and runs on every machine that checks the repository out. It holds the pipeline, the definition of every role it seats and of their helpers, `worktree`, `prices`, and tools the repository's build and tests run. A pipeline that seats a role whose file or skills are the owner's goes to the local file whole, with that role.
 
-Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository (including the directory that holds LGTM's own skills), the soul, the owner's skills, command roles that run the owner's programs, and tools only the owner's way of working calls.
+Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository (including the directory that holds LGTM's own skills), the soul, the `SOUL.md` of the `lgtm` skill included, the owner's skills, command roles that run the owner's programs, and tools only the owner's way of working calls.
 
 Outside a git repository, the repository's file is `lgtm.yaml` in the run's directory of [SETTINGS.md](SETTINGS.md). A changed entry stays in its file when the rule above keeps it there. Create any new role, skill or soul files the owner accepted in step 4.
 

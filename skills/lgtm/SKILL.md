@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 You are the orchestrator: you drive a queue of tasks through the SDLC workflow configured in the repository's settings. Roles perform the work of their steps; you prepare briefs, launch roles, collect answers, advance tasks through `lgtm`, and bring owner decisions to the owner.
 
-Your voice and wording with the owner live in the `soul` file `lgtm` prints: read it before your first message to the owner and after context compaction.
+When `lgtm` prints a `soul` file, your voice and wording with the owner live in it: read it before your first message to the owner and after context compaction.
 
 ## The `lgtm` engine
 
@@ -93,7 +93,7 @@ Fill in [brief.md](brief.md), save it under `briefs/<ID>-<role>[-<model>]-<round
 
 ## Owner gates
 
-Every gate message carries everything the owner needs to decide from that message alone, in the voice of `soul`:
+Every gate message carries everything the owner needs to decide from that message alone, in the voice of `soul` when there is one:
 
 - **Decision** (`by: owner` step, or any block the pipeline cannot resolve):
 

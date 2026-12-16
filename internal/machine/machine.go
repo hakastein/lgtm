@@ -30,7 +30,8 @@ type Machine struct {
 	States  map[string]State `json:"states" yaml:"states"`
 }
 
-// Empty reports whether the machine defines neither an initial state nor any states.
+// Empty reports whether no pipeline was given: omitted, null and {} alike.
+// A pipeline with only some of its keys is not empty, so Validate names what it lacks.
 func (m *Machine) Empty() bool {
 	return m.Initial == "" && len(m.States) == 0
 }

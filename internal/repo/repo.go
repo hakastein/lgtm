@@ -40,9 +40,9 @@ func Root(dir string) (root string, git bool) {
 	}
 }
 
-// Main returns the main working tree of the repository dir is in, or dir's Root outside git. It reads the common git
-// directory's config as git does: a bare repository is refused, then core.worktree names the main tree, then a common
-// directory named .git has it as its parent; any other linked worktree is refused. It also fails when .git cannot be read.
+// Main returns the main working tree of the repository dir is in, or dir's Root outside git. A submodule and a separate
+// git directory's checkout are their own main tree. It fails for a bare repository named .git, a linked worktree of a
+// bare repository, and a linked worktree whose repository names no main tree.
 func Main(dir string) (string, error) {
 	root, inGit := Root(dir)
 	if !inGit {
@@ -54,14 +54,7 @@ func Main(dir string) (string, error) {
 		return "", err
 	}
 	if info.IsDir() {
-		bare, _, err := mainTreeOf(dotgit)
-		if err != nil {
-			return "", err
-		}
-		if bare {
-			return "", bareError(root, dotgit)
-		}
-		return root, nil
+		return mainTreeIn(root, dotgit)
 	}
 	// A linked worktree, a submodule and a separate git directory's checkout have a `gitdir:` file for .git.
 	data, err := os.ReadFile(dotgit)
@@ -87,13 +80,16 @@ func Main(dir string) (string, error) {
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(gitdir, common)
 	}
-	common = filepath.Clean(common)
+	return mainTreeIn(root, filepath.Clean(common))
+}
+
+func mainTreeIn(root, common string) (string, error) {
 	bare, tree, err := mainTreeOf(common)
 	switch {
 	case err != nil:
 		return "", err
 	case bare:
-		return "", bareError(root, common)
+		return "", fmt.Errorf("%s belongs to the bare repository %s, which has no main working tree: lgtm keeps a run and its settings in a repository's main tree", root, common)
 	case tree != "":
 		return canonical(tree), nil
 	case filepath.Base(common) == ".git":
@@ -102,35 +98,34 @@ func Main(dir string) (string, error) {
 	return "", fmt.Errorf("the working tree at %s is a linked worktree of %s, which has no main working tree: lgtm keeps a run and its settings in a repository's main tree", root, common)
 }
 
-// mainTreeOf reads the config of the common git directory common: whether the repository is bare, and the absolute
-// main tree core.worktree names, empty when unset.
 func mainTreeOf(common string) (bare bool, tree string, err error) {
-	out, err := git(common, "config", "--file", filepath.Join(common, "config"), "-z", "--type=bool-or-str", "--get-regexp", `^core\.(bare|worktree)$`)
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		return false, "", nil
-	case err != nil:
+	file := filepath.Join(common, "config")
+	out, err := configValue(common, "--file", file, "--type=bool", "--get", "core.bare")
+	if err != nil {
 		return false, "", err
 	}
-	for _, entry := range strings.Split(out, "\x00") {
-		key, value, _ := strings.Cut(entry, "\n")
-		switch key {
-		case "core.bare":
-			bare = value == "true"
-		case "core.worktree":
-			tree = filepath.FromSlash(value)
-			if !filepath.IsAbs(tree) {
-				tree = filepath.Join(common, tree)
-			}
-			tree = filepath.Clean(tree)
-		}
+	if out == "true" {
+		return true, "", nil
 	}
-	return bare, tree, nil
+	out, err = configValue(common, "--file", file, "--get", "core.worktree")
+	if err != nil || out == "" {
+		return false, "", err
+	}
+	tree = filepath.FromSlash(out)
+	if !filepath.IsAbs(tree) {
+		tree = filepath.Join(common, tree)
+	}
+	return false, filepath.Clean(tree), nil
 }
 
-func bareError(root, common string) error {
-	return fmt.Errorf("%s belongs to the bare repository %s, which has no main working tree: lgtm keeps a run and its settings in a repository's main tree", root, common)
+// git config exits 1 for an unset key.
+func configValue(dir string, args ...string) (string, error) {
+	out, err := git(dir, append([]string{"config"}, args...)...)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", nil
+	}
+	return out, err
 }
 
 // commonDir returns the absolute common git directory of the repository dir is in; it fails with git's message.
@@ -153,8 +148,13 @@ func Head(dir string) (string, error) {
 // common git directory.
 func CheckWorktree(dir, main, branch string) error {
 	// git in a directory without its own .git answers for the repository above it.
-	if !exists(filepath.Join(dir, ".git")) {
-		return fmt.Errorf("no working tree at %s", dir)
+	top, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("no working tree at %s: %w", dir, err)
+	}
+	// --show-toplevel prints the path with symlinks resolved.
+	if resolved, err := filepath.EvalSymlinks(dir); err != nil || filepath.FromSlash(top) != resolved {
+		return fmt.Errorf("no working tree at %s; git takes it as part of the tree at %s", dir, top)
 	}
 	treeGit, err := commonDir(dir)
 	if err != nil {
@@ -191,12 +191,12 @@ var localEnvVars = sync.OnceValue(func() map[string]bool {
 	return vars
 })
 
-// lgtm selects a repository by its directory alone, so variables such as GIT_DIR are removed from git's environment.
+// An inherited GIT_DIR and the like override -C; GIT_CONFIG* carry configuration such as safe.directory, not a repository.
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	local := localEnvVars()
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); !local[name] {
+		if name, _, _ := strings.Cut(kv, "="); !local[name] || strings.HasPrefix(name, "GIT_CONFIG") {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}

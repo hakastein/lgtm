@@ -56,7 +56,7 @@ Every step `lgtm` prints has one performer:
 
 - A task works only on the branch pinned for it, in the working tree at its path, both as `lgtm` prints them under `branch` and `worktree`. Before the task's first step on the branch, whoever prepares the task creates them by the step's instruction or the repository's conventions and pins the branch with `lgtm config set --task <ID> branch=<name>`. A branch the owner chose is the one pinned.
 - `PASS` verifies the commit the branch stands at when the task advances, so nothing is committed while a step judges. A problem found there goes back through one of the step's events and is not fixed on the spot.
-- Merge the commit of the last `PASS` in `history`. A branch that has moved past it goes back through the workflow before it merges.
+- Merge the commit of the last `PASS` in `history` that has a `commit`. A branch that has moved past it goes back through the workflow before it merges.
 - Outside a git repository, a task stops before the first step that requires a branch: `lgtm` refuses and explains why, which is a **Decision** for the owner.
 
 ## Run directory
@@ -109,7 +109,7 @@ Every gate message carries everything the owner needs to decide from that messag
 - **Acceptance** — for the interview's **Acceptance** tasks: attach verification evidence and a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
-Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (with one working tree for all tasks, only up to the first step that requires a branch).
+Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).
 
 ## End of run
 

@@ -29,10 +29,8 @@ pipeline:
         approval:
           meta: {by: owner}
           on: {APPROVED: prepare, CHANGES_REQUESTED: design, REJECTED: rejected}
-        # The file tells the preparer to reuse the branch pinned for the task if there is one, and otherwise to
-        # create a branch with the task's number from the current release, its working tree at worktree, and pin it.
         prepare:
-          meta: {roles: [preparer], file: docs/agents/prepare-branch.md}
+          meta: {roles: [preparer]}
           on: {DONE: approved}
         approved: {type: final}
         rejected: {type: final}
@@ -120,6 +118,9 @@ roles:
   architect:
     models: [opus high]
   preparer:
+    # The file tells the preparer to reuse the branch pinned for the task if there is one, and otherwise to
+    # create a branch with the task's number from the current release, its working tree at worktree, and pin it.
+    file: docs/agents/prepare-branch.md
     models: [haiku]
     description: creates the task's branch and working tree and pins the branch
   developer:

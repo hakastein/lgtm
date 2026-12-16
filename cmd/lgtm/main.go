@@ -143,68 +143,68 @@ func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, read
 	s := r.settings
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
-	report := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
+	view := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator, Branch: s.Branch}
 	if r.git && !state.Final() {
-		report.Worktree = s.TaskWorktree(r.main, id)
+		view.Worktree = s.TaskWorktree(r.main, id)
 	}
 	for _, v := range task.History() {
-		report.History = append(report.History, historyLine(v))
+		view.History = append(view.History, historyLine(v))
 	}
 	if state.Meta.File != "" {
-		report.File, _ = s.File(r.main, state.Meta.File)
+		view.File, _ = s.File(r.main, state.Meta.File)
 	}
-	if report.Orchestrator.Soul != "" {
-		report.Orchestrator.Soul, _ = s.File(r.main, report.Orchestrator.Soul)
+	if view.Orchestrator.Soul != "" {
+		view.Orchestrator.Soul, _ = s.File(r.main, view.Orchestrator.Soul)
 	}
 	if last, ok := task.Last(); ok {
 		for _, e := range m.RanOut(last) {
-			report.RanOut = append(report.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
+			view.RanOut = append(view.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
 		}
 	}
 	taken := task.Taken(m)
 	for _, e := range m.Transitions() {
 		if limit := m.Limit(e); limit > 0 && taken[e] > 0 {
-			report.Loops = append(report.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
+			view.Loops = append(view.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
 		}
 	}
 	for _, reading := range readings {
-		report.Limits = append(report.Limits, reading.String())
+		view.Limits = append(view.Limits, reading.String())
 	}
 	if names := state.Meta.Roles; len(names) > 0 {
-		report.Roles = map[string]settings.Role{}
+		view.Roles = map[string]settings.Role{}
 		for _, name := range names {
-			report.Roles[name] = withRoleFile(s, r.main, name)
+			view.Roles[name] = withRoleFile(s, r.main, name)
 		}
 	}
 	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
 		for _, name := range s.Roles[queue[0]].Helpers {
-			if _, ok := report.Helpers[name]; ok {
+			if _, ok := view.Helpers[name]; ok {
 				continue
 			}
-			if report.Helpers == nil {
-				report.Helpers = map[string]settings.Role{}
+			if view.Helpers == nil {
+				view.Helpers = map[string]settings.Role{}
 			}
-			report.Helpers[name] = withRoleFile(s, r.main, name)
+			view.Helpers[name] = withRoleFile(s, r.main, name)
 			queue = append(queue, name)
 		}
 	}
 	orchestrator, _ := usage.Caller()
-	for name, role := range mergedRoles(report.Roles, report.Helpers) {
+	for name, role := range mergedRoles(view.Roles, view.Helpers) {
 		harness := orchestrator
 		if role.Command != "" {
 			harness = role.Harness
 		}
 		if held := usage.Held(readings, harness); held != "" {
-			if report.Held == nil {
-				report.Held = map[string]string{}
+			if view.Held == nil {
+				view.Held = map[string]string{}
 			}
-			report.Held[name] = held
+			view.Held[name] = held
 		}
 	}
 	enc := yaml.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent(2)
-	return enc.Encode(report)
+	return enc.Encode(view)
 }
 
 func mergedRoles(groups ...map[string]settings.Role) map[string]settings.Role {

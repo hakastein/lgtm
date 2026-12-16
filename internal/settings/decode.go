@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
@@ -14,8 +16,6 @@ import (
 	"github.com/hakastein/lgtm/internal/machine"
 )
 
-// decode reads a document of settings into its type and lists every key the type does not have and every value of
-// another type by its dotted path.
 func decode(source string, doc map[string]any) (*Settings, error) {
 	var s Settings
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
@@ -38,18 +38,37 @@ func problemBlock(source string, lines ...string) error {
 	return errors.New(source + ":\n  " + strings.Join(lines, "\n  "))
 }
 
-// strict refuses what mapstructure would take: a fraction for any integer kind, .nan and .inf, a null in a list for
-// an empty value, and the key "-", the tag of the derived fields. It also decodes an empty YAML list as a nil slice
-// so validator's required and excluded_with (which test IsNil on slices) treat [] the same as omitted.
+// mapstructure truncates fractions, wraps numbers that do not fit and decodes a timestamp into an empty map or struct;
+// validator counts [] as set, so an empty list decodes as absent.
 func strict(_, to reflect.Type, value any) (any, error) {
 	switch v := value.(type) {
+	case int:
+		if isInteger(to.Kind()) && !fitsInteger(big.NewInt(int64(v)), to) {
+			return nil, fmt.Errorf("%v is out of range", v)
+		}
+	case int64:
+		if isInteger(to.Kind()) && !fitsInteger(big.NewInt(v), to) {
+			return nil, fmt.Errorf("%v is out of range", v)
+		}
+	case uint64:
+		if isInteger(to.Kind()) && !fitsInteger(new(big.Int).SetUint64(v), to) {
+			return nil, fmt.Errorf("%v is out of range", v)
+		}
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, fmt.Errorf("%v is not a number", v)
 		}
-		if isInteger(to.Kind()) && math.Trunc(v) != v {
-			return nil, fmt.Errorf("%v is not a whole number", v)
+		if isInteger(to.Kind()) {
+			if math.Trunc(v) != v {
+				return nil, fmt.Errorf("%v is not a whole number", v)
+			}
+			n, _ := new(big.Float).SetFloat64(v).Int(nil)
+			if !fitsInteger(n, to) {
+				return nil, fmt.Errorf("%v is out of range", v)
+			}
 		}
+	case time.Time:
+		return nil, fmt.Errorf("%s is a timestamp; quote it for a string", v.Format(time.RFC3339))
 	case []any:
 		if slices.Contains(v, nil) {
 			return nil, errors.New("an item of the list is null")
@@ -74,7 +93,19 @@ func isInteger(k reflect.Kind) bool {
 	return false
 }
 
-// root names the document itself in mapstructure's paths; decodeProblems takes it off.
+func fitsInteger(n *big.Int, to reflect.Type) bool {
+	z := reflect.New(to).Elem()
+	switch to.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return n.IsInt64() && !z.OverflowInt(n.Int64())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return n.IsUint64() && !z.OverflowUint(n.Uint64())
+	}
+	return true
+}
+
+// mapstructure names the document by its Go type, settings.Settings, when RootName is empty; decodeProblems takes root
+// off the paths.
 const root = "settings"
 
 func decodeProblems(err error) []string {
@@ -98,7 +129,49 @@ func decodeProblems(err error) []string {
 	return []string{err.Error()}
 }
 
-func dotted(path string) string { return strings.NewReplacer("[", ".", "]", "").Replace(path) }
+func segments(path string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(path); i++ {
+		switch path[i] {
+		case '[':
+			if depth == 0 && i > start {
+				out = append(out, path[start:i])
+				start = i
+			}
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					out = append(out, path[start:i+1])
+					start = i + 1
+				}
+			}
+		case '.':
+			if depth == 0 {
+				if i > start {
+					out = append(out, path[start:i])
+				}
+				start = i + 1
+			}
+		}
+	}
+	if start < len(path) {
+		out = append(out, path[start:])
+	}
+	return out
+}
+
+func dotted(path string) string {
+	segs := segments(path)
+	for i, seg := range segs {
+		if strings.HasPrefix(seg, "[") && strings.HasSuffix(seg, "]") {
+			segs[i] = seg[1 : len(seg)-1]
+		}
+	}
+	return strings.Join(segs, ".")
+}
 
 var rules = func() *validator.Validate {
 	v := validator.New(validator.WithRequiredStructEnabled())
@@ -109,7 +182,6 @@ var rules = func() *validator.Validate {
 	return v
 }()
 
-// fieldProblems lists the fields that break the rule of their validate tag.
 func fieldProblems(s *Settings) []string {
 	var broken validator.ValidationErrors
 	if !errors.As(rules.Struct(s), &broken) {
@@ -143,81 +215,41 @@ func reason(f validator.FieldError) string {
 }
 
 func peerKey(f validator.FieldError) string {
-	parent := parentStructType(reflect.TypeFor[Settings](), f.StructNamespace())
-	fields := strings.Fields(f.Param())
-	for i, name := range fields {
-		if parent != nil {
-			if sf, ok := parent.FieldByName(name); ok {
-				if key, _, _ := strings.Cut(sf.Tag.Get("json"), ","); key != "" && key != "-" {
-					fields[i] = key
-					continue
-				}
-			}
-		}
-		fields[i] = strings.ToLower(name)
+	segs := segments(f.StructNamespace())
+	if len(segs) < 2 {
+		return f.Param()
 	}
-	return strings.Join(fields, " ")
-}
-
-func parentStructType(root reflect.Type, structNS string) reflect.Type {
-	parts := splitNamespace(structNS)
-	if len(parts) < 2 {
-		return nil
-	}
-	cur := root
-	for _, seg := range parts[1 : len(parts)-1] {
-		name, rest, hasIndex := strings.Cut(seg, "[")
+	cur := reflect.TypeFor[Settings]()
+	for _, seg := range segs[1 : len(segs)-1] {
 		for cur.Kind() == reflect.Pointer {
 			cur = cur.Elem()
 		}
-		if cur.Kind() != reflect.Struct {
-			return nil
-		}
-		sf, ok := cur.FieldByName(name)
-		if !ok {
-			return nil
-		}
-		cur = sf.Type
-		if hasIndex {
-			for range strings.Count("["+rest, "[") {
-				for cur.Kind() == reflect.Pointer {
-					cur = cur.Elem()
-				}
-				switch cur.Kind() {
-				case reflect.Map, reflect.Slice, reflect.Array:
-					cur = cur.Elem()
-				default:
-					return nil
-				}
+		switch {
+		case strings.HasPrefix(seg, "[") && (cur.Kind() == reflect.Map || cur.Kind() == reflect.Slice || cur.Kind() == reflect.Array):
+			cur = cur.Elem()
+		case !strings.HasPrefix(seg, "[") && cur.Kind() == reflect.Struct:
+			sf, ok := cur.FieldByName(seg)
+			if !ok {
+				return f.Param()
 			}
+			cur = sf.Type
+		default:
+			return f.Param()
 		}
 	}
 	for cur.Kind() == reflect.Pointer {
 		cur = cur.Elem()
 	}
 	if cur.Kind() != reflect.Struct {
-		return nil
+		return f.Param()
 	}
-	return cur
-}
-
-func splitNamespace(ns string) []string {
-	var parts []string
-	depth, start := 0, 0
-	for i := 0; i < len(ns); i++ {
-		switch ns[i] {
-		case '[':
-			depth++
-		case ']':
-			if depth > 0 {
-				depth--
-			}
-		case '.':
-			if depth == 0 {
-				parts = append(parts, ns[start:i])
-				start = i + 1
+	fields := strings.Fields(f.Param())
+	for i, name := range fields {
+		if sf, ok := cur.FieldByName(name); ok {
+			if key, _, _ := strings.Cut(sf.Tag.Get("json"), ","); key != "" && key != "-" {
+				fields[i] = key
 			}
 		}
 	}
-	return append(parts, ns[start:])
+	return strings.Join(fields, " ")
 }

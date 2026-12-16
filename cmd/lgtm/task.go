@@ -16,7 +16,7 @@ import (
 func taskCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "task",
-		Short: "Create a task, show where it stands, move it by the event its step ended with",
+		Short: "Create, inspect, list, advance, or delete tasks in the run",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -28,8 +28,10 @@ func taskCreateCmd() *cobra.Command {
 	var v values
 	c := &cobra.Command{
 		Use:   "create <id> [--set key=value]... [-f file]...",
-		Short: "Create a task at the first step of its workflow with its task values, and print the step and the roles to launch",
-		Args:  cobra.ExactArgs(1),
+		Short: "Create a task at the workflow's initial step and print its step as YAML",
+		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles and events as YAML.\n" +
+			"Refuses an existing ID, invalid overrides, or entering a branch step outside a git repository.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			if err := pipeline.CheckID(id); err != nil {
@@ -79,7 +81,7 @@ func taskCreateCmd() *cobra.Command {
 func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Print the step a task stands at, the roles to launch and the events the step takes",
+		Short: "Print a task's current step, roles, events, loops and limits as YAML",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -110,7 +112,7 @@ func taskShowCmd() *cobra.Command {
 func taskListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "Print the step of every task of the run as YAML",
+		Short: "Print the step and round of every task in the run as YAML",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
@@ -142,9 +144,10 @@ func taskListCmd() *cobra.Command {
 func taskAdvanceCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "advance <id> <event>",
-		Short: "Move a task by the event its step ended with and print the step it enters",
-		Long:  "The events a step takes are the ones lgtm task show prints under events.",
-		Args:  cobra.ExactArgs(2),
+		Short: "Advance a task by an event and print the step it enters",
+		Long: "Advance task <id> by <event> (one of the current step's events) and print the entered step as YAML.\n" +
+			"Enforces loop limits, requires git for branch steps, verifies the branch commit has not changed since PASS on LANDED, and ingests session usage.",
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, event := args[0], args[1]
 			db, err := openDB()
@@ -203,9 +206,10 @@ func taskAdvanceCmd() *cobra.Command {
 func taskDeleteCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Delete a task that still stands at the step it was created at, with its task values",
-		Long:  "A task with history ends by the events of its workflow.",
-		Args:  cobra.ExactArgs(1),
+		Short: "Delete an untouched task (still at its initial step) and its task values",
+		Long: "Delete task <id> and its task values when it has not left the step it was created at.\n" +
+			"A task with history ends through the events of its workflow. Does not load settings, so a task with broken task values can still be deleted.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			db, err := openDB()

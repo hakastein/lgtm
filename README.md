@@ -192,7 +192,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 
 | Skill | Does |
 |---|---|
-| [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: interview, the steps of a task, briefs, owner gates |
+| [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: universal workflow principles, interview, briefs, owner gates |
 | [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains the pipeline and writes your settings |
 | [`domain-naming`](skills/domain-naming/SKILL.md) | role skill: established open-source engineering terminology over conversational chat phrasing |
 

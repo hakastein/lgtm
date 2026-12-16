@@ -36,9 +36,21 @@ var version = "dev"
 
 func main() {
 	root := &cobra.Command{
-		Use:           "lgtm",
-		Version:       version,
-		Short:         "Settings of the LGTM pipeline",
+		Use:     "lgtm",
+		Version: version,
+		Short:   "Workflow engine for LGTM runs",
+		Long: `Workflow engine for LGTM runs: holds the merged settings, the active workflow state machine, every task's current step, and subscription limits outside agent context.
+
+Typical orchestrator flow:
+  1. lgtm run start              start (or resume) the repository's run and get its directory
+  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits; prints run dir and soul
+  3. lgtm task create <id>       enter a task at the workflow's initial step
+  4. lgtm task advance <id> <ev> advance a task by the event its step ended with
+  5. lgtm task show / task list  inspect one task or all tasks at any time (e.g. after compaction)
+
+Read commands (check, config, limits, pipeline, report, task list, task show) never change run state.
+State-changing commands (run start, task create/advance/delete, config set/unset) require an active run and exit 1 on refusal.
+Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -53,8 +65,11 @@ func pipelineCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
 		Use:   "pipeline",
-		Short: "Print the pipeline as a Mermaid flowchart, its loops with their limits; with --task, the task's step and the limited transitions it took",
-		Args:  cobra.NoArgs,
+		Short: "Print the active workflow as a Mermaid flowchart with loops and limits",
+		Long: "Print the active workflow as a Mermaid flowchart.\n" +
+			"Boxes are step groups, bold arrows are the passing path, dotted arrows are limited transitions (≤ n), and comments list each limit with the loops it caps.\n" +
+			"With --task <id>, highlights the task's current step and prints how often it took each limited transition.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
 			if err != nil {
@@ -344,9 +359,11 @@ func mainRepo() (string, error) {
 func hookCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "hook <driver>",
-		Short: "Record a hook event of a harness session from stdin; the harness runs it, always exit 0",
-		Long:  "Drivers: claude, codex, antigravity. A session in a directory without an LGTM run is not recorded.",
-		Args:  cobra.ExactArgs(1),
+		Short: "Record a harness hook event from stdin; invoked by harnesses, always exits 0",
+		Long: "Record a harness hook event from stdin; invoked by the harness, always exits 0.\n" +
+			"Drivers: claude, codex, antigravity. Events outside a directory with a started run are ignored.\n" +
+			"On UserPromptSubmit in the orchestrator session, emits near-limit warnings as additionalContext.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			warning, err := hook(args[0], cmd.InOrStdin())
 			if err != nil {
@@ -477,8 +494,10 @@ func limitsCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
 		Use:   "limits",
-		Short: "Print the subscription windows the settings limit, read at most a minute ago",
-		Args:  cobra.NoArgs,
+		Short: "Print configured subscription windows against their limits",
+		Long: "Print configured subscription windows against their limits (refreshed at most once a minute).\n" +
+			"Each line is prefixed with ok, NEAR (within 10% of limit), or STOP (limit reached or unread). Use --task to include task overrides.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
 			if err != nil {
@@ -540,8 +559,10 @@ func reportCmd() *cobra.Command {
 	var open bool
 	c := &cobra.Command{
 		Use:   "report",
-		Short: "Serve the report on the run's time, tokens and cost; the address is printed, --open opens it in the browser; Ctrl+C stops it",
-		Args:  cobra.NoArgs,
+		Short: "Serve the HTML report of run time, tokens and cost; prints URL until stopped",
+		Long: "Ingest recorded session journals and serve an HTML report of time, tokens, cache, cost and owner waiting by task, role, model and session.\n" +
+			"Prints the local URL to stdout and serves until stopped (Ctrl+C). Use --open to open the URL in a browser.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
 			if err != nil {
@@ -585,8 +606,11 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Check that the pipeline can start: role files, skills, commands, tools, hooks; exit 1 on a failed check",
-		Args:  cobra.NoArgs,
+		Short: "Verify the workflow can start; prints run dir and soul, exits 1 on failure",
+		Long: "Verify that the configured workflow can start and exit 1 if any check fails.\n" +
+			"Checks role files, step files, skills, orchestrator soul, command role binaries on PATH, tool check commands, the prices catalog, hooks for harnesses in hooks, and subscription windows in limits.\n" +
+			"Prints the run directory (run:) and, on success, the resolved orchestrator soul path (soul:).",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
 			if err != nil {

@@ -701,7 +701,7 @@ func TestTheCommitOfAVisitSurvivesSavingAndAReload(t *testing.T) {
 	assert.Equal(t, "fedcba9876543210fedcba9876543210fedcba98", saved.Tasks["T-1"].Visits[1].Commit)
 }
 
-// aDatabaseAtMigration5 holds what LGTM 0.8.0 left: a task at its landing whose branch was pinned at a commit.
+// aDatabaseAtMigration5 holds what LGTM 0.8.0 left: a task at its check whose branch was pinned at a commit.
 func aDatabaseAtMigration5(t *testing.T) string {
 	t.Helper()
 	known := t.TempDir()

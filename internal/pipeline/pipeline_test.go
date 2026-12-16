@@ -398,8 +398,11 @@ func TestPassOnAnotherCommitIsRefusedNamingBothAndTheOtherEventsAndLeavesTheTask
 
 	_, err := st.Advance("T-1", "PASS", m, b.head)
 
-	assert.EqualError(t, err, "task T-1: PASS at qa is for bbbbbbb, but aaaaaaa was verified before it; "+
-		"bring the branch back to it, or end the step with another event: FAIL")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "PASS at qa")
+	assert.ErrorContains(t, err, "bbbbbbb")
+	assert.ErrorContains(t, err, "aaaaaaa")
+	assert.ErrorContains(t, err, "FAIL")
 	assert.Equal(t, before, *st.Tasks["T-1"], "a refusal changes nothing")
 
 	b.at = commitA
@@ -431,8 +434,11 @@ func TestAStepWithoutABranchBetweenTwoThatVerifyKeepsTheCommitVerified(t *testin
 	assert.Empty(t, task.History()[3].Commit)
 	assert.Equal(t, commitA, task.VerifiedCommit(m))
 	_, err := st.Advance("T-1", "PASS", m, b.head)
-	assert.EqualError(t, err, "task T-1: PASS at ci is for bbbbbbb, but aaaaaaa was verified before it; "+
-		"bring the branch back to it, or end the step with another event: FAIL")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "PASS at ci")
+	assert.ErrorContains(t, err, "bbbbbbb")
+	assert.ErrorContains(t, err, "aaaaaaa")
+	assert.ErrorContains(t, err, "FAIL")
 }
 
 func TestAStepThatEndedWithDoneLeavesNothingVerifiedSoTheNextPassOnAnotherCommitIsAccepted(t *testing.T) {

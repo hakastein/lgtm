@@ -785,7 +785,7 @@ pipeline:
 }
 
 func TestLoadRefusesTwoModelsOneOfWhichCannotBeInAFileName(t *testing.T) {
-	for _, bad := range []string{"a/b", "..", `a"b`, "a`b"} {
+	for _, bad := range []string{"a/b", "..", "-h", `a"b`, "a`b"} {
 		configDir, repo := dirs(t)
 		write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "[opus high, sonnet high]", `[opus high, '`+bad+`']`, 1))
 
@@ -820,9 +820,11 @@ func TestLoadAcceptsOneModelWhateverItsNameBecauseItIsNotInTheFileName(t *testin
 
 func TestLoadRefusesASeatedRoleOrHelperThatCannotBeInAFileName(t *testing.T) {
 	for name, document := range map[string]string{
-		"role slash":  strings.NewReplacer("reviewer:", `"a/b":`, "[reviewer, checker]", `["a/b", checker]`).Replace(seating),
-		"role dotdot": strings.NewReplacer("reviewer:", `"..":`, "[reviewer, checker]", `["..", checker]`).Replace(seating),
-		"helper":      strings.NewReplacer("scribe:", `"a/b":`, "helpers: [scribe]", `helpers: ["a/b"]`).Replace(seating),
+		"role slash":          strings.NewReplacer("reviewer:", `"a/b":`, "[reviewer, checker]", `["a/b", checker]`).Replace(seating),
+		"role dotdot":         strings.NewReplacer("reviewer:", `"..":`, "[reviewer, checker]", `["..", checker]`).Replace(seating),
+		"role leading dash":   strings.NewReplacer("reviewer:", `"-h":`, "[reviewer, checker]", `["-h", checker]`).Replace(seating),
+		"helper slash":        strings.NewReplacer("scribe:", `"a/b":`, "helpers: [scribe]", `helpers: ["a/b"]`).Replace(seating),
+		"helper leading dash": strings.NewReplacer("scribe:", `"-h":`, "helpers: [scribe]", `helpers: ["-h"]`).Replace(seating),
 	} {
 		configDir, repo := dirs(t)
 		write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+document)
@@ -831,6 +833,91 @@ func TestLoadRefusesASeatedRoleOrHelperThatCannotBeInAFileName(t *testing.T) {
 
 		assert.Error(t, err, name)
 	}
+}
+
+func TestLoadRefusesALaunchNameThatReadsAsAnotherRole(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [top]
+roles:
+  reviewer: {models: [opus, sonnet]}
+  reviewer-opus: {models: [sonnet]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [reviewer, reviewer-opus]}, on: {PASS: done}}
+    done: {type: final}
+`)
+
+	_, err := settings.Load(configDir, repo)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "roles.reviewer")
+	assert.ErrorContains(t, err, "reviewer-opus")
+
+	// With one model NameModel omits the model from the file name, so reviewer and reviewer-opus do not collide.
+	loadSeating(t, `
+roles:
+  reviewer: {models: [opus]}
+  reviewer-opus: {models: [sonnet]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [reviewer, reviewer-opus]}, on: {PASS: done}}
+    done: {type: final}
+`)
+
+	// A multi-model helper whose launch name splits as another role is refused too.
+	configDir, repo = dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [top]
+roles:
+  worker: {models: [sonnet], helpers: [a]}
+  a: {models: [b-c, d]}
+  a-b: {models: [sonnet]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [worker, a-b]}, on: {PASS: done}}
+    done: {type: final}
+`)
+
+	_, err = settings.Load(configDir, repo)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "roles.a")
+}
+
+func TestStepHelpersReturnsTransitiveHelpersBreadthFirstEachOnceExcludingSeatedRoles(t *testing.T) {
+	s := loadSeating(t, `
+roles:
+  a: {helpers: [h1, h2, b]}
+  b: {helpers: [h2, h3]}
+  h1: {helpers: [h4, a]}
+  h2: {helpers: [h4, h5]}
+  h3: {helpers: [h1]}
+  h4: {}
+  h5: {}
+pipeline:
+  initial: plan
+  states:
+    plan:
+      initial: work
+      states:
+        work: {meta: {roles: [a, b]}, on: {DONE: other}}
+        other: {meta: {roles: [h3]}, on: {DONE: gate}}
+        gate: {meta: {by: owner}, on: {PASS: ok}}
+        ok: {type: final}
+      on: {ok: done}
+    done: {type: final}
+`)
+
+	assert.Equal(t, []string{"h1", "h2", "h3", "h4", "h5"}, s.StepHelpers("work"),
+		"breadth-first across seated roles and transitive helpers, deduplicated, cycles broken, seated roles excluded")
+	assert.Equal(t, []string{"h1", "h4", "a", "h2", "b", "h5"}, s.StepHelpers("other"),
+		"a role seated at another step is still a helper here, while h3 itself is left out")
+	assert.Empty(t, s.StepHelpers("gate"))
+	assert.Empty(t, s.StepHelpers("done"))
+	assert.Empty(t, s.StepHelpers("nowhere"))
 }
 
 func TestLoadKeepsTheInputsOfAStepAndRefusesAnInputThatIsNotAStep(t *testing.T) {

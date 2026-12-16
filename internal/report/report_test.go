@@ -80,6 +80,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
+	t.Setenv("HOME", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
 		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
@@ -182,6 +183,7 @@ func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testin
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
+	t.Setenv("HOME", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"m": {"litellm_provider": "anthropic", "mode": "chat"}}`), 0o644))
 	cfg := fmt.Sprintf("models: [m]\nprices: %q\nroles:\n  worker: {assignment: work}\npipeline:\n  initial: work\n  states:\n    work: {meta: {roles: [worker]}, on: {DONE: done}}\n    done: {type: final}\n", priceList)

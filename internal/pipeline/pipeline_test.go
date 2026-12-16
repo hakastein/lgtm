@@ -244,7 +244,7 @@ func TestAnEmptyTaskIDIsRefusedWhateverTheStateHolds(t *testing.T) {
 
 func TestATaskIDThatIsNotOnePathSegmentIsRefusedWhateverTheStateHolds(t *testing.T) {
 	m := ownPipeline(t)
-	bad := []string{"..", ".", "../x", "a/b", `a\b`, `a"b`, "a'b", "a`b", "a\nb"}
+	bad := []string{"..", ".", "-h", "../x", "a/b", `a\b`, `a"b`, "a'b", "a`b", "a\nb"}
 	tasks := map[string]*pipeline.Task{}
 	for _, id := range bad {
 		tasks[id] = &pipeline.Task{Step: "write", Round: 1}

@@ -15,7 +15,7 @@ import (
 
 func runDir(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(t.TempDir(), ".lgtm")
+	return rundir.Root(t.TempDir())
 }
 
 func touch(t *testing.T, path string) {
@@ -30,13 +30,26 @@ func TestSegmentAcceptsANameThatIsOnePathSegment(t *testing.T) {
 	}
 }
 
+func TestRootIsTheLgtmDirectoryUnderMain(t *testing.T) {
+	assert.Equal(t, filepath.Join("/m", ".lgtm"), rundir.Root("/m"))
+}
+
 func TestSegmentRefusesWhatIsNotOnePathSegmentOrEndsABriefPath(t *testing.T) {
-	bad := []string{"", ".", "..", "a/b", `a\b`, "../x", "/abs", `\abs`, `a"b`, "a'b", "a`b", "a\nb"}
+	bad := []string{"", ".", "..", "-h", "-", "a/b", `a\b`, "../x", "/abs", `\abs`, `a"b`, "a'b", "a`b", "a\nb"}
 	if runtime.GOOS == "windows" {
 		bad = append(bad, "C:foo", "a:b", "CON", "NUL")
 	}
 	for _, name := range bad {
 		assert.Error(t, rundir.Segment(name), "%q", name)
+	}
+}
+
+func TestStepAcceptsNormalNamesAndRefusesReservedAndInvalidSegments(t *testing.T) {
+	for _, ok := range []string{"design", "design-review", "qa"} {
+		assert.NoError(t, rundir.Step(ok), ok)
+	}
+	for _, bad := range []string{"briefs", "task.md", "", ".", "..", "-h", "a/b", `a\b`} {
+		assert.Error(t, rundir.Step(bad), "%q", bad)
 	}
 }
 
@@ -63,7 +76,7 @@ func TestPathsAreBuiltUnderTheTasksFolder(t *testing.T) {
 
 func TestBuildersRefuseAnIDStepRoleOrModelThatIsNotOneSegment(t *testing.T) {
 	root := runDir(t)
-	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, `a"b`, "a'b", "a`b", "a\nb"} {
+	for _, bad := range []string{"", ".", "..", "-h", "a/b", `a\b`, `a"b`, "a'b", "a`b", "a\nb"} {
 		_, err := rundir.Brief(root, bad, "design", 1, "architect", "")
 		assert.Error(t, err, "brief id %q", bad)
 		_, err = rundir.Answer(root, bad, "design", 1, "architect", "")
@@ -93,22 +106,21 @@ func TestBuildersRefuseAnIDStepRoleOrModelThatIsNotOneSegment(t *testing.T) {
 
 func TestAnswersListTheFilesOfAStepOldestRoundFirstByTheNumberOfTheRound(t *testing.T) {
 	root := runDir(t)
+	shot := filepath.Join(t.TempDir(), "shot.png")
+	require.NoError(t, os.WriteFile(shot, []byte("png"), 0o644))
 	for _, entry := range []struct {
 		round       int
 		role, model string
+		attach      []string
 	}{
-		{10, "reviewer-a", ""},
-		{2, "reviewer-a", ""},
-		{1, "reviewer-b", ""},
-		{1, "reviewer-a", "opus high"},
+		{10, "reviewer-a", "", nil},
+		{2, "reviewer-a", "", []string{shot}},
+		{1, "reviewer-b", "", nil},
+		{1, "reviewer-a", "opus high", nil},
 	} {
-		path, err := rundir.Answer(root, "T-1", "review", entry.round, entry.role, entry.model)
+		_, err := rundir.Write(root, "T-1", "review", entry.round, entry.role, entry.model, []byte("DONE\n"), entry.attach)
 		require.NoError(t, err)
-		touch(t, path)
 	}
-	attachment, err := rundir.Answer(root, "T-1", "review", 2, "reviewer-a", "")
-	require.NoError(t, err)
-	touch(t, filepath.Join(strings.TrimSuffix(attachment, ".md"), "shot.png"))
 	touch(t, filepath.Join(root, "tasks", "T-1", "design", "1-architect.md"))
 	touch(t, filepath.Join(root, "tasks", "T-2", "review", "1-reviewer-a.md"))
 
@@ -122,6 +134,110 @@ func TestAnswersListTheFilesOfAStepOldestRoundFirstByTheNumberOfTheRound(t *test
 	assert.Equal(t, want, got, "only files of that task and step are listed, oldest round first by numeric prefix")
 }
 
+func TestAnswersSkipsFilesThatAreNotNumberedAnswers(t *testing.T) {
+	root := runDir(t)
+	first, err := rundir.Write(root, "T-1", "design", 1, "architect", "", []byte("DONE\n"), nil)
+	require.NoError(t, err)
+	second, err := rundir.Write(root, "T-1", "design", 2, "architect", "", []byte("DONE\n"), nil)
+	require.NoError(t, err)
+	stepDir := filepath.Dir(first)
+	for _, stray := range []string{"1-architect.md~", "notes.md", "x-1.md", "0-architect.md", "1-.md", "1--h.md"} {
+		touch(t, filepath.Join(stepDir, stray))
+	}
+
+	got, err := rundir.Answers(root, "T-1", "design")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{first, second}, got)
+}
+
+func TestWriteStoresTheAnswerAndReplacesTheAttachmentsFolderOnEachCall(t *testing.T) {
+	root := runDir(t)
+	src := t.TempDir()
+	firstShot := filepath.Join(src, "first.png")
+	secondShot := filepath.Join(src, "second.png")
+	logFile := filepath.Join(src, "run.log")
+	require.NoError(t, os.WriteFile(firstShot, []byte("first-img"), 0o644))
+	require.NoError(t, os.WriteFile(secondShot, []byte("second-img"), 0o644))
+	require.NoError(t, os.WriteFile(logFile, []byte("log-data"), 0o644))
+
+	wantAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa-opus high.md")
+	attachDir := filepath.Join(root, "tasks", "T-1", "qa", "1-qa-opus high")
+
+	got, err := rundir.Write(root, "T-1", "qa", 1, "qa", "opus high", []byte("FAIL\nfirst\n"), []string{firstShot, logFile})
+	require.NoError(t, err)
+	assert.Equal(t, wantAnswer, got)
+	body, err := os.ReadFile(wantAnswer)
+	require.NoError(t, err)
+	assert.Equal(t, "FAIL\nfirst\n", string(body))
+	data, err := os.ReadFile(filepath.Join(attachDir, "first.png"))
+	require.NoError(t, err)
+	assert.Equal(t, "first-img", string(data))
+	data, err = os.ReadFile(filepath.Join(attachDir, "run.log"))
+	require.NoError(t, err)
+	assert.Equal(t, "log-data", string(data))
+
+	got, err = rundir.Write(root, "T-1", "qa", 1, "qa", "opus high", []byte("PASS\nsecond\n"), []string{secondShot})
+	require.NoError(t, err)
+	assert.Equal(t, wantAnswer, got)
+	body, err = os.ReadFile(wantAnswer)
+	require.NoError(t, err)
+	assert.Equal(t, "PASS\nsecond\n", string(body))
+	entries, err := os.ReadDir(attachDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "second.png", entries[0].Name())
+	data, err = os.ReadFile(filepath.Join(attachDir, "second.png"))
+	require.NoError(t, err)
+	assert.Equal(t, "second-img", string(data))
+
+	got, err = rundir.Write(root, "T-1", "qa", 1, "qa", "opus high", []byte("PASS\nthird\n"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, wantAnswer, got)
+	body, err = os.ReadFile(wantAnswer)
+	require.NoError(t, err)
+	assert.Equal(t, "PASS\nthird\n", string(body))
+	assert.NoDirExists(t, attachDir)
+}
+
+func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
+	srcA, srcB := t.TempDir(), t.TempDir()
+	dupA := filepath.Join(srcA, "shot.png")
+	dupB := filepath.Join(srcB, "shot.png")
+	dash := filepath.Join(srcA, "-h")
+	require.NoError(t, os.WriteFile(dupA, []byte("a"), 0o644))
+	require.NoError(t, os.WriteFile(dupB, []byte("b"), 0o644))
+	require.NoError(t, os.WriteFile(dash, []byte("c"), 0o644))
+
+	for name, attachments := range map[string][]string{
+		"duplicate base name": {dupA, dupB},
+		"unreadable file":     {dupA, filepath.Join(srcA, "missing.png")},
+		"empty path":          {""},
+		"invalid base name":   {dash},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := runDir(t)
+			wantAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa.md")
+			attachDir := filepath.Join(root, "tasks", "T-1", "qa", "1-qa")
+
+			_, err := rundir.Write(root, "T-1", "qa", 1, "qa", "", []byte("DONE\n"), attachments)
+
+			assert.Error(t, err)
+			assert.NoFileExists(t, wantAnswer)
+			assert.NoDirExists(t, attachDir)
+		})
+	}
+}
+
+func TestCheckLaunchRefusesNamesThatParseAsAnotherRole(t *testing.T) {
+	assert.Error(t, rundir.CheckLaunch("reviewer", "opus", []string{"reviewer", "reviewer-opus"}))
+	assert.Error(t, rundir.CheckLaunch("a", "b-c", []string{"a", "a-b"}))
+
+	assert.NoError(t, rundir.CheckLaunch("reviewer-task", "", []string{"reviewer", "reviewer-task"}))
+	assert.NoError(t, rundir.CheckLaunch("reviewer", "sonnet", []string{"reviewer", "reviewer-opus"}))
+	assert.NoError(t, rundir.CheckLaunch("reviewer", "", []string{"reviewer", "reviewer-task"}))
+}
+
 func TestAnswersOfAStepWithNoFolderAreEmpty(t *testing.T) {
 	got, err := rundir.Answers(runDir(t), "T-1", "design")
 
@@ -133,7 +249,7 @@ func TestAnswersRefuseAnIDOrStepThatIsNotOneSegment(t *testing.T) {
 	root := runDir(t)
 	touch(t, filepath.Join(root, "interview.md"))
 
-	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, `a"b`, "a\nb"} {
+	for _, bad := range []string{"", ".", "..", "-h", "a/b", `a\b`, `a"b`, "a\nb"} {
 		_, err := rundir.Answers(root, bad, "design")
 		assert.Error(t, err, "id %q", bad)
 		_, err = rundir.Answers(root, "T-1", bad)
@@ -173,7 +289,7 @@ func TestRemoveRefusesAnIDThatWouldLeaveTheTasksFolderAndLeavesTheRunDirectoryWh
 	touch(t, filepath.Join(root, "tasks", "T-1", "task.md"))
 	touch(t, filepath.Join(root, "worktrees", "T-1", "main.go"))
 
-	for _, id := range []string{"..", ".", "", "../worktrees/T-1", "a/b", `a\b`, `a"b`, "a\nb"} {
+	for _, id := range []string{"..", ".", "", "-h", "../worktrees/T-1", "a/b", `a\b`, `a"b`, "a\nb"} {
 		assert.Error(t, rundir.Remove(root, id), "%q", id)
 	}
 

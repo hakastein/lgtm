@@ -462,8 +462,8 @@ states:
 	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.build", "inputs"), "a group has no inputs; its steps have them")
 }
 
-func TestValidateRefusesInputsOnAStepWithoutRoles(t *testing.T) {
-	m := parse(t, `
+func TestValidateAcceptsInputsOnOwnerAndOrchestratorStepsAndRefusesThemOnAFinalState(t *testing.T) {
+	valid := parse(t, `
 initial: design
 states:
   design:
@@ -475,47 +475,65 @@ states:
   approval:
     meta: {by: owner, inputs: [design]}
     on: {APPROVED: done}
+  done: {type: final}
+`)
+	assert.Empty(t, valid.Validate(anyRole))
+
+	invalid := parse(t, `
+initial: design
+states:
+  design:
+    meta: {roles: [architect]}
+    on: {DONE: prepare}
+  prepare:
+    meta: {by: orchestrator, inputs: [approval]}
+    on: {DONE: approval}
+  approval:
+    meta: {by: owner, inputs: [nope]}
+    on: {APPROVED: done}
   done:
     type: final
     meta: {inputs: [design]}
 `)
 
-	problems := m.Validate(anyRole)
+	problems := invalid.Validate(anyRole)
 
-	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.prepare", "inputs"))
-	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.approval", "inputs"))
+	assert.Contains(t, problems, "pipeline.states.prepare.meta.inputs: approval is not a step with roles")
+	assert.Contains(t, problems, "pipeline.states.approval.meta.inputs: nope is not a step with roles")
 	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.done"))
 }
 
-func TestValidateRefusesAStepNamedBriefsBecauseTheBriefsFolderSitsBesideTheSteps(t *testing.T) {
-	topLevel := parse(t, `
-initial: briefs
+func TestValidateRefusesReservedStepNamesBriefsAndTaskMd(t *testing.T) {
+	for _, reserved := range []string{"briefs", "task.md"} {
+		topLevel := parse(t, `
+initial: `+reserved+`
 states:
-  briefs:
+  `+reserved+`:
     meta: {roles: [architect]}
     on: {DONE: done}
   done: {type: final}
 `)
-	assert.NotEmpty(t, problemsAbout(topLevel.Validate(anyRole), "briefs"))
+		assert.NotEmpty(t, problemsAbout(topLevel.Validate(anyRole), reserved), "top-level %s", reserved)
 
-	inGroup := parse(t, `
+		inGroup := parse(t, `
 initial: plan
 states:
   plan:
-    initial: briefs
+    initial: `+reserved+`
     states:
-      briefs:
+      `+reserved+`:
         meta: {roles: [architect]}
         on: {DONE: ok}
       ok: {type: final}
     on: {ok: done}
   done: {type: final}
 `)
-	assert.NotEmpty(t, problemsAbout(inGroup.Validate(anyRole), "briefs"))
+		assert.NotEmpty(t, problemsAbout(inGroup.Validate(anyRole), reserved), "in-group %s", reserved)
+	}
 }
 
 func TestValidateRefusesAStepNameThatCannotBeAFolderName(t *testing.T) {
-	for _, bad := range []string{"..", ".", "a/b", `a\b`, "a`b", `a"b`, "a\nb"} {
+	for _, bad := range []string{"..", ".", "-h", "a/b", `a\b`, "a`b", `a"b`, "a\nb"} {
 		topLevel := &machine.Machine{
 			Initial: bad,
 			States: map[string]machine.State{

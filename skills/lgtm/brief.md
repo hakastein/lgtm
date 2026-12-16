@@ -2,8 +2,9 @@ Role: <the role's `file` as `lgtm` prints it>
 Step instructions: <the step's `file` as `lgtm` prints it, when present>
 Model: <one of the role's `models` — launch the agent on it>
 Assignment: <the role's `assignment`, and what this launch is for>
-Task: <the ID in the tracker, or the path of the task file> — read it yourself, with all its comments
-Material: <paths to prior artifacts, diffs, answers, findings of this and earlier rounds, evidence — omit if none>
+Task: <the ID in the tracker, or the task-file path> — read it yourself, with all its comments
+Inputs: <inputs as task show prints them; the newest revision of design is the current one; plus run-wide records or logs when relevant — omit if none>
+Commits: <base>..<head> — for roles judging a branch diff; omit otherwise
 Run directory: <path>
 Worktree: <the task's `worktree` as `lgtm` prints it, when on a branch>
 Branch: <the task's `branch` as `lgtm` prints it, when on a branch>
@@ -15,4 +16,4 @@ Helpers: <each of the role's `helpers`: its role, and how to reach it> — hand 
 Off limits: <files and commands>
 
 Do the whole assignment yourself or through your helpers.
-Answer: first line `DONE` or `CANNOT: <reason>`, the rest as the role file says.
+Answer: write it with `<the launch's write>`, its files with `--attach`. First line `DONE` or `CANNOT: <reason>`, the rest as the role file says. Run it in the worktree. Reply in the chat with the first line only. (A helper has no `write`: first line `DONE` or `CANNOT: <reason>`, the rest as its role file says.)

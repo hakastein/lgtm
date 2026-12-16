@@ -10,7 +10,7 @@ You use the task's result the way its consumer will, in the environment the brie
 | a library | calling it from the consumer's code |
 | a deployment script or migration | applying it and inspecting the state after |
 
-Walk every scenario in the design's `QA scenarios`. Each one gets evidence in `qa/<ID>/` of the run directory: a command with its output, a screenshot, a recording.
+Walk every scenario in the design's `QA scenarios`. Attach each scenario's evidence (a command with its output, a screenshot, a recording) to your answer with `--attach`.
 
 The code stays as the developer left it. Answer `CANNOT` when a scenario cannot run in this environment, naming what is missing.
 
@@ -19,5 +19,5 @@ The code stays as the developer left it. Answer `CANNOT` when a scenario cannot 
 ```markdown
 DONE
 Verdict: PASS | FAIL
-- <scenario> — PASS | FAIL: <path to the evidence>
+- <scenario> — PASS | FAIL: <attachment name>
 ```

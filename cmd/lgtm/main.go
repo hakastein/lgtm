@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/report"
+	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
@@ -49,6 +51,7 @@ Typical orchestrator flow:
 
 Read commands (check, config, limits, pipeline, report, task list, task show) never change run state.
 State-changing commands (run start, task create/advance/delete, config set/unset) require an active run and exit 1 on refusal.
+task write writes a role's answer to the run directory without changing run state; hook records harness events.
 Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -118,8 +121,115 @@ type taskReport struct {
 	Held    map[string]string        `yaml:"held,omitempty"`
 	Branch  string                   `yaml:"branch,omitempty"`
 	// Worktree is where the task's working tree is, or is to be made.
-	Worktree string        `yaml:"worktree,omitempty"`
-	History  []historyLine `yaml:"history,omitempty"`
+	Worktree string              `yaml:"worktree,omitempty"`
+	TaskFile string              `yaml:"task-file,omitempty"`
+	Inputs   map[string][]string `yaml:"inputs,omitempty"`
+	Launches []taskLaunch        `yaml:"launches,omitempty"`
+	History  []historyLine       `yaml:"history,omitempty"`
+}
+
+type taskLaunch struct {
+	Role  string `yaml:"role"`
+	Model string `yaml:"model,omitempty"`
+	Brief string `yaml:"brief"`
+	Write string `yaml:"write,omitempty"`
+}
+
+type taskFiles struct {
+	inputs   map[string][]string
+	launches []taskLaunch
+	taskFile string
+}
+
+func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) (taskFiles, error) {
+	root := filepath.Join(main, ".lgtm")
+	taskFile, err := rundir.TaskFile(root, id)
+	if err != nil {
+		return taskFiles{}, err
+	}
+	out := taskFiles{taskFile: taskFile}
+	state, _ := s.Pipeline.State(task.Step)
+	if state.Final() || len(state.Meta.Roles) == 0 {
+		return out, nil
+	}
+	for _, step := range state.Meta.Inputs {
+		answers, err := rundir.Answers(root, id, step)
+		if err != nil {
+			return taskFiles{}, err
+		}
+		if len(answers) > 0 {
+			if out.inputs == nil {
+				out.inputs = map[string][]string{}
+			}
+			out.inputs[step] = answers
+		}
+	}
+	addLaunch := func(name string, seated bool) error {
+		role := s.Roles[name]
+		models := role.Models
+		if len(models) == 0 {
+			models = []string{""}
+		}
+		for _, model := range models {
+			var nameModel string
+			var err error
+			if seated {
+				nameModel, err = s.Seat(task.Step, name, model)
+			} else {
+				nameModel, err = role.NameModel(model)
+			}
+			if err != nil {
+				return err
+			}
+			brief, err := rundir.Brief(root, id, task.Step, task.Round, name, nameModel)
+			if err != nil {
+				return err
+			}
+			entry := taskLaunch{Role: name, Model: model, Brief: brief}
+			if seated {
+				if entry.Write, err = writeCommand(id, name, nameModel); err != nil {
+					return err
+				}
+			}
+			out.launches = append(out.launches, entry)
+		}
+		return nil
+	}
+	for _, name := range state.Meta.Roles {
+		if err := addLaunch(name, true); err != nil {
+			return taskFiles{}, err
+		}
+	}
+	seenHelpers := map[string]bool{}
+	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
+		for _, name := range s.Roles[queue[0]].Helpers {
+			if seenHelpers[name] || slices.Contains(state.Meta.Roles, name) {
+				continue
+			}
+			seenHelpers[name] = true
+			if err := addLaunch(name, false); err != nil {
+				return taskFiles{}, err
+			}
+			queue = append(queue, name)
+		}
+	}
+	return out, nil
+}
+
+func writeCommand(id, role, nameModel string) (string, error) {
+	args := []string{"lgtm", "task", "write", id, role}
+	if nameModel != "" {
+		args = append(args, "--model", nameModel)
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		q, err := syntax.Quote(arg, syntax.LangPOSIX)
+		if err != nil {
+			return "", err
+		}
+		quoted[i] = q
+	}
+	return strings.Join(quoted, " "), nil
 }
 
 type historyLine pipeline.Visit
@@ -139,12 +249,13 @@ func (h historyLine) MarshalYAML() (any, error) {
 	return &n, nil
 }
 
-func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
+func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, files taskFiles, readings []usage.Reading) error {
 	s := r.settings
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
 	view := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
-		Orchestrator: s.Orchestrator, Branch: s.Branch}
+		Orchestrator: s.Orchestrator, Branch: s.Branch,
+		TaskFile: files.taskFile, Inputs: files.inputs, Launches: files.launches}
 	if r.git && !state.Final() {
 		view.Worktree = s.TaskWorktree(r.main, id)
 	}

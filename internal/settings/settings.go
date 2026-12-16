@@ -24,6 +24,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/machine"
+	"github.com/hakastein/lgtm/internal/rundir"
 )
 
 const (
@@ -137,6 +138,30 @@ type Role struct {
 	// Tools is derived: the tools whose For names this role or all.
 	Tools       []string `json:"tools,omitempty" yaml:"tools,omitempty"`
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
+}
+
+// NameModel returns the model segment for a launch's file name: empty when the role has fewer than two models, else
+// model. It refuses a model not among Models, and an empty model when Models has two or more.
+func (r Role) NameModel(model string) (string, error) {
+	if len(r.Models) == 0 {
+		if model != "" {
+			return "", fmt.Errorf("role takes no model, got %q", model)
+		}
+		return "", nil
+	}
+	if len(r.Models) == 1 {
+		if model != "" && model != r.Models[0] {
+			return "", fmt.Errorf("model %q is not %q", model, r.Models[0])
+		}
+		return "", nil
+	}
+	if model == "" {
+		return "", fmt.Errorf("model is required: choose one of %s", strings.Join(r.Models, ", "))
+	}
+	if !slices.Contains(r.Models, model) {
+		return "", fmt.Errorf("model %q is not one of %s", model, strings.Join(r.Models, ", "))
+	}
+	return model, nil
 }
 
 type Tool struct {
@@ -341,6 +366,9 @@ func (s *Settings) validate() error {
 		}
 	}
 	for name := range seated {
+		if err := rundir.Segment(name); err != nil {
+			add("roles.%s: %v", name, err)
+		}
 		role := s.Roles[name]
 		if len(role.Tools) > 0 {
 			add("roles.%s.tools is derived: name the role in tools.<tool>.for", name)
@@ -358,6 +386,13 @@ func (s *Settings) validate() error {
 		}
 		if role.Command == "" && len(role.Models) == 0 {
 			add("roles.%s needs models or command, or a top-level models", name)
+		}
+		if len(role.Models) >= 2 {
+			for _, model := range role.Models {
+				if err := rundir.Segment(model); err != nil {
+					add("roles.%s.models: %v", name, err)
+				}
+			}
 		}
 	}
 	for name := range s.Roles {
@@ -400,6 +435,23 @@ func (s *Settings) validate() error {
 	}
 	sort.Strings(problems)
 	return errors.New("settings:\n  " + strings.Join(problems, "\n  "))
+}
+
+// Seat checks that role is seated at step and returns the model segment for its file name through NameModel.
+func (s *Settings) Seat(step, role, model string) (string, error) {
+	state, ok := s.Pipeline.State(step)
+	if !ok || state.Final() || len(state.States) > 0 || !slices.Contains(state.Meta.Roles, role) {
+		return "", fmt.Errorf("role %s is not seated at step %s", role, step)
+	}
+	r, ok := s.Roles[role]
+	if !ok {
+		return "", fmt.Errorf("role %s is not in roles", role)
+	}
+	name, err := r.NameModel(model)
+	if err != nil {
+		return "", fmt.Errorf("role %s at step %s: %w", role, step, err)
+	}
+	return name, nil
 }
 
 // TaskWorktree returns the absolute path of the working tree of task id in the run whose directory is main.

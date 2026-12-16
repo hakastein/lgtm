@@ -47,10 +47,10 @@ pipeline:
       initial: design
       states:
         design:
-          meta: {roles: [architect]}
+          meta: {roles: [architect], inputs: [design, design-review, review-triage]}
           on: {DONE: design-review}
         design-review:
-          meta: {roles: [lead, security-assessment]}
+          meta: {roles: [lead, security-assessment], inputs: [design]}
           on: {DONE: approval}
         approval:
           meta: {by: owner}
@@ -66,18 +66,18 @@ pipeline:
       meta: {branch: true}
       states:
         tests:
-          meta: {roles: [test-writer]}
+          meta: {roles: [test-writer], inputs: [design, tests, review, review-triage, qa]}
           on: {DONE: development, DESIGN_DOES_NOT_FIT: review-gate}
         development:
-          meta: {roles: [developer]}
+          meta: {roles: [developer], inputs: [design, tests, development, review, review-triage]}
           on: {DONE: review, DESIGN_DOES_NOT_FIT: review-gate}
         review:
-          meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check]}
+          meta: {roles: [reviewer-task, reviewer-tests, security-check, architect-check], inputs: [design, tests, development, review]}
           on:
             PASS: reviewed
             NEEDS_FIX: review-triage
         review-triage:
-          meta: {roles: [architect], file: review-triage.md}
+          meta: {roles: [architect], file: review-triage.md, inputs: [design, review]}
           on:
             FIX:
               - {target: development, guard: {type: limit, params: {max: 3}}}
@@ -105,7 +105,7 @@ pipeline:
       meta: {branch: true}
       states:
         qa:
-          meta: {roles: [qa]}
+          meta: {roles: [qa], inputs: [design, tests, development]}
           on:
             PASS: verified
             FAIL:

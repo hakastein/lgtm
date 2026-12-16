@@ -13,6 +13,8 @@ import (
 	"gonum.org/v1/gonum/graph"
 	"gonum.org/v1/gonum/graph/simple"
 	"gonum.org/v1/gonum/graph/topo"
+
+	"github.com/hakastein/lgtm/internal/rundir"
 )
 
 // Who does the work of a state that has no roles.
@@ -50,6 +52,8 @@ type Meta struct {
 	File string `json:"file,omitempty" yaml:"file,omitempty"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
 	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`
+	// Inputs lists the steps whose answers this step's roles read.
+	Inputs []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 }
 
 // Transitions are the candidates for one event, tried in order: the first whose guard holds is taken.
@@ -477,7 +481,10 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		add("pipeline.initial: %q is not a state at the top of pipeline.states", m.Initial)
 	}
 	path := func(name string) string {
-		at := display(name)
+		at := name
+		if ix.exit(name) {
+			at = display(name)
+		}
 		for p := ix.parent[name]; p != ""; p = ix.parent[p] {
 			at = p + ".states." + at
 		}
@@ -492,7 +499,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			if ix.parent[name] == "" {
 				ends++
 			}
-			if len(state.On) > 0 || len(state.States) > 0 || len(state.Meta.Roles) > 0 || state.Meta.By != "" {
+			if len(state.On) > 0 || len(state.States) > 0 || len(state.Meta.Roles) > 0 || state.Meta.By != "" || len(state.Meta.Inputs) > 0 {
 				add("%s is final: it has no transitions or states and nobody works at it", at)
 			}
 		case len(state.States) > 0:
@@ -501,6 +508,9 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			}
 			if len(state.Meta.Roles) > 0 || state.Meta.By != "" {
 				add("%s.meta: a group of states has no roles or by; its steps have them", at)
+			}
+			if len(state.Meta.Inputs) > 0 {
+				add("%s.meta.inputs: a group of states has no inputs; its steps have them", at)
 			}
 			exits := 0
 			for child, s := range state.States {
@@ -520,6 +530,11 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 				}
 			}
 		default:
+			if name == "briefs" {
+				add("%s: briefs is a reserved step name", at)
+			} else if err := rundir.Segment(name); err != nil {
+				add("%s: %v", at, err)
+			}
 			if state.Type != "" {
 				add("%s.type: %q is not a type; a state is final or has no type", at, state.Type)
 			}
@@ -535,6 +550,18 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			for _, role := range state.Meta.Roles {
 				if !roles(role) {
 					add("%s.meta.roles: %s is not in roles", at, role)
+				}
+			}
+			if len(state.Meta.Inputs) > 0 {
+				if len(state.Meta.Roles) == 0 {
+					add("%s.meta.inputs is for a step with roles", at)
+				} else {
+					for _, in := range state.Meta.Inputs {
+						target, ok := ix.all[in]
+						if !ok || target.Final() || len(target.States) > 0 || len(target.Meta.Roles) == 0 {
+							add("%s.meta.inputs: %s is not a step with roles", at, in)
+						}
+					}
 				}
 			}
 			if len(state.On) == 0 {

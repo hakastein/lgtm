@@ -110,7 +110,7 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 ## Requirements
 
-- a directory to work in; tests, development, review, QA, CI and landing need it to be a git repository;
+- a directory to work in; tests, development, review, QA, CI and landing need it to be a git repository and git 2.31 or later;
 - an agent harness that reads skills and can launch child agents;
 - the `ponytail` skill installed in `skill-dirs` (used by the built-in `architect` role);
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;

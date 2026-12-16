@@ -28,7 +28,8 @@ type Visit struct {
 	Left    time.Time
 	Outcome string
 	// Commit is the HEAD of the task's working tree when a step on the task's branch ended; empty for other steps,
-	// outside git, and in history stored before LGTM recorded it.
+	// when git could not read HEAD at a step that did not end with PASS, outside git, and in history stored before
+	// LGTM recorded it.
 	Commit string
 }
 

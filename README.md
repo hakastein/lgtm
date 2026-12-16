@@ -235,7 +235,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm config unset <key>…` | removes stored keys from the run values, or the task values with `--task <id>`, so the layer below shows; `--all` removes the whole layer |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
 | `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
-| `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch, the events the step takes, the task's branch and working tree, and the steps it ended with their outcomes and commits; `--set` and `-f` give the task's values; refuses an ID that exists |
+| `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch, the events the step takes, the task's branch and working tree; `--set` and `-f` give the task's values; refuses an ID that exists |
 | `lgtm task show <id>` | prints the step a task stands at, in the same form |
 | `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step; refuses `PASS` on a commit other than the one the nearest earlier step on the branch verified |
 | `lgtm task list` | prints the step of every task as YAML |

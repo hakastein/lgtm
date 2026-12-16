@@ -153,7 +153,7 @@ func (st *State) Find(id string) (*Task, error) {
 
 // Advance moves the task by the event its step ended with and returns it; it refuses an unknown task or an event the
 // step does not take. head reads the commit of the task's working tree, nil outside git. At a step on the task's
-// branch PASS is refused when head fails or the commit differs from VerifiedCommit.
+// branch PASS is refused when head fails or the commit differs from a non-empty VerifiedCommit.
 func (st *State) Advance(id, event string, m *machine.Machine, head func() (string, error)) (*Task, error) {
 	task, err := st.Find(id)
 	if err != nil {

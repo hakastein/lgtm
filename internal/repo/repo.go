@@ -39,10 +39,11 @@ func Root(dir string) (root string, git bool) {
 	}
 }
 
-// A linked worktree shares the run of its main tree.
+// Main returns the main working tree of the repository dir is in, or dir's Root outside git. It fails for a linked
+// worktree of a repository with no main working tree, as a bare one, and when .git cannot be read.
 func Main(dir string) (string, error) {
-	root, git := Root(dir)
-	if !git {
+	root, inGit := Root(dir)
+	if !inGit {
 		return root, nil
 	}
 	dotgit := filepath.Join(root, ".git")
@@ -53,7 +54,7 @@ func Main(dir string) (string, error) {
 	if info.IsDir() {
 		return root, nil
 	}
-	// A linked worktree's .git is a `gitdir:` file, not a directory.
+	// A linked worktree, a submodule and a separate git directory's checkout have a `gitdir:` file for .git.
 	data, err := os.ReadFile(dotgit)
 	if err != nil {
 		return "", err
@@ -65,14 +66,45 @@ func Main(dir string) (string, error) {
 	if !filepath.IsAbs(gitdir) {
 		gitdir = filepath.Join(root, gitdir)
 	}
-	common := gitdir
-	if data, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
-		common = strings.TrimSpace(string(data))
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(gitdir, common)
-		}
+	// Only a linked worktree's git directory has a commondir.
+	data, err = os.ReadFile(filepath.Join(gitdir, "commondir"))
+	if errors.Is(err, os.ErrNotExist) {
+		return root, nil
 	}
-	return canonical(filepath.Dir(filepath.Clean(common))), nil
+	if err != nil {
+		return "", err
+	}
+	common := strings.TrimSpace(string(data))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitdir, common)
+	}
+	common = filepath.Clean(common)
+	if filepath.Base(common) == ".git" {
+		return canonical(filepath.Dir(common)), nil
+	}
+	// A submodule's git directory names its main tree in core.worktree.
+	tree, err := git(common, "config", "--file", filepath.Join(common, "config"), "--get", "core.worktree")
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return "", fmt.Errorf("the working tree at %s is a linked worktree of %s, which has no main working tree: lgtm keeps a run and its settings in a repository's main tree", root, common)
+	case err != nil:
+		return "", err
+	}
+	tree = filepath.FromSlash(tree)
+	if !filepath.IsAbs(tree) {
+		tree = filepath.Join(common, tree)
+	}
+	return canonical(filepath.Clean(tree)), nil
+}
+
+// commonDir returns the absolute common git directory of the repository dir is in; it fails with git's message.
+func commonDir(dir string) (string, error) {
+	out, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return canonical(filepath.FromSlash(out)), nil
 }
 
 // Head returns the full commit HEAD of the git working tree dir stands at; it fails with git's message when git cannot
@@ -82,18 +114,23 @@ func Head(dir string) (string, error) {
 }
 
 // CheckWorktree refuses dir when it is not a git working tree of its own, belongs to a repository other than the one
-// whose main tree is main, or does not stand on branch.
+// whose main tree is main, or does not stand on branch. Two trees belong to one repository when they share the
+// common git directory.
 func CheckWorktree(dir, main, branch string) error {
 	// git in a directory without its own .git answers for the repository above it.
 	if !exists(filepath.Join(dir, ".git")) {
 		return fmt.Errorf("no working tree at %s", dir)
 	}
-	owner, err := Main(dir)
+	owner, err := commonDir(dir)
 	if err != nil {
 		return err
 	}
-	if owner != canonical(main) {
-		return fmt.Errorf("the working tree at %s belongs to the repository at %s, not %s", dir, owner, main)
+	run, err := commonDir(main)
+	if err != nil {
+		return err
+	}
+	if owner != run {
+		return fmt.Errorf("the working tree at %s belongs to the repository at %s, not to the run's at %s", dir, owner, main)
 	}
 	// Full refs: --short names a branch heads/<name> when a tag has its name.
 	out, err := git(dir, "symbolic-ref", "-q", "HEAD")

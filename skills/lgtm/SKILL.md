@@ -56,7 +56,7 @@ Every step `lgtm` prints has one performer:
 
 - A task works only on the branch pinned for it, in the working tree at its path, both as `lgtm` prints them under `branch` and `worktree`. Before the task's first step on the branch, whoever prepares the task creates them by the step's instruction or the repository's conventions and pins the branch with `lgtm config set --task <ID> branch=<name>`. A branch the owner chose is the one pinned.
 - `PASS` verifies the commit the branch stands at when the task advances, so nothing is committed while a step judges. A problem found there goes back through one of the step's events and is not fixed on the spot.
-- Merge the commit of the last `PASS` in `history` that has one. A branch that has moved past it goes back through the workflow before it merges.
+- Merge the commit of the last `PASS` in `history`. A branch that has moved past it goes back through the workflow before it merges.
 - Outside a git repository, a task stops before the first step that requires a branch: `lgtm` refuses and explains why, which is a **Decision** for the owner.
 
 ## Run directory

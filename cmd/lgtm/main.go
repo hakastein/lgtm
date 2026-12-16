@@ -139,72 +139,72 @@ func (h historyLine) MarshalYAML() (any, error) {
 	return &n, nil
 }
 
-func (rn *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
-	s, repo := rn.settings, rn.main
+func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
+	s := r.settings
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
-	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
+	report := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator, Branch: s.Branch}
-	if rn.git && !state.Final() {
-		r.Worktree = s.TaskWorktree(rn.main, id)
+	if r.git && !state.Final() {
+		report.Worktree = s.TaskWorktree(r.main, id)
 	}
 	for _, v := range task.History() {
-		r.History = append(r.History, historyLine(v))
+		report.History = append(report.History, historyLine(v))
 	}
 	if state.Meta.File != "" {
-		r.File, _ = s.File(repo, state.Meta.File)
+		report.File, _ = s.File(r.main, state.Meta.File)
 	}
-	if r.Orchestrator.Soul != "" {
-		r.Orchestrator.Soul, _ = s.File(repo, r.Orchestrator.Soul)
+	if report.Orchestrator.Soul != "" {
+		report.Orchestrator.Soul, _ = s.File(r.main, report.Orchestrator.Soul)
 	}
 	if last, ok := task.Last(); ok {
 		for _, e := range m.RanOut(last) {
-			r.RanOut = append(r.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
+			report.RanOut = append(report.RanOut, fmt.Sprintf("%s: %d of %d", e, m.Limit(e), m.Limit(e)))
 		}
 	}
 	taken := task.Taken(m)
 	for _, e := range m.Transitions() {
 		if limit := m.Limit(e); limit > 0 && taken[e] > 0 {
-			r.Loops = append(r.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
+			report.Loops = append(report.Loops, fmt.Sprintf("%s: %d of %d", e, taken[e], limit))
 		}
 	}
 	for _, reading := range readings {
-		r.Limits = append(r.Limits, reading.String())
+		report.Limits = append(report.Limits, reading.String())
 	}
 	if names := state.Meta.Roles; len(names) > 0 {
-		r.Roles = map[string]settings.Role{}
+		report.Roles = map[string]settings.Role{}
 		for _, name := range names {
-			r.Roles[name] = withRoleFile(s, repo, name)
+			report.Roles[name] = withRoleFile(s, r.main, name)
 		}
 	}
 	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
 		for _, name := range s.Roles[queue[0]].Helpers {
-			if _, ok := r.Helpers[name]; ok {
+			if _, ok := report.Helpers[name]; ok {
 				continue
 			}
-			if r.Helpers == nil {
-				r.Helpers = map[string]settings.Role{}
+			if report.Helpers == nil {
+				report.Helpers = map[string]settings.Role{}
 			}
-			r.Helpers[name] = withRoleFile(s, repo, name)
+			report.Helpers[name] = withRoleFile(s, r.main, name)
 			queue = append(queue, name)
 		}
 	}
 	orchestrator, _ := usage.Caller()
-	for name, role := range mergedRoles(r.Roles, r.Helpers) {
+	for name, role := range mergedRoles(report.Roles, report.Helpers) {
 		harness := orchestrator
 		if role.Command != "" {
 			harness = role.Harness
 		}
 		if held := usage.Held(readings, harness); held != "" {
-			if r.Held == nil {
-				r.Held = map[string]string{}
+			if report.Held == nil {
+				report.Held = map[string]string{}
 			}
-			r.Held[name] = held
+			report.Held[name] = held
 		}
 	}
 	enc := yaml.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent(2)
-	return enc.Encode(r)
+	return enc.Encode(report)
 }
 
 func mergedRoles(groups ...map[string]settings.Role) map[string]settings.Role {
@@ -310,7 +310,8 @@ func (r *run) loadOver(values settings.StoredValues) error {
 	return err
 }
 
-// worktree returns the working tree of task id and refuses a task with no branch pinned or a tree not on it.
+// worktree returns the working tree of task id and refuses a task with no branch pinned, or a tree that is not this
+// run's working tree on that branch.
 func (r *run) worktree(id string) (string, error) {
 	dir := r.settings.TaskWorktree(r.main, id)
 	if r.settings.Branch == "" {

@@ -3,10 +3,9 @@
 package machine
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -69,28 +68,16 @@ type Params struct {
 	Max int `json:"max" yaml:"max"`
 }
 
-// UnmarshalJSON reads the forms XState gives a transition: a target, a transition object, or a list of either.
-func (ts *Transitions) UnmarshalJSON(data []byte) error {
-	var list []json.RawMessage
-	if err := json.Unmarshal(data, &list); err != nil {
-		list = []json.RawMessage{data}
+// TransitionForms is the decode hook of the forms XState gives a transition: a target, a transition object, or a list
+// of either.
+func TransitionForms(from, to reflect.Type, value any) (any, error) {
+	switch {
+	case to == reflect.TypeFor[Transitions]() && from.Kind() != reflect.Slice:
+		return []any{value}, nil
+	case to == reflect.TypeFor[Transition]() && from.Kind() == reflect.String:
+		return map[string]any{"target": value}, nil
 	}
-	*ts = nil
-	for _, raw := range list {
-		var target string
-		if json.Unmarshal(raw, &target) == nil {
-			*ts = append(*ts, Transition{Target: target})
-			continue
-		}
-		var t Transition
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&t); err != nil {
-			return fmt.Errorf("a transition is a target, {target, guard} or a list of them: %w", err)
-		}
-		*ts = append(*ts, t)
-	}
-	return nil
+	return value, nil
 }
 
 // MarshalYAML writes a single unguarded transition as its target.

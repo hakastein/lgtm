@@ -4,7 +4,6 @@
 package settings
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -18,7 +17,6 @@ import (
 
 	kyaml "github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
-	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/knadh/koanf/v2"
 	"go.yaml.in/yaml/v3"
@@ -29,6 +27,8 @@ import (
 const (
 	FileName      = "lgtm.yaml"
 	LocalFileName = "lgtm.local.yaml"
+
+	pipelineKey = "pipeline"
 )
 
 //go:embed defaults.yaml
@@ -40,25 +40,25 @@ type Settings struct {
 	// Models is the model of every agent role that names none.
 	Models []string `json:"models,omitempty" yaml:"models,omitempty"`
 	// Roles is the catalogue of roles; the states of Pipeline seat them.
-	Roles    map[string]Role `json:"roles" yaml:"roles"`
+	Roles    map[string]Role `json:"roles" yaml:"roles" validate:"dive"`
 	Pipeline machine.Machine `json:"pipeline" yaml:"pipeline"`
-	Tools    map[string]Tool `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Tools    map[string]Tool `json:"tools,omitempty" yaml:"tools,omitempty" validate:"dive"`
 	// Orchestrator is what the orchestrator itself works with.
 	Orchestrator Orchestrator `json:"orchestrator,omitzero" yaml:"orchestrator,omitempty"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
-	Prices string   `json:"prices" yaml:"prices"`
+	Prices string   `json:"prices" yaml:"prices" validate:"required"`
 	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
 	// Limits maps a harness to its subscription windows, and each window to the percent of it at which roles on
 	// the harness stop. Window names are the harness's own, such as five_hour and seven_day.
-	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty"`
+	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty" validate:"dive,dive,gt=0,lte=100"`
 	// Branch is the name of the task's branch: a task's value, pinned when the branch is made; empty is none.
 	Branch string `json:"branch,omitempty" yaml:"branch,omitempty"`
 	// Worktree is the path of a task's working tree, with {id} for the task ID; a relative path is taken from the
 	// run's directory.
-	Worktree string `json:"worktree" yaml:"worktree"`
+	Worktree string `json:"worktree" yaml:"worktree" validate:"required"`
 	// Sources maps each setting that does not come from the built-in defaults, by its dotted path, to the layer
 	// that set it last: a settings file, "run" or "task <ID>". Load derives it; no layer sets it.
-	Sources map[string]string `json:"sources,omitempty" yaml:"sources,omitempty"`
+	Sources map[string]string `json:"-" yaml:"sources,omitempty"`
 }
 
 // Layer is a document of settings given outside the settings files: the values of a run or of a task.
@@ -126,25 +126,25 @@ func (v StoredValues) CheckChange(task string, doc []byte, load func(...Layer) e
 type Role struct {
 	File       string   `json:"file,omitempty" yaml:"file,omitempty"`
 	Assignment string   `json:"assignment,omitempty" yaml:"assignment,omitempty"`
-	Models     []string `json:"models,omitempty" yaml:"models,omitempty"`
+	Models     []string `json:"models,omitempty" yaml:"models,omitempty" validate:"excluded_with=Command"`
 	Command    string   `json:"command,omitempty" yaml:"command,omitempty"`
 	// Harness is the harness a command role runs in, by its driver name; its subscription is the one the role
 	// spends. A role with Models runs in the orchestrator's harness and leaves it empty.
-	Harness string   `json:"harness,omitempty" yaml:"harness,omitempty"`
+	Harness string   `json:"harness,omitempty" yaml:"harness,omitempty" validate:"excluded_without=Command"`
 	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	// Helpers are roles this role hands parts of its work to while it works.
 	Helpers []string `json:"helpers,omitempty" yaml:"helpers,omitempty"`
 	// Tools is derived: the tools whose For names this role or all.
-	Tools       []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Tools       []string `json:"-" yaml:"tools,omitempty"`
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
 }
 
 type Tool struct {
-	For     []string `json:"for" yaml:"for"`
+	For     []string `json:"for" yaml:"for" validate:"required"`
 	Purpose string   `json:"purpose,omitempty" yaml:"purpose,omitempty"`
 	// Skill teaches the tool; every role the tool is for loads it.
 	Skill       string `json:"skill,omitempty" yaml:"skill,omitempty"`
-	Check       string `json:"check" yaml:"check"`
+	Check       string `json:"check" yaml:"check" validate:"required"`
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 }
 
@@ -153,7 +153,7 @@ type Orchestrator struct {
 	Skills []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	// Soul is the file of how the orchestrator speaks with the owner; empty means none.
 	Soul  string   `json:"soul,omitempty" yaml:"soul,omitempty"`
-	Tools []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Tools []string `json:"-" yaml:"tools,omitempty"`
 }
 
 // Paths returns the settings files of a repository in merge order.
@@ -165,41 +165,14 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
-// Load reads the settings of the repository repo with the personal settings under configDir.
-//
-// It merges the built-in defaults, each settings file that exists in the order of Paths, then each layer in order:
-// maps merge key by key, a list or a value replaces the one before it, and null removes the key. Load fails when no settings file exists,
-// when a file or a layer does not parse or names a key the settings do not have, or when the merged settings are
-// invalid; the error lists every problem found.
+// Load reads the settings of repo with the personal settings under configDir: the built-in defaults, the existing
+// files of Paths, and layers in that order. Each layer is decoded strictly against Settings by itself with
+// case-sensitive keys before anything is merged; if any layer fails, Load returns every layer's problems grouped by
+// source and merges nothing. Layers merge in order: maps key by key, lists and values whole, null removes the key,
+// and pipeline replaces the one before it whole. Load then removes nulls, decodes and validates the merged settings,
+// and records in Sources the last non-built-in layer of each surviving flat key.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
-	merged := koanf.New(".")
-	if err := merged.Load(rawbytes.Provider(defaults), kyaml.Parser()); err != nil {
-		return nil, fmt.Errorf("defaults: %w", err)
-	}
-	sources := map[string]string{}
-	add := func(source string, doc []byte) error {
-		layer := koanf.New(".")
-		if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
-			return fmt.Errorf("%s: %w", source, err)
-		}
-		if layer.Exists("sources") {
-			return fmt.Errorf("%s: sources is derived: lgtm config shows where each setting comes from", source)
-		}
-		// A pipeline is one machine: a layer's pipeline replaces the one before it instead of patching it.
-		if layer.Exists("pipeline") {
-			merged.Delete("pipeline")
-			for key := range sources {
-				if strings.HasPrefix(key, "pipeline.") {
-					delete(sources, key)
-				}
-			}
-		}
-		for _, key := range layer.Keys() {
-			sources[key] = source
-		}
-		return merged.Merge(layer)
-	}
-	found := false
+	all := []Layer{{Source: "built-in", Doc: defaults}}
 	for _, path := range Paths(configDir, repo) {
 		doc, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -208,37 +181,71 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if err != nil {
 			return nil, err
 		}
-		found = true
-		if err := add(path, doc); err != nil {
-			return nil, err
-		}
+		all = append(all, Layer{Source: path, Doc: doc})
 	}
-	if !found {
+	if len(all) == 1 {
 		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
 	}
-	for _, l := range layers {
-		if err := add(l.Source, l.Doc); err != nil {
+	all = append(all, layers...)
+
+	decoded := make([]*koanf.Koanf, 0, len(all))
+	var problems []error
+	for _, l := range all {
+		layer, err := decodeLayer(l.Source, l.Doc)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		decoded = append(decoded, layer)
+	}
+	if len(problems) > 0 {
+		return nil, errors.Join(problems...)
+	}
+
+	merged := koanf.New(".")
+	sources := map[string]string{}
+	for i, layer := range decoded {
+		if err := overlay(merged, layer); err != nil {
 			return nil, err
+		}
+		if i > 0 {
+			for _, key := range layer.Keys() {
+				sources[key] = all[i].Source
+			}
 		}
 	}
 
-	data, err := json.Marshal(withoutNulls(merged.Raw()))
+	s, err := decode("settings", withoutNulls(merged.Raw()))
 	if err != nil {
-		return nil, fmt.Errorf("settings: %w", err)
-	}
-	var s Settings
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
-		return nil, fmt.Errorf("settings: %w", err)
+		return nil, err
 	}
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
+	flat := merged.All()
+	maps.DeleteFunc(sources, func(key, _ string) bool { return flat[key] == nil })
 	if len(sources) > 0 {
 		s.Sources = sources
 	}
-	return &s, nil
+	return s, nil
+}
+
+func decodeLayer(source string, doc []byte) (*koanf.Koanf, error) {
+	layer := koanf.New(".")
+	if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
+		return nil, problemBlock(source, err.Error())
+	}
+	if _, err := decode(source, layer.Raw()); err != nil {
+		return nil, err
+	}
+	return layer, nil
+}
+
+func overlay(base, layer *koanf.Koanf) error {
+	if layer.Exists(pipelineKey) {
+		base.Delete(pipelineKey)
+	}
+	return base.Merge(layer)
 }
 
 // A null in a layer removes the key from the layers before it.
@@ -254,31 +261,75 @@ func withoutNulls(m map[string]any) map[string]any {
 	return m
 }
 
-// Values merges, over the values in base, the settings files and the key=value pairs, in that order, and returns the
-// result as JSON. A key is a dotted path of the settings, such as limits.claude.seven_day; a value is read as YAML, so
-// [a, b] is a list and 80 a number. The pairs apply one at a time, so a later pair wins over an earlier one. An empty
-// base starts from no values.
+// Values applies settings files and key=value pairs over the stored values in base, in that order, and returns the
+// result as JSON. An empty base starts from no values; base is parsed as YAML without decoding so broken stored
+// values stay repairable. Each file and each pair is decoded strictly against Settings by itself before anything is
+// applied, so any bad file or pair is refused and all problems are returned together grouped by source. Files merge
+// in order: maps key by key, lists and values whole, and pipeline whole. Pairs apply next and each sets its key
+// whole, replacing what the values held under it; pairs under pipeline such as pipeline.initial=… are refused because
+// the pipeline is set whole by pipeline=… or -f.
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	merged, err := parseValues(base)
 	if err != nil {
 		return nil, err
 	}
+	var fileLayers []*koanf.Koanf
+	var problems []error
 	for _, path := range files {
-		if err := merged.Load(file.Provider(path), kyaml.Parser()); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+		doc, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
 		}
+		layer, err := decodeLayer(path, doc)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		fileLayers = append(fileLayers, layer)
 	}
+	type pairLayer struct {
+		key   string
+		layer *koanf.Koanf
+	}
+	var pairLayers []pairLayer
 	for _, pair := range pairs {
 		key, text, ok := strings.Cut(pair, "=")
 		if !ok || key == "" {
-			return nil, fmt.Errorf("%s: want key=value", pair)
+			problems = append(problems, problemBlock(pair, "want key=value"))
+			continue
+		}
+		if strings.HasPrefix(key, pipelineKey+".") {
+			problems = append(problems, problemBlock(pair, "the pipeline is set whole: pipeline={…} or -f"))
+			continue
 		}
 		var value any
 		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
-			return nil, fmt.Errorf("%s: %w", pair, err)
+			problems = append(problems, problemBlock(pair, err.Error()))
+			continue
 		}
-		if err := merged.Load(confmap.Provider(map[string]any{key: value}, "."), nil); err != nil {
-			return nil, fmt.Errorf("%s: %w", pair, err)
+		layer := koanf.New(".")
+		if err := layer.Load(confmap.Provider(map[string]any{key: value}, "."), nil); err != nil {
+			problems = append(problems, problemBlock(pair, err.Error()))
+			continue
+		}
+		if _, err := decode(pair, layer.Raw()); err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		pairLayers = append(pairLayers, pairLayer{key: key, layer: layer})
+	}
+	if len(problems) > 0 {
+		return nil, errors.Join(problems...)
+	}
+	for _, layer := range fileLayers {
+		if err := overlay(merged, layer); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range pairLayers {
+		merged.Delete(p.key)
+		if err := merged.Merge(p.layer); err != nil {
+			return nil, err
 		}
 	}
 	return json.Marshal(merged.Raw())
@@ -342,16 +393,6 @@ func (s *Settings) validate() error {
 	}
 	for name := range seated {
 		role := s.Roles[name]
-		if len(role.Tools) > 0 {
-			add("roles.%s.tools is derived: name the role in tools.<tool>.for", name)
-		}
-		if role.Harness != "" && role.Command == "" {
-			add("roles.%s.harness is for a command role; a role with models runs in the orchestrator's harness", name)
-		}
-		if role.Command != "" && len(role.Models) > 0 {
-			add("roles.%s has both models and command", name)
-			continue
-		}
 		if role.Command == "" && len(role.Models) == 0 {
 			role.Models = s.Models
 			s.Roles[name] = role
@@ -365,41 +406,20 @@ func (s *Settings) validate() error {
 			delete(s.Roles, name)
 		}
 	}
+	problems = append(problems, fieldProblems(s)...)
 	for name, tool := range s.Tools {
-		if tool.Check == "" {
-			add("tools.%s needs check", name)
-		}
-		if len(tool.For) == 0 {
-			add("tools.%s needs for", name)
-		}
 		for _, who := range tool.For {
 			if !s.validFor(who) {
-				add("tools.%s: for %q is not a role, orchestrator or all", name, who)
+				add("tools.%s.for: %q is not a role, orchestrator or all", name, who)
 			}
 		}
-	}
-	if len(s.Orchestrator.Tools) > 0 {
-		add("orchestrator.tools is derived: name orchestrator in tools.<tool>.for")
-	}
-	for harness, windows := range s.Limits {
-		for window, percent := range windows {
-			if percent <= 0 || percent > 100 {
-				add("limits.%s.%s is a percent of the window, above 0 and at most 100", harness, window)
-			}
-		}
-	}
-	if s.Prices == "" {
-		add("prices names no price list")
-	}
-	if s.Worktree == "" {
-		add("worktree names no working tree: .lgtm/worktrees/{id}, or . for the run's own checkout")
 	}
 	if len(problems) == 0 {
 		s.giveRolesTheirTools()
 		return nil
 	}
 	sort.Strings(problems)
-	return errors.New("settings:\n  " + strings.Join(problems, "\n  "))
+	return problemBlock("settings", problems...)
 }
 
 // TaskWorktree returns the absolute path of the working tree of task id in the run whose directory is main.

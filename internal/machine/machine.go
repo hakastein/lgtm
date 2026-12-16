@@ -530,9 +530,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 				}
 			}
 		default:
-			if name == "briefs" {
-				add("%s: briefs is a reserved step name", at)
-			} else if err := rundir.Segment(name); err != nil {
+			if err := rundir.Step(name); err != nil {
 				add("%s: %v", at, err)
 			}
 			if state.Type != "" {
@@ -552,16 +550,10 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 					add("%s.meta.roles: %s is not in roles", at, role)
 				}
 			}
-			if len(state.Meta.Inputs) > 0 {
-				if len(state.Meta.Roles) == 0 {
-					add("%s.meta.inputs is for a step with roles", at)
-				} else {
-					for _, in := range state.Meta.Inputs {
-						target, ok := ix.all[in]
-						if !ok || target.Final() || len(target.States) > 0 || len(target.Meta.Roles) == 0 {
-							add("%s.meta.inputs: %s is not a step with roles", at, in)
-						}
-					}
+			for _, in := range state.Meta.Inputs {
+				target, ok := ix.all[in]
+				if !ok || target.Final() || len(target.States) > 0 || len(target.Meta.Roles) == 0 {
+					add("%s.meta.inputs: %s is not a step with roles", at, in)
 				}
 			}
 			if len(state.On) == 0 {

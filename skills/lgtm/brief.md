@@ -16,4 +16,5 @@ Helpers: <each of the role's `helpers`: its role, and how to reach it> — hand 
 Off limits: <files and commands>
 
 Do the whole assignment yourself or through your helpers.
-Answer: write it with `<the launch's write>`, its files with `--attach`. First line `DONE` or `CANNOT: <reason>`, the rest as the role file says. Run it in the worktree. Reply in the chat with the first line only. (A helper has no `write`: first line `DONE` or `CANNOT: <reason>`, the rest as its role file says.)
+Answer: write it with `<the launch's write>`, its files with `--attach`. First line `DONE` or `CANNOT: <reason>`, the rest as the role file says. Run it in the worktree when the brief names one, otherwise in the repository. Reply in the chat with the first line only.
+Answer (for helpers, which have no `write`): first line `DONE` or `CANNOT: <reason>`, the rest as the role file says.

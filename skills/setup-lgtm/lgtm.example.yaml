@@ -21,13 +21,13 @@ pipeline:
       initial: design
       states:
         design:
-          meta: {roles: [architect], inputs: [design, design-review, review-triage]}
+          meta: {roles: [architect], inputs: [design, design-review, review-triage, tests, development]}
           on: {DONE: design-review}
         design-review:
           meta: {roles: [security-assessment], inputs: [design]}
           on: {DONE: approval}
         approval:
-          meta: {by: owner}
+          meta: {by: owner, inputs: [design, design-review]}
           on: {APPROVED: prepare, CHANGES_REQUESTED: design, REJECTED: rejected}
         prepare:
           meta: {roles: [preparer]}
@@ -43,10 +43,10 @@ pipeline:
           meta: {roles: [test-writer], inputs: [design, tests, review, review-triage, qa]}
           on: {DONE: development, DESIGN_DOES_NOT_FIT: review-gate}
         development:
-          meta: {roles: [developer], inputs: [design, tests, development, review, review-triage]}
+          meta: {roles: [developer], inputs: [design, tests, development, review, review-triage, qa]}
           on: {DONE: review, DESIGN_DOES_NOT_FIT: review-gate}
         review:
-          meta: {roles: [reviewer-task, reviewer-comments, security-check, architect-check], inputs: [design, tests, development, review]}
+          meta: {roles: [reviewer-task, reviewer-comments, security-check, architect-check], inputs: [design, design-review, tests, development, review, qa]}
           on:
             PASS: reviewed
             NEEDS_FIX: review-triage
@@ -61,7 +61,7 @@ pipeline:
               - review-gate
             REDESIGN: review-gate
         review-gate:
-          meta: {by: owner}
+          meta: {by: owner, inputs: [tests, development, review, review-triage]}
           on:
             PASS: reviewed
             NEEDS_FIX: development
@@ -79,14 +79,14 @@ pipeline:
       meta: {branch: true}
       states:
         qa:
-          meta: {roles: [qa], inputs: [design, tests, development]}
+          meta: {roles: [qa], inputs: [design, tests, development, qa]}
           on:
             PASS: verified
             FAIL:
               - {target: failed, guard: {type: limit, params: {max: 3}}}
               - qa-gate
         qa-gate:
-          meta: {by: owner}
+          meta: {by: owner, inputs: [qa]}
           on: {PASS: verified, NEEDS_FIX: failed, ABANDONED: abandoned}
         verified: {type: final}
         failed: {type: final}
@@ -104,7 +104,7 @@ pipeline:
               - {target: failed, guard: {type: limit, params: {max: 3}}}
               - landing
         landing:
-          meta: {by: owner}
+          meta: {by: owner, inputs: [qa]}
           on: {LANDED: landed, NEEDS_FIX: failed, ABANDONED: abandoned}
         landed: {type: final}
         failed: {type: final}

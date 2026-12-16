@@ -240,7 +240,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step; refuses `PASS` on a commit other than the one the nearest earlier step on the branch verified |
 | `lgtm task list` | prints the step of every task as YAML |
 | `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome, together with its task values and its files under `.lgtm/tasks/<id>/` |
-| `lgtm task write <id> <role> [--model <model>] [--attach <file>]…` | writes a role's answer from stdin to `.lgtm/tasks/<id>/<step>/<round>-<role>[-<model>].md` under the run's main tree, copies any `--attach` files beside it, and prints the answer's path; writes no domain state or call record |
+| `lgtm task write <id> <role> [--model <model>] [--attach <file>]…` | writes a role's answer from stdin to `.lgtm/tasks/<id>/<step>/<round>-<role>[-<model>].md` under the run's main tree, replaces the attachments folder beside it with the `--attach` files (leaving no folder when none are given), and prints the answer's path; writes no domain state or call record |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
 | `lgtm report [--open]` | serves the report on the run (time, tokens, cache, cost and waiting by task, role, model and session) and prints its address until stopped; `--open` also opens it in the browser |
 

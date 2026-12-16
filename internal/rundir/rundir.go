@@ -13,6 +13,12 @@ import (
 	"strings"
 )
 
+const (
+	dirName      = ".lgtm"
+	briefsDir    = "briefs"
+	taskFileName = "task.md"
+)
+
 // Launch is what a brief path in a session's prompt names.
 type Launch struct {
 	Brief string
@@ -22,10 +28,18 @@ type Launch struct {
 	Round int
 }
 
-// Segment refuses a name that is not one path segment, or that contains a character a brief path ends at.
+// Root returns the run directory under main.
+func Root(main string) string {
+	return filepath.Join(main, dirName)
+}
+
+// Segment refuses a name that is not one path segment, begins with '-', or contains a character a brief path ends at.
 func Segment(name string) error {
 	if name == "" {
 		return errors.New("path segment is empty")
+	}
+	if strings.HasPrefix(name, "-") {
+		return fmt.Errorf("%q must not begin with '-'", name)
 	}
 	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) || !filepath.IsLocal(name) {
 		return fmt.Errorf("%q is not one path segment", name)
@@ -36,29 +50,44 @@ func Segment(name string) error {
 	return nil
 }
 
+// Step refuses a step name Segment refuses or a reserved task-directory entry (briefs, task.md).
+func Step(name string) error {
+	if err := Segment(name); err != nil {
+		return err
+	}
+	if name == briefsDir || name == taskFileName {
+		return fmt.Errorf("%s is a reserved step name", name)
+	}
+	return nil
+}
+
 // Brief returns the path of a launch's brief under root.
 func Brief(root, id, step string, round int, role, model string) (string, error) {
-	file, err := launchFile(id, step, round, role, model)
+	stem, err := launchStem(id, step, round, role, model)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "tasks", id, "briefs", step, file), nil
+	return filepath.Join(root, "tasks", id, briefsDir, step, stem+".md"), nil
 }
 
 // Answer returns the path of a launch's answer under root.
 func Answer(root, id, step string, round int, role, model string) (string, error) {
-	file, err := launchFile(id, step, round, role, model)
+	stem, err := launchStem(id, step, round, role, model)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "tasks", id, step, file), nil
+	return filepath.Join(root, "tasks", id, step, stem+".md"), nil
 }
 
-func launchFile(id, step string, round int, role, model string) (string, error) {
-	for _, seg := range []string{id, step, role} {
-		if err := Segment(seg); err != nil {
-			return "", err
-		}
+func launchStem(id, step string, round int, role, model string) (string, error) {
+	if err := Segment(id); err != nil {
+		return "", err
+	}
+	if err := Step(step); err != nil {
+		return "", err
+	}
+	if err := Segment(role); err != nil {
+		return "", err
 	}
 	if model != "" {
 		if err := Segment(model); err != nil {
@@ -69,9 +98,9 @@ func launchFile(id, step string, round int, role, model string) (string, error) 
 		return "", fmt.Errorf("round %d must be at least 1", round)
 	}
 	if model == "" {
-		return fmt.Sprintf("%d-%s.md", round, role), nil
+		return fmt.Sprintf("%d-%s", round, role), nil
 	}
-	return fmt.Sprintf("%d-%s-%s.md", round, role, model), nil
+	return fmt.Sprintf("%d-%s-%s", round, role, model), nil
 }
 
 // TaskFile returns the path of the task file under root.
@@ -79,16 +108,73 @@ func TaskFile(root, id string) (string, error) {
 	if err := Segment(id); err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "tasks", id, "task.md"), nil
+	return filepath.Join(root, "tasks", id, taskFileName), nil
+}
+
+// Write stores a launch's answer and replaces its attachments folder with attachments, returning the answer's path.
+// All paths and attachments are validated and read before anything is written.
+func Write(root, id, step string, round int, role, model string, answer []byte, attachments []string) (string, error) {
+	stem, err := launchStem(id, step, round, role, model)
+	if err != nil {
+		return "", err
+	}
+	type fileData struct {
+		name string
+		data []byte
+	}
+	seen := make(map[string]bool, len(attachments))
+	files := make([]fileData, 0, len(attachments))
+	for _, src := range attachments {
+		if src == "" {
+			return "", errors.New("attachment path is empty")
+		}
+		base := filepath.Base(src)
+		if err := Segment(base); err != nil {
+			return "", fmt.Errorf("attachment %s: %w", src, err)
+		}
+		if seen[base] {
+			return "", fmt.Errorf("duplicate attachment name %q", base)
+		}
+		seen[base] = true
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return "", fmt.Errorf("attachment %s: %w", src, err)
+		}
+		files = append(files, fileData{name: base, data: data})
+	}
+	stepDir := filepath.Join(root, "tasks", id, step)
+	answerPath := filepath.Join(stepDir, stem+".md")
+	attachDir := filepath.Join(stepDir, stem)
+	if err := os.MkdirAll(stepDir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(answerPath, answer, 0o644); err != nil {
+		return "", err
+	}
+	if err := os.RemoveAll(attachDir); err != nil {
+		return "", err
+	}
+	if len(files) > 0 {
+		if err := os.MkdirAll(attachDir, 0o755); err != nil {
+			return "", err
+		}
+		for _, f := range files {
+			if err := os.WriteFile(filepath.Join(attachDir, f.name), f.data, 0o644); err != nil {
+				return "", err
+			}
+		}
+	}
+	return answerPath, nil
 }
 
 // Answers lists the existing answer files of step for task id under root, oldest round first by the numeric round
-// prefix. Attachment folders are skipped; a missing step folder returns an empty list.
+// prefix. Only files named <n>-<name>.md with n >= 1 and a valid segment name are listed; a missing step folder
+// returns an empty list.
 func Answers(root, id, step string) ([]string, error) {
 	if err := Segment(id); err != nil {
 		return nil, err
 	}
-	if err := Segment(step); err != nil {
+	if err := Step(step); err != nil {
 		return nil, err
 	}
 	dir := filepath.Join(root, "tasks", id, step)
@@ -100,9 +186,8 @@ func Answers(root, id, step string) ([]string, error) {
 		return nil, err
 	}
 	type item struct {
-		numbered bool
-		round    int
-		name     string
+		round int
+		name  string
 	}
 	var items []item
 	for _, e := range entries {
@@ -110,21 +195,24 @@ func Answers(root, id, step string) ([]string, error) {
 			continue
 		}
 		name := e.Name()
-		it := item{name: name}
-		if prefix, _, ok := strings.Cut(name, "-"); ok {
-			if n, err := strconv.Atoi(prefix); err == nil {
-				it.numbered, it.round = true, n
-			}
+		stem, ok := strings.CutSuffix(name, ".md")
+		if !ok {
+			continue
 		}
-		items = append(items, it)
+		prefix, rest, ok := strings.Cut(stem, "-")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(prefix)
+		if err != nil || n < 1 || strconv.Itoa(n) != prefix {
+			continue
+		}
+		if err := Segment(rest); err != nil {
+			continue
+		}
+		items = append(items, item{round: n, name: name})
 	}
 	slices.SortFunc(items, func(a, b item) int {
-		if a.numbered != b.numbered {
-			if a.numbered {
-				return -1
-			}
-			return 1
-		}
 		if a.round != b.round {
 			return a.round - b.round
 		}
@@ -143,6 +231,19 @@ func Remove(root, id string) error {
 		return err
 	}
 	return os.RemoveAll(filepath.Join(root, "tasks", id))
+}
+
+// CheckLaunch refuses a launch whose <role>[-<model>] stem does not split back into role and model against roles.
+func CheckLaunch(role, model string, roles []string) error {
+	stem := role
+	if model != "" {
+		stem += "-" + model
+	}
+	gotRole, gotModel := splitRoleModel(stem, roles)
+	if gotRole != role || gotModel != model {
+		return fmt.Errorf("launch name %s reads as another role's", stem)
+	}
+	return nil
 }
 
 var (

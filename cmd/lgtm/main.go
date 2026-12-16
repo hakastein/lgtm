@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,8 +49,8 @@ Typical orchestrator flow:
   5. lgtm task show / task list  inspect one task or all tasks at any time (e.g. after compaction)
 
 Read commands (check, config, limits, pipeline, report, task list, task show) never change run state.
-State-changing commands (run start, task create/advance/delete, config set/unset) require an active run and exit 1 on refusal.
-task write writes a role's answer to the run directory without changing run state; hook records harness events.
+State-changing commands (run start, task create/advance/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
+task write writes a role's answer and attachments to the run directory without changing run state or recording a call; hook records harness events.
 Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -129,10 +128,11 @@ type taskReport struct {
 }
 
 type taskLaunch struct {
-	Role  string `yaml:"role"`
-	Model string `yaml:"model,omitempty"`
-	Brief string `yaml:"brief"`
-	Write string `yaml:"write,omitempty"`
+	Role   string `yaml:"role"`
+	Model  string `yaml:"model,omitempty"`
+	Brief  string `yaml:"brief"`
+	Answer string `yaml:"answer,omitempty"`
+	Write  string `yaml:"write,omitempty"`
 }
 
 type taskFiles struct {
@@ -142,14 +142,14 @@ type taskFiles struct {
 }
 
 func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) (taskFiles, error) {
-	root := filepath.Join(main, ".lgtm")
+	root := rundir.Root(main)
 	taskFile, err := rundir.TaskFile(root, id)
 	if err != nil {
 		return taskFiles{}, err
 	}
 	out := taskFiles{taskFile: taskFile}
 	state, _ := s.Pipeline.State(task.Step)
-	if state.Final() || len(state.Meta.Roles) == 0 {
+	if state.Final() {
 		return out, nil
 	}
 	for _, step := range state.Meta.Inputs {
@@ -163,6 +163,9 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 			}
 			out.inputs[step] = answers
 		}
+	}
+	if len(state.Meta.Roles) == 0 {
+		return out, nil
 	}
 	addLaunch := func(name string, seated bool) error {
 		role := s.Roles[name]
@@ -187,6 +190,9 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 			}
 			entry := taskLaunch{Role: name, Model: model, Brief: brief}
 			if seated {
+				if entry.Answer, err = rundir.Answer(root, id, task.Step, task.Round, name, nameModel); err != nil {
+					return err
+				}
 				if entry.Write, err = writeCommand(id, name, nameModel); err != nil {
 					return err
 				}
@@ -200,17 +206,9 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 			return taskFiles{}, err
 		}
 	}
-	seenHelpers := map[string]bool{}
-	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
-		for _, name := range s.Roles[queue[0]].Helpers {
-			if seenHelpers[name] || slices.Contains(state.Meta.Roles, name) {
-				continue
-			}
-			seenHelpers[name] = true
-			if err := addLaunch(name, false); err != nil {
-				return taskFiles{}, err
-			}
-			queue = append(queue, name)
+	for _, name := range s.StepHelpers(task.Step) {
+		if err := addLaunch(name, false); err != nil {
+			return taskFiles{}, err
 		}
 	}
 	return out, nil
@@ -288,16 +286,10 @@ func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, file
 			view.Roles[name] = withRoleFile(s, r.main, name)
 		}
 	}
-	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
-		for _, name := range s.Roles[queue[0]].Helpers {
-			if _, ok := view.Helpers[name]; ok {
-				continue
-			}
-			if view.Helpers == nil {
-				view.Helpers = map[string]settings.Role{}
-			}
+	if helpers := s.StepHelpers(task.Step); len(helpers) > 0 {
+		view.Helpers = make(map[string]settings.Role, len(helpers))
+		for _, name := range helpers {
 			view.Helpers[name] = withRoleFile(s, r.main, name)
-			queue = append(queue, name)
 		}
 	}
 	orchestrator, _ := usage.Caller()

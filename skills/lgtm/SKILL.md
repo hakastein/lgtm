@@ -30,8 +30,8 @@ Every step `lgtm` prints has one performer:
 - **Roles (`roles` present):** Launch every listed role in parallel.
   - Give each assignment a fresh agent. Where a role is meant for direct interactive discussion with the owner and your harness supports persistent interactive sessions or subthreads, keep one session alive for the run and wake the orchestrator only when the role reports its outcome.
   - A role with several `models` gets one separate run per model; merge their findings (the strictest verdict wins) and include disagreements in the next owner gate.
-  - A role with `command` runs in the task's working tree with its `{...}` substitutions filled (`{brief}` is the launch's `brief`, `{task}` is `task-file` with the tracker's output saved verbatim, `{design}` is the newest answer of `design`, `{worktree}` is `worktree`, `{target}` is the target branch); pipe its output into the launch's `write` command.
-  - Launch roles listed under `helpers` with briefs of their own at each helper's `brief` path in `launches` (a helper has no `write`, because it answers to its role), and tell the parent role in its brief how to reach them.
+  - A role with `command` runs in the task's working tree with its `{...}` placeholders filled as [SETTINGS.md](../setup-lgtm/SETTINGS.md) defines them.
+  - Launch roles listed under `helpers` with briefs of their own at each helper's `brief` path in `launches` (a helper has no `answer` or `write`, because it answers to its role), and tell the parent role in its brief how to reach them.
   - When `lgtm` prints a step-level `file`, pass it to every role of the step alongside its role file.
 - **Owner (`by: owner`):** Bring the decision to the owner; the step's `events` are the possible outcomes. When `lgtm` prints `ran-out`, a loop limit ran out on the way to this step — include the history across rounds so the owner can decide. A decision the owner already gave in the interview, such as who merges, is the decision of that step.
 - **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions. The step's `file`, when `lgtm` prints one, is its instruction.
@@ -39,7 +39,7 @@ Every step `lgtm` prints has one performer:
 
 ### Answers and loops
 
-- Each seated role writes its answer with its `write` command from `launches` and replies with the first line only; read the role's answer file. Role files define each role's answer format and verdicts; map the merged verdict to the matching event of the current step and advance the task through `lgtm`.
+- Each seated role writes its answer with its `write` command from `launches` and replies with the first line only; read the launch's `answer`. Role files define each role's answer format and verdicts; map the merged verdict to the matching event of the current step and advance the task through `lgtm`.
 - On a step that edits the task branch, verify the branch has new commits (or the answer explains why none were needed) before accepting `DONE`.
 - Pass `inputs` as `lgtm task show` prints them into the next brief so roles see the answers of this and earlier rounds, oldest first.
 - Findings that contradict an earlier approved artifact escalate through the workflow's escalation event or to the owner rather than being patched around.
@@ -61,12 +61,11 @@ Every step `lgtm` prints has one performer:
 
 ## Run directory
 
-`.lgtm/` lives in the run directory `lgtm` prints, kept out of git. Every path of a task comes from `lgtm task show` (and `task create` / `task advance`) through `task-file`, `inputs` and `launches` (`role`, `model`, `brief`, `write`); never invent a task path. Briefs carry absolute paths, and a role's prompt must name its brief by that path so `lgtm` attributes the session to the task and role.
+`.lgtm/` lives in the run directory `lgtm` prints, kept out of git. Every path comes from `task show`: `task-file`, `inputs`, and `launches` (`brief`, `answer`, `write`); an answer's attachments are the folder of the same name beside it. Briefs carry absolute paths, and a role's prompt must name its brief by that path so `lgtm` attributes the session to the task and role.
 
-| Path | Written by |
+| Path | Holds / written by |
 |---|---|
 | `interview.md`, `doctrine.md`, `audit.md` | run-wide records, at the top (`interview.md` holds interview answers, owner gate decisions, and deferred findings) |
-| `worktrees/<ID>/` | default working tree (location set by `worktree`) |
 | `tasks/<ID>/<step>/<round>-<role>[-<model>].md` | the role, via `lgtm task write` |
 | `tasks/<ID>/<step>/<round>-<role>[-<model>]/` | attachments, via `lgtm task write --attach` |
 | `tasks/<ID>/briefs/<step>/<round>-<role>[-<model>].md` | the orchestrator, at the launch's `brief` |
@@ -91,7 +90,7 @@ Write the answers to `interview.md`. Apply run or task **Settings** overrides vi
 
 ## Brief
 
-Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). For a command role, run it in the task's working tree and pipe what it prints into the launch's `write` command.
+Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). For a command role, run it in the task's working tree; after it ends, pipe what it printed into its `write` only when its `answer` does not exist (a command that follows the brief writes the answer itself).
 
 ## Owner gates
 
@@ -108,7 +107,7 @@ Every gate message carries everything the owner needs to decide from that messag
   Recommendation: <the option and why>
   ```
 
-- **Acceptance** — for the interview's **Acceptance** tasks: attach the last QA answer and its attachments, plus a way for the owner to inspect the result directly.
+- **Acceptance** — for the interview's **Acceptance** tasks: take the newest QA answer from the gate's `inputs` and its folder beside it, plus a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
 Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).

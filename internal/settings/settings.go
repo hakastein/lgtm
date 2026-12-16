@@ -365,7 +365,8 @@ func (s *Settings) validate() error {
 			}
 		}
 	}
-	for name := range seated {
+	allRoles := slices.Sorted(maps.Keys(seated))
+	for _, name := range allRoles {
 		if err := rundir.Segment(name); err != nil {
 			add("roles.%s: %v", name, err)
 		}
@@ -386,12 +387,26 @@ func (s *Settings) validate() error {
 		}
 		if role.Command == "" && len(role.Models) == 0 {
 			add("roles.%s needs models or command, or a top-level models", name)
+			continue
 		}
-		if len(role.Models) >= 2 {
-			for _, model := range role.Models {
-				if err := rundir.Segment(model); err != nil {
+		models := role.Models
+		if len(models) == 0 {
+			models = []string{""}
+		}
+		for _, model := range models {
+			nameModel, err := role.NameModel(model)
+			if err != nil {
+				add("roles.%s.models: %v", name, err)
+				continue
+			}
+			if nameModel != "" {
+				if err := rundir.Segment(nameModel); err != nil {
 					add("roles.%s.models: %v", name, err)
+					continue
 				}
+			}
+			if err := rundir.CheckLaunch(name, nameModel, allRoles); err != nil {
+				add("roles.%s: %v", name, err)
 			}
 		}
 	}
@@ -435,6 +450,32 @@ func (s *Settings) validate() error {
 	}
 	sort.Strings(problems)
 	return errors.New("settings:\n  " + strings.Join(problems, "\n  "))
+}
+
+// StepHelpers returns the helpers of step's roles, transitively in breadth-first order, each once, leaving out roles
+// seated at step.
+func (s *Settings) StepHelpers(step string) []string {
+	state, ok := s.Pipeline.State(step)
+	if !ok || state.Final() || len(state.States) > 0 || len(state.Meta.Roles) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(state.Meta.Roles))
+	for _, name := range state.Meta.Roles {
+		seen[name] = true
+	}
+	var helpers []string
+	queue := slices.Clone(state.Meta.Roles)
+	for i := 0; i < len(queue); i++ {
+		for _, name := range s.Roles[queue[i]].Helpers {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			helpers = append(helpers, name)
+			queue = append(queue, name)
+		}
+	}
+	return helpers
 }
 
 // Seat checks that role is seated at step and returns the model segment for its file name through NameModel.

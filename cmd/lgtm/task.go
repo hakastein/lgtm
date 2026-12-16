@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -36,7 +33,7 @@ func taskCreateCmd() *cobra.Command {
 		Use:   "create <id> [--set key=value]... [-f file]...",
 		Short: "Create a task at the workflow's initial step and print its step as YAML",
 		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles, events, branch, worktree, task-file, inputs and launches as YAML.\n" +
-			"Refuses an existing ID, an ID that is not one path segment, or invalid overrides.\n" +
+			"Refuses an existing ID, an empty ID, an ID that is not one path segment or begins with '-', or invalid overrides.\n" +
 			"An initial step on the task's branch is refused outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing, of another repository or on another branch.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -93,7 +90,10 @@ func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
 		Short: "Print a task's current step, roles, events, loops, limits, branch, worktree, task-file, inputs, launches and history as YAML",
-		Args:  cobra.ExactArgs(1),
+		Long: "Print task <id> at its current step as YAML: step, round, roles, events, loops, limits, branch, worktree, task-file, inputs, launches and history.\n" +
+			"A step with roles prints task-file, inputs and launches (each seated launch has brief, answer and write; a helper has neither answer nor write).\n" +
+			"An owner or orchestrator step prints task-file and inputs; a final step prints task-file alone. inputs is omitted when no listed step has answers.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			db, err := openCache()
@@ -213,6 +213,7 @@ func taskDeleteCmd() *cobra.Command {
 		Use:   "delete <id>",
 		Short: "Delete an untouched task (still at its initial step), its task values and its task folder",
 		Long: "Delete task <id>, its task values and its folder .lgtm/tasks/<id>/ when it has not left the step it was created at.\n" +
+			"Removes the task's folder before the database rows commit; if the folder cannot be removed, nothing is deleted.\n" +
 			"A task with history ends through the events of its workflow. It loads no settings, so a task whose values no longer load can still be deleted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -236,7 +237,7 @@ func taskDeleteCmd() *cobra.Command {
 				if err := tx.DeleteTask(id); err != nil {
 					return err
 				}
-				return rundir.Remove(filepath.Join(w.main, ".lgtm"), id)
+				return rundir.Remove(rundir.Root(w.main), id)
 			})
 		},
 	}
@@ -249,7 +250,7 @@ func taskWriteCmd() *cobra.Command {
 		Use:   "write <id> <role> [--model <model>] [--attach <file>]...",
 		Short: "Write a role's answer from stdin to the run directory",
 		Long: "Write a role's answer from stdin to .lgtm/tasks/<id>/<step>/<round>-<role>[-<model>].md under the run's main tree and print its path.\n" +
-			"It overwrites the answer within the current round and copies each --attach file into the folder beside the answer.\n" +
+			"It overwrites the answer within the current round and replaces the attachments folder beside the answer with the --attach files (leaving no folder when none are given).\n" +
 			"It loads settings from the run's main tree and writes no domain state or call record.\n" +
 			"Before writing anything, it refuses an unknown task, a role not seated at the current step, a missing or invalid --model, empty stdin, unreadable or invalid attachments, or duplicate attachment names.",
 		Args: cobra.ExactArgs(2),
@@ -274,34 +275,6 @@ func taskWriteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			answerPath, err := rundir.Answer(filepath.Join(r.main, ".lgtm"), id, r.task.Step, r.task.Round, role, nameModel)
-			if err != nil {
-				return err
-			}
-			type attachment struct {
-				name string
-				data []byte
-			}
-			seen := map[string]bool{}
-			attachments := make([]attachment, 0, len(attach))
-			for _, src := range attach {
-				if src == "" {
-					return errors.New("attachment path is empty")
-				}
-				base := filepath.Base(src)
-				if err := rundir.Segment(base); err != nil {
-					return fmt.Errorf("attachment %s: %w", src, err)
-				}
-				if seen[base] {
-					return fmt.Errorf("duplicate attachment name %q", base)
-				}
-				seen[base] = true
-				data, err := os.ReadFile(src)
-				if err != nil {
-					return fmt.Errorf("attachment %s: %w", src, err)
-				}
-				attachments = append(attachments, attachment{name: base, data: data})
-			}
 			body, err := io.ReadAll(cmd.InOrStdin())
 			if err != nil {
 				return err
@@ -309,28 +282,15 @@ func taskWriteCmd() *cobra.Command {
 			if len(bytes.TrimSpace(body)) == 0 {
 				return errors.New("answer on stdin is empty")
 			}
-			if err := os.MkdirAll(filepath.Dir(answerPath), 0o755); err != nil {
+			answerPath, err := rundir.Write(rundir.Root(r.main), id, r.task.Step, r.task.Round, role, nameModel, body, attach)
+			if err != nil {
 				return err
-			}
-			if err := os.WriteFile(answerPath, body, 0o644); err != nil {
-				return err
-			}
-			if len(attachments) > 0 {
-				attachDir := strings.TrimSuffix(answerPath, ".md")
-				if err := os.MkdirAll(attachDir, 0o755); err != nil {
-					return err
-				}
-				for _, a := range attachments {
-					if err := os.WriteFile(filepath.Join(attachDir, a.name), a.data, 0o644); err != nil {
-						return err
-					}
-				}
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), answerPath)
 			return err
 		},
 	}
 	c.Flags().StringVar(&model, "model", "", "the role's model (required when the role lists two or more models)")
-	c.Flags().StringArrayVar(&attach, "attach", nil, "file to copy into the attachment folder beside the answer; repeat for more")
+	c.Flags().StringArrayVar(&attach, "attach", nil, "file to copy into the attachments folder beside the answer; repeat for more")
 	return c
 }

@@ -50,7 +50,7 @@ Typical orchestrator flow:
 
 Read commands (check, config, limits, pipeline, report, task list, task show) never change run state.
 State-changing commands (run start, task create/advance/delete, config set/unset) require an active run and exit 1 on refusal.
-Run "lgtm <command> --help" for flags and output fields.`,
+Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

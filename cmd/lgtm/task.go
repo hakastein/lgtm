@@ -17,24 +17,8 @@ func taskCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "task",
 		Short: "Create, inspect, list, advance, or delete tasks in the run",
-		Long: `Create, inspect, list, advance, or delete tasks in the run.
-
-task create, task show, and task advance print a YAML step report with:
-  task          task ID
-  step          current step name in the workflow
-  round         visit count for this step (omitted at final steps)
-  by            performer when the step has no roles (owner or orchestrator)
-  file          resolved path to step-specific instructions (meta.file), when set
-  events        events accepted by lgtm task advance from this step (omitted at final steps)
-  ran-out       limited transitions exhausted on the way to this step
-  loops         limited transitions taken so far against their limits
-  orchestrator  orchestrator skills and resolved soul path
-  roles         roles to launch at this step (resolved file, assignment, models, command, harness, skills, tools, helpers)
-  helpers       helper roles referenced by this step's roles (recursively)
-  limits        current subscription window readings
-  held          roles or helpers paused because their harness hit a subscription limit`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	c.AddCommand(taskCreateCmd(), taskShowCmd(), taskListCmd(), taskAdvanceCmd(), taskDeleteCmd())
 	return c
@@ -44,8 +28,8 @@ func taskCreateCmd() *cobra.Command {
 	var v values
 	c := &cobra.Command{
 		Use:   "create <id> [--set key=value]... [-f file]...",
-		Short: "Create a task at the workflow's initial step and print its step report",
-		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its YAML step report (see lgtm task --help for fields).\n" +
+		Short: "Create a task at the workflow's initial step and print its step as YAML",
+		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles and events as YAML.\n" +
 			"Refuses an existing ID, invalid overrides, or entering a branch step outside a git repository.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,8 +81,7 @@ func taskCreateCmd() *cobra.Command {
 func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Print a task's current step, roles, helpers, events, loops and limits as YAML",
-		Long:  "Print the YAML step report for task <id>: step, round, by, file, events, ran-out, loops, orchestrator, roles, helpers, limits and held (see lgtm task --help for field details).",
+		Short: "Print a task's current step, roles, events, loops and limits as YAML",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -130,7 +113,6 @@ func taskListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "Print the step and round of every task in the run as YAML",
-		Long:  "Print every task in the run as a YAML list of {task, step, round} sorted by ID (round omitted at final steps; [] when empty or no run).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
@@ -163,8 +145,8 @@ func taskAdvanceCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "advance <id> <event>",
 		Short: "Advance a task by an event and print the step it enters",
-		Long: "Advance task <id> by <event> (one of the current step's events) and print the entered step as a YAML step report (see lgtm task --help for fields).\n" +
-			"Enforces loop limits (routing to the fallback step and printing ran-out when exhausted), requires git for branch steps, verifies the branch commit has not changed since PASS on LANDED, and ingests session usage.",
+		Long: "Advance task <id> by <event> (one of the current step's events) and print the entered step as YAML.\n" +
+			"Enforces loop limits, requires git for branch steps, verifies the branch commit has not changed since PASS on LANDED, and ingests session usage.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, event := args[0], args[1]

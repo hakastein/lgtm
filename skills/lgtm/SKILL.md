@@ -14,7 +14,7 @@ Your voice and wording with the owner live in the `soul` file `lgtm` prints: rea
 
 `lgtm` is the state-machine engine: it holds the merged settings, the active workflow (steps, roles, events, loops and limits), every task's state, and subscription limits outside your context.
 
-Start every run by calling `lgtm --help`, and call `lgtm <command> --help` for each command group you use — every command, flag and output field is documented there.
+Start every run by calling `lgtm --help`, and call `lgtm <command> --help` for each command group you use — every command and flag is documented there.
 
 - Start the run and pass preflight checks before taking up tasks. A failed check stops the run: hand the owner the output and tell them to invoke the `setup-lgtm` skill.
 - Follow the workflow `lgtm` prints for each task: execute the step it prints and no other, using only the events it lists.

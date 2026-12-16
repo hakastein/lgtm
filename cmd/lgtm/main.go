@@ -319,12 +319,9 @@ func (r *run) worktree(id string) (string, error) {
 		if r.task == nil {
 			pin = "lgtm task create " + id + " --set branch=<name>"
 		}
-		return "", fmt.Errorf("task %s has no branch: create it with its working tree at %s and pin it with %s", id, dir, pin)
+		return "", fmt.Errorf("the task has no branch: create it with its working tree at %s and pin it with %s", dir, pin)
 	}
-	if err := repo.CheckWorktree(dir, r.settings.Branch); err != nil {
-		return "", fmt.Errorf("task %s: %w", id, err)
-	}
-	return dir, nil
+	return dir, repo.CheckWorktree(dir, r.settings.Branch)
 }
 
 // head reads the commit of the task's working tree for Advance; nil outside git.
@@ -348,8 +345,10 @@ func (r *run) needWorktree(id string, task *pipeline.Task) error {
 	if !r.git {
 		return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
 	}
-	_, err := r.worktree(id)
-	return err
+	if _, err := r.worktree(id); err != nil {
+		return fmt.Errorf("task %s cannot enter %s: %w", id, task.Step, err)
+	}
+	return nil
 }
 
 func (w *change) apply(command, task string, do func(*store.Tx) error) error {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,20 @@ import (
 
 	"github.com/hakastein/lgtm/internal/settings"
 )
+
+const minimalWorkflow = `models: [m]
+roles:
+  worker: {file: worker.md}
+pipeline:
+  initial: work
+  states:
+    work: {meta: {roles: [worker]}, on: {DONE: done}}
+    done: {type: final}
+`
+
+const minimalSettings = minimalWorkflow + "worktree: .wt/{id}\nprices: prices.json\n"
+
+const noPipelineErr = "no pipeline in the settings; invoke the setup-lgtm skill to write one"
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
@@ -23,9 +38,22 @@ func dirs(t *testing.T) (configDir, repo string) {
 	return t.TempDir(), t.TempDir()
 }
 
-func TestLoadGivesDefaultRolesTheTopLevelModels(t *testing.T) {
+func TestLoadGivesRolesWithoutModelsTheTopLevelModels(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\n")
+	write(t, filepath.Join(repo, settings.FileName), `
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  worker: {file: worker.md}
+  checker: {file: checker.md}
+pipeline:
+  initial: work
+  states:
+    work: {meta: {roles: [worker]}, on: {DONE: check}}
+    check: {meta: {roles: [checker]}, on: {PASS: done}}
+    done: {type: final}
+`)
 
 	s, err := settings.Load(configDir, repo)
 
@@ -38,7 +66,15 @@ func TestLoadGivesDefaultRolesTheTopLevelModels(t *testing.T) {
 
 func TestLoadSeatsOnlyThePipelinesRoles(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\n")
+	write(t, filepath.Join(configDir, "lgtm", settings.FileName), `
+models: [sonnet high]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  architect: {file: architect.md}
+  lead: {file: lead.md}
+  security-assessment: {file: security.md}
+`)
 	write(t, filepath.Join(repo, settings.FileName), `
 roles:
   security-check: {models: [opus high, sonnet high]}
@@ -48,7 +84,7 @@ pipeline:
   initial: review
   states:
     review:
-      meta: {roles: [reviewer-task, reviewer-comments, security-check]}
+      meta: {roles: [architect, reviewer-task, reviewer-comments, security-check]}
       on: {PASS: done}
     done: {type: final}
 tools:
@@ -65,16 +101,15 @@ tools:
 	assert.Empty(t, s.Roles["reviewer-task"].Models)
 	assert.Equal(t, []string{"sonnet high"}, s.Roles["reviewer-comments"].Models)
 	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["roles.reviewer-task.command"])
-	assert.NotContains(t, s.Sources, "roles.architect.file", "defaults are no source")
+	assert.Equal(t, filepath.Join(configDir, "lgtm", settings.FileName), s.Sources["roles.architect.file"])
 }
 
 func TestTheLocalFileChangesAndRemovesRepositoryEntries(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings+`
 tools:
-  teamtool: {for: [developer], check: "false"}
-  linter: {for: [developer], check: lint --version}
+  teamtool: {for: [worker], check: "false"}
+  linter: {for: [worker], check: lint --version}
 `)
 	write(t, filepath.Join(repo, settings.LocalFileName), `
 tools:
@@ -87,7 +122,7 @@ tools:
 	require.NoError(t, err)
 	assert.NotContains(t, s.Tools, "teamtool")
 	assert.Equal(t, "mylint --version", s.Tools["linter"].Check)
-	assert.Equal(t, []string{"developer"}, s.Tools["linter"].For)
+	assert.Equal(t, []string{"worker"}, s.Tools["linter"].For)
 	assert.Equal(t, filepath.Join(repo, settings.LocalFileName), s.Sources["tools.linter.check"])
 	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["tools.linter.for"])
 }
@@ -95,10 +130,13 @@ tools:
 func TestLoadRejectsInvalidSettings(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
+worktree: .wt/{id}
+prices: prices.json
 roles:
   architect: {models: [opus high], command: "both"}
   developer: {helpers: [ghost], harness: codex}
   lead: {}
+  qa: {models: [m]}
 pipeline:
   initial: development
   states:
@@ -130,7 +168,7 @@ tools:
 
 func TestLoadRejectsUnknownKeys(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [a]\ntrackr: {}\n")
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings+"trackr: {}\n")
 
 	_, err := settings.Load(configDir, repo)
 
@@ -145,26 +183,124 @@ func TestLoadWithoutFilesNamesThePaths(t *testing.T) {
 	assert.ErrorContains(t, err, settings.LocalFileName)
 }
 
+func TestLoadRefusesSettingsWithoutAPipeline(t *testing.T) {
+	for name, doc := range map[string]string{
+		"omitted with models only": "models: [m]\n",
+		"omitted with tools":       "models: [m]\ntools: {t: {for: [worker], check: \"true\"}}\n",
+		"null":                     "models: [m]\nworktree: .wt/{id}\nprices: prices.json\npipeline: null\n",
+		"empty":                    "models: [m]\nworktree: .wt/{id}\nprices: prices.json\npipeline: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), doc)
+
+			_, err := settings.Load(configDir, repo)
+
+			assert.EqualError(t, err, noPipelineErr)
+		})
+	}
+}
+
+func TestANullPipelineInALaterLayerHidesTheOneBelow(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings)
+	write(t, filepath.Join(repo, settings.LocalFileName), "pipeline: null\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.EqualError(t, err, noPipelineErr)
+}
+
+func TestAPipelineWithInitialAndNoStatesIsReportedByMachineValidation(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nworktree: .wt/{id}\nprices: prices.json\npipeline: {initial: work}\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "pipeline.states is empty")
+	assert.NotContains(t, err.Error(), "setup-lgtm")
+}
+
+func TestAnOmittedWorktreeIsRefused(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), minimalWorkflow+"prices: prices.json\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.ErrorContains(t, err, "worktree")
+}
+
+func TestAnOmittedPricesIsRefused(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), minimalWorkflow+"worktree: .wt/{id}\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.ErrorContains(t, err, "prices")
+}
+
+func TestTheReferenceWorkflowLoadsAndEveryFileItNamesExists(t *testing.T) {
+	reference, err := os.ReadFile(filepath.Join("..", "..", settings.FileName))
+	require.NoError(t, err)
+	skills, err := filepath.Abs(filepath.Join("..", "..", "skills"))
+	require.NoError(t, err)
+
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), string(reference))
+	write(t, filepath.Join(configDir, "lgtm", settings.FileName),
+		"models: [m]\nskill-dirs: ["+strconv.Quote(skills)+"]\n")
+
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	require.NotEmpty(t, s.Roles)
+	for name, role := range s.Roles {
+		if role.File != "" {
+			_, ok := s.File(repo, role.File)
+			assert.True(t, ok, "role %s file %s", name, role.File)
+		}
+	}
+	for _, step := range s.Pipeline.Order() {
+		state, ok := s.Pipeline.State(step)
+		require.True(t, ok, step)
+		if state.Meta.File != "" {
+			_, found := s.File(repo, state.Meta.File)
+			assert.True(t, found, "step %s file %s", step, state.Meta.File)
+		}
+	}
+	_, ok := s.File(repo, s.Orchestrator.Soul)
+	assert.True(t, ok, "soul %s", s.Orchestrator.Soul)
+}
+
 func TestLoadGivesRolesTheToolsMeantForThem(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
+worktree: .wt/{id}
+prices: prices.json
 orchestrator: {skills: [mine]}
 roles:
-  reviewer-task: {command: "review {brief}"}
+  worker: {file: worker.md}
+  checker: {file: checker.md}
+  cmd-check: {command: "review {brief}"}
+pipeline:
+  initial: work
+  states:
+    work: {meta: {roles: [worker, checker, cmd-check]}, on: {DONE: done}}
+    done: {type: final}
 tools:
   reader: {for: [all], skill: reading, check: "true"}
-  runner: {for: [qa], check: "true"}
+  runner: {for: [checker], check: "true"}
 `)
 
 	s, err := settings.Load(configDir, repo)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"reader", "runner"}, s.Roles["qa"].Tools)
-	assert.Equal(t, []string{"reading"}, s.Roles["qa"].Skills)
-	assert.Equal(t, []string{"reader"}, s.Roles["developer"].Tools)
-	assert.Empty(t, s.Roles["reviewer-task"].Tools)
-	assert.Empty(t, s.Roles["reviewer-task"].Skills)
+	assert.Equal(t, []string{"reader", "runner"}, s.Roles["checker"].Tools)
+	assert.Equal(t, []string{"reading"}, s.Roles["checker"].Skills)
+	assert.Equal(t, []string{"reader"}, s.Roles["worker"].Tools)
+	assert.Empty(t, s.Roles["cmd-check"].Tools)
+	assert.Empty(t, s.Roles["cmd-check"].Skills)
 	assert.Equal(t, []string{"reader"}, s.Orchestrator.Tools)
 	assert.Equal(t, []string{"mine", "reading"}, s.Orchestrator.Skills)
 }
@@ -173,25 +309,38 @@ func TestLoadKeepsTheHelpersOfSeatedRoles(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   developer: {helpers: [writer, runner]}
+  writer: {file: docs/writer.md}
   runner: {file: docs/runner.md, models: [haiku], helpers: [summarizer]}
   summarizer: {file: docs/summarizer.md}
   unused: {file: docs/unused.md}
 pipeline:
+  initial: development
   states:
-    development: {meta: {roles: [developer, developer-second]}}
+    development: {meta: {roles: [developer, developer-second]}, on: {DONE: done}}
+    done: {type: final}
 `)
 	_, err := settings.Load(configDir, repo)
 	assert.ErrorContains(t, err, "pipeline.states.development.meta.roles: developer-second is not in roles")
 
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [sonnet high]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   developer: {helpers: [writer, runner]}
+  writer: {file: docs/writer.md}
   runner: {file: docs/runner.md, models: [haiku], helpers: [summarizer]}
   summarizer: {file: docs/summarizer.md}
   unused: {file: docs/unused.md}
+pipeline:
+  initial: development
+  states:
+    development: {meta: {roles: [developer]}, on: {DONE: done}}
+    done: {type: final}
 `)
 	s, err := settings.Load(configDir, repo)
 
@@ -204,14 +353,27 @@ roles:
 
 func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(configDir, "lgtm", settings.FileName), "models: [sonnet high]\nlimits: {claude: {seven_day: 95}}\n")
+	write(t, filepath.Join(configDir, "lgtm", settings.FileName), `
+models: [sonnet high]
+worktree: .wt/{id}
+prices: prices.json
+limits: {claude: {seven_day: 95}}
+roles:
+  architect: {file: a.md}
+  lead: {file: l.md}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [lead]}, on: {DONE: done}}
+    done: {type: final}
+`)
 
 	s, err := settings.Load(configDir, repo,
 		settings.Layer{Source: "run", Doc: []byte(`{"pipeline": {"initial": "design", "states": {"design": {"meta": {"roles": ["architect"]}, "on": {"DONE": "done"}}, "done": {"type": "final"}}}, "limits": {"claude": {"five_hour": 90}}}`)},
 		settings.Layer{Source: "task T-1", Doc: []byte("roles: {architect: {models: [opus high]}}\nlimits: {claude: {seven_day: 80}}\n")})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"design", "done"}, s.Pipeline.Order(), "the run's pipeline replaces the built-in one whole")
+	assert.Equal(t, []string{"design", "done"}, s.Pipeline.Order(), "the run's pipeline replaces the files' pipeline whole")
 	assert.Equal(t, "run", s.Sources["pipeline.initial"])
 	assert.NotContains(t, s.Roles, "lead")
 	assert.Equal(t, []string{"opus high"}, s.Roles["architect"].Models)
@@ -221,12 +383,12 @@ func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 }
 
 func TestTheBranchIsEmptyUntilALayerNamesIt(t *testing.T) {
-	assert.Empty(t, loadWorktree(t, "").Branch)
+	assert.Empty(t, loadWorktree(t, "worktree: .wt/{id}\n").Branch)
 }
 
 func TestTheTasksBranchGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nbranch: main\n")
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings+"branch: main\n")
 	run := settings.Layer{Source: "run", Doc: []byte("branch: release\n")}
 	task := settings.Layer{Source: "task T-1", Doc: []byte("branch: 24-release-fix\n")}
 
@@ -245,7 +407,7 @@ func TestTheTasksBranchGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
 
 func TestSourcesAreDerived(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\nsources: {models: elsewhere}\n")
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings+"sources: {models: elsewhere}\n")
 
 	_, err := settings.Load(configDir, repo)
 
@@ -361,6 +523,11 @@ func TestTheRepositorysPipelineReplacesThePersonalOneWhole(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(configDir, "lgtm", settings.FileName), `
 models: [sonnet high]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  architect: {file: a.md}
+  developer: {file: d.md}
 pipeline:
   initial: design
   states:
@@ -414,7 +581,18 @@ func TestLayersGiveTheRunsDocumentBeforeTheTasksAndLeaveOutAMissingOne(t *testin
 
 func TestLayersLoadTheTasksValuesOverTheRunsOverTheFiles(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [file]\n")
+	write(t, filepath.Join(repo, settings.FileName), `
+models: [file]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  worker: {file: worker.md}
+pipeline:
+  initial: work
+  states:
+    work: {meta: {roles: [worker]}, on: {DONE: done}}
+    done: {type: final}
+`)
 	v := settings.StoredValues{Run: []byte(`{"models": ["run"], "limits": {"claude": {"five_hour": 90}}}`),
 		Tasks: map[string][]byte{"T-1": []byte(`{"models": ["task"]}`)}}
 
@@ -431,7 +609,7 @@ func TestLayersLoadTheTasksValuesOverTheRunsOverTheFiles(t *testing.T) {
 func TestRemovingTheRunsValuesIsRefusedWhenTheFilesAloneDoNotLoad(t *testing.T) {
 	// The files alone name no price list: the run's values supply it, and so does every task without values of its own
 	// (what such a task loads is the run's scope).
-	load := loadWith(t, "models: [m]\nprices: \"\"\n")
+	load := loadWith(t, minimalWorkflow+"worktree: .wt/{id}\nprices: \"\"\n")
 	v := settings.StoredValues{Run: []byte(`{"prices": "p.json"}`)}
 
 	err := v.CheckChange("", nil, load)
@@ -442,7 +620,7 @@ func TestRemovingTheRunsValuesIsRefusedWhenTheFilesAloneDoNotLoad(t *testing.T) 
 }
 
 func TestAChangeOfTheRunIsAcceptedWhenTheRunAndItsTasksStillLoad(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	v := settings.StoredValues{Run: []byte(runTool), Tasks: map[string][]byte{"T-1": []byte(taskTool)}}
 
 	assert.NoError(t, v.CheckChange("", []byte(`{"tools": {"t": {"check": "true", "for": ["all"]}}, "models": ["x"]}`), load))
@@ -450,7 +628,7 @@ func TestAChangeOfTheRunIsAcceptedWhenTheRunAndItsTasksStillLoad(t *testing.T) {
 }
 
 func TestAChangeOfTheRunIsRefusedWhenATaskWithValuesWouldStopLoadingAndNamesTheFirstByID(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	v := settings.StoredValues{Run: []byte(runTool), Tasks: map[string][]byte{"T-5": []byte(taskTool)}}
 
 	err := v.CheckChange("", nil, load)
@@ -469,7 +647,7 @@ func TestAChangeOfTheRunIsRefusedWhenATaskWithValuesWouldStopLoadingAndNamesTheF
 }
 
 func TestAChangeOfATaskIsRefusedWhenItBreaksTheTaskAndAcceptedWhenItRemovesItsValues(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	v := settings.StoredValues{Run: []byte(runTool), Tasks: map[string][]byte{"T-1": []byte(taskTool), "T-2": []byte(taskTool)}}
 
 	err := v.CheckChange("T-1", []byte(`{"tools": {"t": {"for": ["nobody"]}}}`), load)
@@ -481,7 +659,7 @@ func TestAChangeOfATaskIsRefusedWhenItBreaksTheTaskAndAcceptedWhenItRemovesItsVa
 }
 
 func TestAChangeOfATaskLeavesTheRunAndTheOtherTasksAlone(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	// The run's values lack `for`, so the run and T-2 do not load; T-1 supplies it.
 	v := settings.StoredValues{Run: []byte(`{"tools": {"t": {"check": "true"}}}`),
 		Tasks: map[string][]byte{"T-1": []byte(`{"tools": {"t": {"for": ["all"]}}}`), "T-2": []byte(`{"models": ["x"]}`)}}
@@ -490,7 +668,7 @@ func TestAChangeOfATaskLeavesTheRunAndTheOtherTasksAlone(t *testing.T) {
 }
 
 func TestARunThatDoesNotLoadCanBeRepairedAndBlocksNothing(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	// The run's values name a tool without `for`.
 	v := settings.StoredValues{Run: []byte(`{"tools": {"t": {"check": "true"}}}`)}
 
@@ -501,7 +679,7 @@ func TestARunThatDoesNotLoadCanBeRepairedAndBlocksNothing(t *testing.T) {
 }
 
 func TestARunThatDoesNotLoadStillRefusesAChangeThatBreaksATaskThatLoaded(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	// The run's values lack `for` and do not load alone; T-1 supplies it and loads.
 	v := settings.StoredValues{Run: []byte(`{"tools": {"t": {"check": "true"}}}`),
 		Tasks: map[string][]byte{"T-1": []byte(`{"tools": {"t": {"for": ["all"]}}}`)}}
@@ -515,7 +693,7 @@ func TestARunThatDoesNotLoadStillRefusesAChangeThatBreaksATaskThatLoaded(t *test
 }
 
 func TestATaskThatDoesNotLoadBlocksNoChangeAndCanBeRepaired(t *testing.T) {
-	load := loadWith(t, "models: [m]\n")
+	load := loadWith(t, minimalSettings)
 	// T-1 names a tool with no `for`, and the run has none to give.
 	v := settings.StoredValues{Run: []byte(`{"models": ["a"]}`), Tasks: map[string][]byte{"T-1": []byte(`{"tools": {"t": {"check": "true"}}}`)}}
 
@@ -528,7 +706,7 @@ func TestATaskThatDoesNotLoadBlocksNoChangeAndCanBeRepaired(t *testing.T) {
 
 func TestAChangeIsRefusedForAProblemOnlyTheCallersLoadFinds(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n")
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings)
 	known := map[string]bool{"claude": true}
 	load := func(layers ...settings.Layer) error {
 		s, err := settings.Load(configDir, repo, layers...)
@@ -555,25 +733,10 @@ func TestAChangeIsRefusedForAProblemOnlyTheCallersLoadFinds(t *testing.T) {
 func loadWorktree(t *testing.T, document string) *settings.Settings {
 	t.Helper()
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n"+document)
+	write(t, filepath.Join(repo, settings.FileName), minimalWorkflow+"prices: prices.json\n"+document)
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 	return s
-}
-
-func TestTheWorktreeOfATaskWithoutTheKeyIsItsOwnDirectoryUnderTheRun(t *testing.T) {
-	main := t.TempDir()
-	s := loadWorktree(t, "")
-
-	first, second := s.TaskWorktree(main, "T-1"), s.TaskWorktree(main, "T-2")
-
-	assert.True(t, filepath.IsAbs(first))
-	rel, err := filepath.Rel(main, first)
-	require.NoError(t, err)
-	assert.True(t, filepath.IsLocal(rel), "the default is inside the run's directory: %s", rel)
-	assert.Equal(t, "T-1", filepath.Base(first))
-	assert.Equal(t, "T-2", filepath.Base(second))
-	assert.Equal(t, filepath.Dir(first), filepath.Dir(second))
 }
 
 func TestARelativeWorktreeIsTakenFromTheRunsDirectoryWithTheTaskIDPutIn(t *testing.T) {
@@ -608,7 +771,7 @@ func TestAnAbsoluteWorktreeIsKept(t *testing.T) {
 
 func TestAnEmptyWorktreeIsRefused(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nworktree: \"\"\n")
+	write(t, filepath.Join(repo, settings.FileName), minimalWorkflow+"prices: prices.json\nworktree: \"\"\n")
 
 	_, err := settings.Load(configDir, repo)
 

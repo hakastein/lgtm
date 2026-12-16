@@ -16,10 +16,65 @@ import (
 	"github.com/hakastein/lgtm/internal/settings"
 )
 
-func builtin(t *testing.T) *machine.Machine {
+func workflow(t *testing.T) *machine.Machine {
 	t.Helper()
 	repo := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  worker: {assignment: work}
+  checker: {assignment: check}
+pipeline:
+  initial: work
+  states:
+    work:
+      initial: draft
+      states:
+        draft:
+          meta: {roles: [worker]}
+          on: {DONE: write}
+        write:
+          meta: {roles: [worker]}
+          on: {DONE: check}
+        check:
+          meta: {roles: [checker]}
+          on: {PASS: passed, NEEDS_FIX: triage}
+        triage:
+          meta: {roles: [checker]}
+          on:
+            FIX:
+              - {target: write, guard: {type: limit, params: {max: 2}}}
+              - gate
+            REDO:
+              - {target: draft, guard: {type: limit, params: {max: 2}}}
+              - gate
+        gate:
+          meta: {by: owner}
+          on: {PASS: passed, FIX: write, REDO: draft, STOP: stopped}
+        passed: {type: final}
+        stopped: {type: final}
+      on: {passed: verify, stopped: stopped}
+    verify:
+      initial: test
+      states:
+        test:
+          meta: {roles: [checker]}
+          on:
+            PASS: ok
+            FAIL:
+              - {target: failed, guard: {type: limit, params: {max: 2}}}
+              - verify-gate
+        verify-gate:
+          meta: {by: owner}
+          on: {PASS: ok, RETRY: failed, STOP: stopped}
+        ok: {type: final}
+        failed: {type: final}
+        stopped: {type: final}
+      on: {ok: done, failed: work, stopped: stopped}
+    done: {type: final}
+    stopped: {type: final}
+`), 0o644))
 	s, err := settings.Load(t.TempDir(), repo)
 	require.NoError(t, err)
 	return &s.Pipeline
@@ -27,7 +82,7 @@ func builtin(t *testing.T) *machine.Machine {
 
 func begin(t *testing.T) (*pipeline.State, *machine.Machine) {
 	t.Helper()
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := pipeline.NewState(nil), workflow(t)
 	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
 	return st, m
 }
@@ -43,13 +98,12 @@ func walk(t *testing.T, st *pipeline.State, m *machine.Machine, events ...string
 	return task
 }
 
-var toReview = []string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DONE"}
+var toCheck = []string{"DONE", "DONE"}
 
 var (
-	fix      = machine.Edge{From: "review-triage", Event: "FIX", To: "development"}
-	fixTests = machine.Edge{From: "review-triage", Event: "FIX_TESTS", To: "tests"}
-	qaFail   = machine.Edge{From: "qa", Event: "FAIL", To: "failed"}
-	ciFail   = machine.Edge{From: "ci", Event: "FAIL", To: "failed"}
+	fix        = machine.Edge{From: "triage", Event: "FIX", To: "write"}
+	redo       = machine.Edge{From: "triage", Event: "REDO", To: "draft"}
+	verifyFail = machine.Edge{From: "test", Event: "FAIL", To: "failed"}
 )
 
 func limit(t *testing.T, m *machine.Machine, e machine.Edge) int {
@@ -59,130 +113,96 @@ func limit(t *testing.T, m *machine.Machine, e machine.Edge) int {
 	return n
 }
 
-func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
-	st, m := begin(t)
-
-	assert.Equal(t, "design", st.Tasks["T-1"].Step)
-	for _, step := range []struct{ event, want string }{
-		{"DONE", "design-review"}, {"DONE", "approval"}, {"APPROVED", "prepare"}, {"DONE", "tests"}, {"DONE", "development"}, {"DONE", "review"},
-		{"PASS", "qa"}, {"PASS", "ci"}, {"PASS", "landing"}, {"LANDED", "done"},
-	} {
-		task, err := st.Advance("T-1", step.event, m, nil)
-		require.NoError(t, err)
-		assert.Equal(t, step.want, task.Step)
-	}
-	_, err := st.Advance("T-1", "PASS", m, nil)
-	assert.ErrorContains(t, err, "the task ended at done")
-}
-
-func TestTriageSendsCodeFindingsToDevelopmentAndTestFindingsToTests(t *testing.T) {
-	st, m := begin(t)
-
-	walk(t, st, m, toReview...)
-	assert.Equal(t, "development", walk(t, st, m, "NEEDS_FIX", "FIX").Step)
-	assert.Equal(t, "review", walk(t, st, m, "DONE").Step)
-	assert.Equal(t, "tests", walk(t, st, m, "NEEDS_FIX", "FIX_TESTS").Step)
-	assert.Equal(t, "development", walk(t, st, m, "DONE").Step)
-	assert.Equal(t, "review", walk(t, st, m, "DONE").Step)
-}
-
-func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *testing.T) {
+func TestALimitRunsOutToTheOwnerWhoseDecisionStartsItAnew(t *testing.T) {
 	st, m := begin(t)
 	n := limit(t, m, fix)
 
-	walk(t, st, m, toReview...)
+	walk(t, st, m, toCheck...)
 	for range n {
 		walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
 	}
 	task := walk(t, st, m, "NEEDS_FIX", "FIX")
-	assert.Equal(t, "review-gate", task.Step)
+	assert.Equal(t, "gate", task.Step)
 	last, ok := task.Last()
 	require.True(t, ok)
 	assert.Equal(t, []machine.Edge{fix}, m.RanOut(last))
 
-	task = walk(t, st, m, "NEEDS_FIX", "DONE")
-	assert.Equal(t, "review", task.Step)
+	task = walk(t, st, m, "FIX", "DONE")
+	assert.Equal(t, "check", task.Step)
 	assert.Zero(t, task.Taken(m)[fix], "the owner's decision starts the limit anew")
 	for range n {
 		task = walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
 	}
-	assert.Equal(t, "review-gate", walk(t, st, m, "NEEDS_FIX", "FIX").Step)
+	assert.Equal(t, "gate", walk(t, st, m, "NEEDS_FIX", "FIX").Step)
 }
 
-func TestTestFindingsLoopUnderTheirOwnLimitUntilTheOwnerSendsThemBackToTests(t *testing.T) {
+func TestTwoLimitsAreCountedApartAndStartAnewAtTheOwnersGate(t *testing.T) {
 	st, m := begin(t)
 
-	walk(t, st, m, toReview...)
+	walk(t, st, m, toCheck...)
 	walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
-	for range limit(t, m, fixTests) {
-		walk(t, st, m, "NEEDS_FIX", "FIX_TESTS", "DONE", "DONE")
+	for range limit(t, m, redo) {
+		walk(t, st, m, "NEEDS_FIX", "REDO", "DONE", "DONE")
 	}
-	task := walk(t, st, m, "NEEDS_FIX", "FIX_TESTS")
-	assert.Equal(t, "review-gate", task.Step)
+	task := walk(t, st, m, "NEEDS_FIX", "REDO")
+	assert.Equal(t, "gate", task.Step)
 	last, ok := task.Last()
 	require.True(t, ok)
-	assert.Equal(t, []machine.Edge{fixTests}, m.RanOut(last))
+	assert.Equal(t, []machine.Edge{redo}, m.RanOut(last))
 
-	task = walk(t, st, m, "FIX_TESTS")
-	assert.Equal(t, "tests", task.Step)
-	assert.Zero(t, task.Taken(m)[fixTests], "the owner's decision starts the limit anew")
+	task = walk(t, st, m, "REDO")
+	assert.Equal(t, "draft", task.Step)
+	assert.Zero(t, task.Taken(m)[redo], "the owner's decision starts the limit anew")
 	assert.Zero(t, task.Taken(m)[fix], "the owner's decision starts the limit anew")
-	assert.Equal(t, "tests", walk(t, st, m, "DONE", "DONE", "NEEDS_FIX", "FIX_TESTS").Step)
+	assert.Equal(t, "draft", walk(t, st, m, "DONE", "DONE", "NEEDS_FIX", "REDO").Step)
 }
 
-func TestTriageRedesignStopsForTheOwner(t *testing.T) {
+func TestAFailedGroupReentersTheTargetGroupAtItsInitialStep(t *testing.T) {
 	st, m := begin(t)
 
-	walk(t, st, m, toReview...)
-	assert.Equal(t, "review-triage", walk(t, st, m, "NEEDS_FIX").Step)
-	assert.Equal(t, "review-gate", walk(t, st, m, "REDESIGN").Step)
-	assert.Equal(t, "design", walk(t, st, m, "REDESIGN").Step)
-}
-
-func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
-	for _, events := range [][]string{
-		{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT"},
-		{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DESIGN_DOES_NOT_FIT"},
-	} {
-		st, m := begin(t)
-
-		assert.Equal(t, "review-gate", walk(t, st, m, events...).Step, events)
-		assert.Equal(t, "design", walk(t, st, m, "REDESIGN").Step, events)
-	}
-}
-
-func TestAFailedQAStartsTheTestsOverWithReview(t *testing.T) {
-	st, m := begin(t)
-
-	walk(t, st, m, toReview...)
+	walk(t, st, m, toCheck...)
 	task := walk(t, st, m, "PASS", "FAIL")
-	assert.Equal(t, "tests", task.Step)
-	assert.Equal(t, "review", walk(t, st, m, "DONE", "DONE").Step)
+	assert.Equal(t, "draft", task.Step)
+	assert.Equal(t, "check", walk(t, st, m, "DONE", "DONE").Step)
 
-	failsLeftAfterTheFirst := limit(t, m, qaFail) - 1
+	failsLeftAfterTheFirst := limit(t, m, verifyFail) - 1
 	for range failsLeftAfterTheFirst {
 		walk(t, st, m, "PASS", "FAIL", "DONE", "DONE")
 	}
 	task = walk(t, st, m, "PASS", "FAIL")
-	assert.Equal(t, "qa-gate", task.Step)
+	assert.Equal(t, "verify-gate", task.Step)
+	last, ok := task.Last()
+	require.True(t, ok)
+	assert.Equal(t, []machine.Edge{verifyFail}, m.RanOut(last))
 
-	assert.Equal(t, "tests", walk(t, st, m, "NEEDS_FIX").Step)
+	assert.Equal(t, "draft", walk(t, st, m, "RETRY").Step)
 }
 
-func TestEachPhaseEndsATaskItsOwnWay(t *testing.T) {
-	for _, c := range []struct {
-		events []string
-		want   string
-	}{
-		{[]string{"DONE", "DONE", "REJECTED"}, "rejected"},
-		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT", "REJECTED"}, "rejected"},
-		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DESIGN_DOES_NOT_FIT", "ABANDONED"}, "abandoned"},
-		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "ABANDONED"}, "abandoned"},
-	} {
+func TestAGroupLeavesThroughEachOfItsFinalStates(t *testing.T) {
+	t.Run("passed enters the next group at its initial step", func(t *testing.T) {
 		st, m := begin(t)
-
-		assert.Equal(t, c.want, walk(t, st, m, c.events...).Step, c.events)
-	}
+		assert.Equal(t, "test", walk(t, st, m, "DONE", "DONE", "PASS").Step)
+	})
+	t.Run("ok reaches the top-level final state", func(t *testing.T) {
+		st, m := begin(t)
+		assert.Equal(t, "done", walk(t, st, m, "DONE", "DONE", "PASS", "PASS").Step)
+	})
+	t.Run("stopped from the first group reaches stopped", func(t *testing.T) {
+		st, m := begin(t)
+		walk(t, st, m, toCheck...)
+		for range limit(t, m, fix) {
+			walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
+		}
+		assert.Equal(t, "stopped", walk(t, st, m, "NEEDS_FIX", "FIX", "STOP").Step)
+	})
+	t.Run("stopped from the second group reaches stopped", func(t *testing.T) {
+		st, m := begin(t)
+		walk(t, st, m, toCheck...)
+		for range limit(t, m, verifyFail) {
+			walk(t, st, m, "PASS", "FAIL", "DONE", "DONE")
+		}
+		assert.Equal(t, "stopped", walk(t, st, m, "PASS", "FAIL", "STOP").Step)
+	})
 }
 
 func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {
@@ -190,25 +210,36 @@ func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {
 
 	_, err := st.Advance("T-1", "PASS", m, nil)
 
-	assert.ErrorContains(t, err, `design takes DONE, not "PASS"`)
-	assert.Equal(t, "design", st.Tasks["T-1"].Step)
+	assert.ErrorContains(t, err, `draft takes DONE, not "PASS"`)
+	assert.Equal(t, "draft", st.Tasks["T-1"].Step)
+}
+
+func TestAnEventAtAFinalStateIsRefused(t *testing.T) {
+	st, m := begin(t)
+	task := walk(t, st, m, "DONE", "DONE", "PASS", "PASS")
+	require.Equal(t, "done", task.Step)
+	assert.Zero(t, task.Round)
+
+	_, err := st.Advance("T-1", "PASS", m, nil)
+
+	assert.ErrorContains(t, err, "the task ended at done")
 }
 
 func TestEveryStepIsTimedFromEntryToEvent(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := pipeline.NewState(nil), workflow(t)
 	clock := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	st.Now = func() time.Time { clock = clock.Add(time.Minute); return clock }
 	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
 
-	task := walk(t, st, m, "DONE", "DONE", "APPROVED", "DONE")
+	task := walk(t, st, m, "DONE", "DONE", "PASS")
 
-	require.Len(t, task.Visits, 5)
-	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-4 * time.Minute), Left: clock.Add(-3 * time.Minute), Outcome: "DONE"}, task.Visits[0])
-	assert.Equal(t, pipeline.Visit{Step: "tests", Round: 1, Entered: clock}, task.Visits[4])
+	require.Len(t, task.Visits, 4)
+	assert.Equal(t, pipeline.Visit{Step: "draft", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
+	assert.Equal(t, pipeline.Visit{Step: "test", Round: 1, Entered: clock}, task.Visits[3])
 }
 
 func TestFindReturnsTheTaskAndRefusesAnUnknownOne(t *testing.T) {
-	known := &pipeline.Task{Step: "design", Round: 1}
+	known := &pipeline.Task{Step: "draft", Round: 1}
 	st := pipeline.NewState(map[string]*pipeline.Task{"T-1": known})
 
 	got, err := st.Find("T-1")
@@ -224,21 +255,21 @@ func TestFindReturnsTheTaskAndRefusesAnUnknownOne(t *testing.T) {
 func TestAdvanceRefusesAnUnknownTaskLikeFind(t *testing.T) {
 	st := pipeline.NewState(nil)
 
-	_, err := st.Advance("T-1", "DONE", builtin(t), nil)
+	_, err := st.Advance("T-1", "DONE", workflow(t), nil)
 
 	assert.EqualError(t, err, "task T-1 does not exist")
 	assert.Empty(t, st.Tasks)
 }
 
 func TestAnEmptyTaskIDIsRefusedWhateverTheStateHolds(t *testing.T) {
-	st := pipeline.NewState(map[string]*pipeline.Task{"": {Step: "design", Round: 1}})
+	st := pipeline.NewState(map[string]*pipeline.Task{"": {Step: "draft", Round: 1}})
 
 	assert.EqualError(t, pipeline.CheckID(""), "the task ID is empty")
 	assert.NoError(t, pipeline.CheckID("T-1"))
 	got, err := st.Find("")
 	assert.Nil(t, got)
 	assert.EqualError(t, err, "the task ID is empty")
-	_, err = st.Advance("", "DONE", builtin(t), nil)
+	_, err = st.Advance("", "DONE", workflow(t), nil)
 	assert.EqualError(t, err, "the task ID is empty")
 }
 
@@ -246,6 +277,8 @@ func ownPipeline(t *testing.T) *machine.Machine {
 	t.Helper()
 	repo := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   worker: {assignment: write}
   checker: {assignment: check}
@@ -286,38 +319,14 @@ func TestATaskIsUntouchedWhileItStandsAtTheStepItWasCreatedAt(t *testing.T) {
 	assert.False(t, ended.Untouched(), "its one visit has an outcome")
 }
 
-func TestARedCIStartsTheTestsOverAndStopsForTheOwnerAtLandingWhenItsLimitRunsOut(t *testing.T) {
-	st, m := begin(t)
-
-	walk(t, st, m, toReview...)
-	assert.Equal(t, "ci", walk(t, st, m, "PASS", "PASS").Step)
-	for range limit(t, m, ciFail) {
-		assert.Equal(t, "tests", walk(t, st, m, "FAIL").Step)
-		assert.Equal(t, "ci", walk(t, st, m, "DONE", "DONE", "PASS", "PASS").Step)
-	}
-	task := walk(t, st, m, "FAIL")
-
-	assert.Equal(t, "landing", task.Step)
-	last, ok := task.Last()
-	require.True(t, ok)
-	assert.Equal(t, []machine.Edge{ciFail}, m.RanOut(last))
-}
-
-func TestTheOwnersRemarksAtLandingSendTheTaskBackToTests(t *testing.T) {
-	st, m := begin(t)
-
-	walk(t, st, m, toReview...)
-	assert.Equal(t, "landing", walk(t, st, m, "PASS", "PASS", "PASS").Step)
-
-	assert.Equal(t, "tests", walk(t, st, m, "NEEDS_FIX").Step)
-}
-
 // shipping is a workflow of its own: write, review and qa work on the branch, a deploy does not, ci and landing do;
 // the owner's gate decides what review found.
 func shipping(t *testing.T) *machine.Machine {
 	t.Helper()
 	repo := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   worker: {assignment: write}
   checker: {assignment: check}

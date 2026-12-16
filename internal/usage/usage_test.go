@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -16,6 +17,17 @@ import (
 )
 
 const model = "claude-opus-5-5"
+
+const minimalWorkflow = `models: [m]
+worktree: .wt/{id}
+roles:
+  worker: {assignment: work}
+pipeline:
+  initial: work
+  states:
+    work: {meta: {roles: [worker]}, on: {DONE: done}}
+    done: {type: final}
+`
 
 func priceList(t *testing.T, input, output string) string {
 	t.Helper()
@@ -78,7 +90,7 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 func TestIngestPricesAJournalFromThePriceListOfTheRunValuesWhenTheFilesNameNone(t *testing.T) {
 	list := priceList(t, "4e-06", "2e-05")
 
-	session, requests := ingested(t, "models: [m]\nprices: \"\"\n", pricesValue(t, list))
+	session, requests := ingested(t, minimalWorkflow+"prices: \"\"\n", pricesValue(t, list))
 
 	assert.Empty(t, session.Error, "the settings of the run load with its stored values")
 	require.Len(t, requests, 1)
@@ -90,7 +102,7 @@ func TestIngestPricesAJournalFromThePriceListOfTheRunValuesOverTheFiles(t *testi
 	files := priceList(t, "1e-06", "1e-06")
 	run := priceList(t, "4e-06", "2e-05")
 
-	session, requests := ingested(t, "models: [m]\nprices: "+files+"\n", pricesValue(t, run))
+	session, requests := ingested(t, minimalWorkflow+"prices: "+strconv.Quote(files)+"\n", pricesValue(t, run))
 
 	assert.Empty(t, session.Error)
 	require.Len(t, requests, 1)

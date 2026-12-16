@@ -309,20 +309,41 @@ func TestMainOfALinkedWorktreeOfABareRepositoryIsRefusedForWantOfAMainTree(t *te
 	assert.ErrorContains(t, err, "no main working tree")
 }
 
-func TestMainOfABareRepositoryNamedDotGitIsRefusedFromItsWorktreeAndFromItsParent(t *testing.T) {
+func TestMainOfABareRepositoryNamedDotGitIsTheParentFromItsWorktreeAndFromItsParent(t *testing.T) {
 	source := commitedRepository(t)
 	owner := filepath.Join(real(t, t.TempDir()), "owner")
 	git(t, source, "clone", "-q", "--bare", source, filepath.Join(owner, ".git"))
 	tree := filepath.Join(real(t, t.TempDir()), "tree")
 	git(t, filepath.Join(owner, ".git"), "worktree", "add", "-q", "-b", "task", tree)
 
-	got, err := repo.Main(tree)
-	assert.Empty(t, got)
-	assert.ErrorContains(t, err, "bare")
+	fromWorktree, err := repo.Main(tree)
+	require.NoError(t, err)
+	assert.Equal(t, owner, fromWorktree)
 
-	got, err = repo.Main(owner)
-	assert.Empty(t, got)
-	assert.ErrorContains(t, err, "bare")
+	fromParent, err := repo.Main(owner)
+	require.NoError(t, err)
+	assert.Equal(t, owner, fromParent)
+}
+
+func TestMainOfABareRepositoryBesideAGitFileIsTheEntryDirectoryFromItAndFromItsWorktrees(t *testing.T) {
+	source := commitedRepository(t)
+	proj := filepath.Join(real(t, t.TempDir()), "proj")
+	git(t, source, "clone", "-q", "--bare", source, filepath.Join(proj, ".bare"))
+	require.NoError(t, os.WriteFile(filepath.Join(proj, ".git"), []byte("gitdir: ./.bare\n"), 0o644))
+	feat := filepath.Join(proj, "feat")
+	git(t, proj, "worktree", "add", "-q", feat, "-b", "feat")
+
+	fromEntry, err := repo.Main(proj)
+	require.NoError(t, err)
+	fromWorktree, err := repo.Main(feat)
+	require.NoError(t, err)
+
+	assert.Equal(t, proj, fromEntry)
+	assert.Equal(t, proj, fromWorktree)
+	assert.NoError(t, repo.CheckWorktree(feat, proj, "feat"))
+	err = repo.CheckWorktree(proj, proj, "feat")
+	require.Error(t, err, "the entry directory is not a working tree")
+	assert.ErrorContains(t, err, "no working tree at")
 }
 
 func TestMainOfALinkedWorktreeTakesCoreWorktreeBeforeTheNameOfTheGitDirectory(t *testing.T) {
@@ -411,4 +432,37 @@ func TestMainOfACheckoutWhoseGitDirectoryNamesAnotherTreeIsThatTree(t *testing.T
 
 	require.NoError(t, err)
 	assert.Equal(t, tree, got)
+}
+
+func TestMainOfALinkedWorktreeReadsCoreWorktreeFromAnIncludedFile(t *testing.T) {
+	base := real(t, t.TempDir())
+	gitdir := filepath.Join(base, "g")
+	tree := filepath.Join(base, "tree")
+	git(t, base, "init", "-q", "-b", "trunk", "--separate-git-dir", gitdir, tree)
+	git(t, tree, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "config", "--file", filepath.Join(gitdir, "inc"), "core.worktree", tree)
+	git(t, base, "config", "--file", filepath.Join(gitdir, "config"), "include.path", "inc")
+	linked := filepath.Join(base, "wt")
+	git(t, tree, "worktree", "add", "-q", "-b", "b2", linked)
+
+	got, err := repo.Main(linked)
+
+	require.NoError(t, err)
+	assert.Equal(t, tree, got)
+}
+
+func TestCheckWorktreeKeepsGitsConfigurationVariables(t *testing.T) {
+	tree := real(t, t.TempDir())
+	git(t, tree, "init", "-q", "-b", "main")
+	git(t, tree, "commit", "-q", "--allow-empty", "-m", "init")
+	require.NoError(t, repo.CheckWorktree(tree, tree, "main"))
+	// After the fixtures: the git helper above would obey the variables too.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.bare")
+	t.Setenv("GIT_CONFIG_VALUE_0", "maybe")
+
+	err := repo.CheckWorktree(tree, tree, "main")
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "bad boolean config value")
 }

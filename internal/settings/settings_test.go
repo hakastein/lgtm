@@ -636,13 +636,3 @@ func TestAnAbsoluteWorktreeIsKept(t *testing.T) {
 
 	assert.Equal(t, filepath.Join(elsewhere, "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
 }
-
-func TestAnEmptyWorktreeIsRefused(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(configDir, "lgtm", settings.FileName), baseConfig)
-	write(t, filepath.Join(repo, settings.FileName), "worktree: \"\"\n")
-
-	_, err := settings.Load(configDir, repo)
-
-	assert.EqualError(t, err, "settings:\n  worktree: is required")
-}

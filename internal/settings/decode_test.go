@@ -133,6 +133,52 @@ pipeline:
 `,
 			contains: []string{"\n  pipeline.states.check.on.FAIL.0.guard.params.max: "},
 		},
+		"whole number beyond the integer": {
+			doc: `
+pipeline:
+  initial: check
+  states:
+    check:
+      meta: {roles: [checker]}
+      on:
+        FAIL:
+          - {target: done, guard: {type: limit, params: {max: 9223372036854775808}}}
+          - done
+    done: {type: final}
+`,
+			exact: "pipeline.states.check.on.FAIL.0.guard.params.max: 9223372036854775808 is out of range",
+		},
+		"whole float beyond the integer": {
+			doc: `
+pipeline:
+  initial: check
+  states:
+    check:
+      meta: {roles: [checker]}
+      on:
+        FAIL:
+          - {target: done, guard: {type: limit, params: {max: 100000000000000000000}}}
+          - done
+    done: {type: final}
+`,
+			exact: "pipeline.states.check.on.FAIL.0.guard.params.max: 1e+20 is out of range",
+		},
+		"timestamp for a map": {
+			doc:   "limits: 2026-01-01\n",
+			exact: "limits: 2026-01-01T00:00:00Z is a timestamp; quote it for a string",
+		},
+		"timestamp for a struct": {
+			doc:   "orchestrator: 2026-01-01\n",
+			exact: "orchestrator: 2026-01-01T00:00:00Z is a timestamp; quote it for a string",
+		},
+		"timestamp for a string": {
+			doc:   "prices: 2026-01-01\n",
+			exact: "prices: 2026-01-01T00:00:00Z is a timestamp; quote it for a string",
+		},
+		"brackets inside a name": {
+			doc:   "tools:\n  \"lint[go]\": {for: [all], check: x, bogus: 1}\n",
+			exact: "tools.lint[go]: has invalid keys: bogus",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			configDir, repo := writeBase(t)
@@ -197,7 +243,6 @@ func TestLoadGathersEveryProblemOfEveryLayerWithoutMerging(t *testing.T) {
 	configDir, repo := writeBase(t)
 	repoFile := filepath.Join(repo, settings.FileName)
 	localFile := filepath.Join(repo, settings.LocalFileName)
-	// Earlier layer is valid YAML that would merge cleanly if decoding did not run per layer.
 	write(t, repoFile, `
 roles:
   worker: {modls: [m]}
@@ -339,11 +384,10 @@ func TestValuesGathersAllBadFilesAndPairsWithoutApplyingAny(t *testing.T) {
 		bad1 + ":\n  roles.worker: has invalid keys: modls",
 		bad2 + ":\n  limits.h1.daily: expected type 'float64', got unconvertible type 'string'",
 		"limts.x=1:\n  has invalid keys: limts",
-		"models=[a, null]:\n  models: ",
+		"models=[a, null]:\n  models: an item of the list is null",
 	} {
 		assert.Contains(t, msg, want)
 	}
-	assert.Contains(t, msg, "null")
 	assert.Less(t, strings.Index(msg, bad1+":"), strings.Index(msg, bad2+":"))
 	assert.Less(t, strings.Index(msg, bad2+":"), strings.Index(msg, "limts.x=1:"))
 	assert.Less(t, strings.Index(msg, "limts.x=1:"), strings.Index(msg, "models=[a, null]:"))
@@ -546,6 +590,25 @@ roles:
 	assert.EqualError(t, err, "settings:\n  roles.worker.models: cannot be set together with command")
 }
 
+func TestValidateRoleModelsExcludedWithCommandForBracketedRoleName(t *testing.T) {
+	configDir, repo := writeBase(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+roles:
+  "w[1]": {models: [m], command: "run {brief}"}
+pipeline:
+  initial: work
+  states:
+    work:
+      meta: {roles: ["w[1]"]}
+      on: {DONE: done}
+    done: {type: final}
+`)
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.EqualError(t, err, "settings:\n  roles.w[1].models: cannot be set together with command")
+}
+
 func TestValidateRoleHarnessExcludedWithoutCommand(t *testing.T) {
 	t.Run("without command", func(t *testing.T) {
 		configDir, repo := writeBase(t)
@@ -574,17 +637,30 @@ roles:
 }
 
 func TestValidateToolCheckRequired(t *testing.T) {
-	for name, doc := range map[string]string{
-		"omitted": "tools:\n  lint: {for: [all]}\n",
-		"empty":   "tools:\n  lint: {for: [all], check: \"\"}\n",
+	for name, tc := range map[string]struct {
+		doc  string
+		want string
+	}{
+		"omitted": {
+			doc:  "tools:\n  lint: {for: [all]}\n",
+			want: "settings:\n  tools.lint.check: is required",
+		},
+		"empty": {
+			doc:  "tools:\n  lint: {for: [all], check: \"\"}\n",
+			want: "settings:\n  tools.lint.check: is required",
+		},
+		"brackets inside a name": {
+			doc:  "tools:\n  \"lint[go]\": {for: [all]}\n",
+			want: "settings:\n  tools.lint[go].check: is required",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			configDir, repo := writeBase(t)
-			write(t, filepath.Join(repo, settings.FileName), doc)
+			write(t, filepath.Join(repo, settings.FileName), tc.doc)
 
 			_, err := settings.Load(configDir, repo)
 
-			assert.EqualError(t, err, "settings:\n  tools.lint.check: is required")
+			assert.EqualError(t, err, tc.want)
 		})
 	}
 }

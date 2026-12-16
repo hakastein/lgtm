@@ -16,13 +16,19 @@ start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks �
 
 ## 1. Start
 
-Run `lgtm config`. No file of [SETTINGS.md](SETTINGS.md) exists: this is the first setup. Any file exists: this is a change, and the files found are its starting point.
+Run `lgtm config`:
+
+- It refuses with `no settings`: this is the first setup.
+- It prints the settings: `sources` names the files found.
+- It refuses with `no pipeline` or another problem: read the files of [SETTINGS.md](SETTINGS.md) that exist to see what is there, and keep the refusal.
+
+Only the personal file exists: this is a new repository, with the personal file as its starting point. A file of the repository exists (`lgtm.yaml` or `lgtm.local.yaml`): this is a change, the files found are its starting point, and any refusal from `lgtm config` is what the change fixes first.
 
 ## 2. Announce
 
-The first setup: say so in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will propose, what you will write. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
-
-A change: name the settings files found and ask what the owner wants to change. Their answer decides which of steps 3–4 the change needs; tell the owner those steps, a short line each.
+- **First setup:** say so in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will propose, what you will write. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
+- **New repository:** say so, naming the personal file found as the starting point, then tell, a short line per step, what you will look through in this repository, what you will propose, and what you will write.
+- **Change:** name the settings files found and any refusal from `lgtm config`, then ask what the owner wants to change. Their answer decides which of steps 3–4 the change needs; tell the owner those steps, a short line each.
 
 The owner answers in their own words. What they tell you counts as found; look only for the rest, and only where they allow. The step ends with their answer.
 
@@ -43,7 +49,7 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose a complete pipeline for this repository from what step 3 found and what LGTM provides. Fit it to what the repository's commits change: seat the roles that kind of change needs, add the owner's or new roles for it, and leave out a step that has no work there. A pipeline that differs from the built-in one is written whole into the file it belongs to. Show the owner:
+Propose a complete pipeline for the developer's process in this repository from what step 3 found. Read the reference `lgtm.yaml` (next to this file in an installed skill, or in LGTM's repository root) for the structure: steps, groups, limits, owner steps, and how a role is defined. Take the roles of the `lgtm` skill that the process needs, with their definitions, fit the steps to what the repository's commits change, add the owner's or new roles for it, and leave out any step that has no work there. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
 - the diagram `lgtm pipeline` draws from the proposed settings, with: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul when the owner's memory or instructions say how they want to be spoken to; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
@@ -51,15 +57,15 @@ Propose a complete pipeline for this repository from what step 3 found and what 
 - the limits: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles stop;
 - the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.
 
-A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced. The tool that reaches the tracker or the code host goes to the roles that use it, with a skill on how this machine reaches the service: the owner's, or a short new one. Leave built-in pipeline rationale to [PRINCIPLES.md](PRINCIPLES.md).
+A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced. The tool that reaches the tracker or the code host goes to the roles that use it, with a skill on how this machine reaches the service: the owner's, or a short new one. Leave the rationale of the reference workflow to [PRINCIPLES.md](PRINCIPLES.md).
 
 The message holds what the owner decides or did not know; a downside goes in where it hits this repository's work. Ask in prose for adjustments, each open question as the choice itself in one line with your recommendation. The step ends when the owner accepts the proposal.
 
 ## 5. Write
 
-Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds it. The repository's file is in git and runs on every machine that checks the repository out. It takes an entry that works on any machine with LGTM installed, or that names what the repository's development needs anyway: the pipeline, roles whose files and skills come with LGTM or the repository, tools the repository's build and tests run.
+Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds it. The repository's file is in git and runs on every machine that checks the repository out. It holds the pipeline, the definition of every role it seats whose files and skills come with LGTM or the repository, `worktree`, `prices`, and tools the repository's build and tests run.
 
-Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository, the soul, the owner's skills, command roles that run the owner's programs, and tools only the owner's way of working calls.
+Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository (including the directory that holds LGTM's own skills), the soul, the owner's skills, command roles that run the owner's programs, and tools only the owner's way of working calls.
 
 Outside a git repository, the repository's file is `lgtm.yaml` in the run's directory of [SETTINGS.md](SETTINGS.md). A changed entry stays in its file when the rule above keeps it there. Create any new role, skill or soul files the owner accepted in step 4.
 

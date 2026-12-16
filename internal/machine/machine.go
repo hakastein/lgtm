@@ -30,6 +30,11 @@ type Machine struct {
 	States  map[string]State `json:"states" yaml:"states"`
 }
 
+// Empty reports whether the machine defines neither an initial state nor any states.
+func (m *Machine) Empty() bool {
+	return m.Initial == "" && len(m.States) == 0
+}
+
 type State struct {
 	// Type is "final" for a state a task ends at.
 	Type    string                 `json:"type,omitempty" yaml:"type,omitempty"`

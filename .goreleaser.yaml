@@ -17,7 +17,12 @@ archives:
       - goos: windows
         formats: [zip]
     name_template: '{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}'
-    files: [README.md, skills/**/*]
+    files:
+      - README.md
+      - skills/**/*
+      - src: lgtm.yaml
+        dst: skills/setup-lgtm
+        strip_parent: true
 
 checksum:
   name_template: checksums.txt

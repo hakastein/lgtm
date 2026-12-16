@@ -4,6 +4,8 @@ A development pipeline that agents run and you control. LGTM is the configuratio
 
 You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
+The reference workflow in [lgtm.yaml](lgtm.yaml), drawn by `lgtm pipeline`:
+
 ```mermaid
 flowchart LR
   start(( )) ==> s1
@@ -112,13 +114,13 @@ Every decision and what it rests on: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLE
 
 - a directory to work in; tests, development, review, QA, CI and landing need it to be a git repository and git 2.31 or later;
 - an agent harness that reads skills and can launch child agents;
-- the `ponytail` skill installed in `skill-dirs` (used by the built-in `architect` role);
+- the `ponytail` skill installed in `skill-dirs` (used by the `architect` role of the `lgtm` skill);
 - for the report: hooks and session journals of Claude Code, Codex or Antigravity CLI;
 - Linux, macOS or Windows x64.
 
 ## Install
 
-Each [release](https://github.com/hakastein/lgtm/releases) has an archive for Linux and macOS, amd64 and arm64, with the `lgtm` binary and the skills:
+Each [release](https://github.com/hakastein/lgtm/releases) has an archive for Linux and macOS, amd64 and arm64, with the `lgtm` binary and the skills (including the reference `lgtm.yaml` in `skills/setup-lgtm`):
 
 ```bash
 curl -fsSL https://github.com/hakastein/lgtm/releases/latest/download/lgtm_linux_amd64.tar.gz | tar xz -C ~/.local/bin lgtm
@@ -131,9 +133,9 @@ Invoke-WebRequest https://github.com/hakastein/lgtm/releases/latest/download/lgt
 Expand-Archive lgtm.zip "$env:LOCALAPPDATA\Programs\lgtm"
 ```
 
-Put the directories from the archive's `skills/` where your harness reads skills.
+Put the directories from the archive's `skills/` where your harness reads skills. When you update LGTM, replace the binary and the skill directories together so the skills and the reference `lgtm.yaml` match the binary.
 
-With Go 1.26:
+With Go 1.26, `go install` builds the binary alone; copy the skill directories and the reference `lgtm.yaml` from a release archive or a checkout of the repository:
 
 ```bash
 go install github.com/hakastein/lgtm/cmd/lgtm@latest
@@ -149,6 +151,18 @@ The smallest settings file that starts a run:
 ```yaml
 skill-dirs: [~/.claude/skills]
 models: [sonnet high]
+worktree: .lgtm/worktrees/{id}
+prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
+
+roles:
+  architect: {file: architect.md}
+
+pipeline:
+  initial: design
+  states:
+    design: {meta: {roles: [architect]}, on: {DONE: approval}}
+    approval: {meta: {by: owner}, on: {APPROVED: done, CHANGES_REQUESTED: design}}
+    done: {type: final}
 ```
 
 ## Settings
@@ -162,6 +176,8 @@ Three files, each a patch over the one before it:
 | `<repo>/lgtm.local.yaml` | what you use in this repository only; out of git |
 
 Once `lgtm run start` has started the run of the repository, `lgtm config set` takes the same settings on the command line, `limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keeps them as run values; `lgtm task create <id> --set …` keeps them as the task's values. `lgtm config unset <key>` removes a stored key again.
+
+A personal or local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats:
 
 ```yaml
 skill-dirs: [~/.claude/skills, .claude/skills]
@@ -192,7 +208,7 @@ tools:
     check: gh auth status
 ```
 
-A pipeline of your own goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. [lgtm.example.yaml](skills/setup-lgtm/lgtm.example.yaml) has one.
+A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. The reference [lgtm.yaml](lgtm.yaml) holds a complete workflow with its roles, `worktree` and `prices`.
 
 Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 
@@ -208,7 +224,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | explains the pipeline and writes your settings |
 | [`domain-naming`](skills/domain-naming/SKILL.md) | role skill: established open-source engineering terminology over conversational chat phrasing |
 
-**Built-in roles**
+**Roles of the `lgtm` skill**
 
 | Role | Step | Job |
 |---|---|---|
@@ -229,7 +245,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | Command | Does |
 |---|---|
 | `lgtm run start` | starts the run of the repository and prints its directory; until then `lgtm hook` records nothing and the other commands that change state refuse |
-| `lgtm check` | tells whether the pipeline can start: role files, skills, the orchestrator's soul, command roles' programs, tool checks, hook events of the harnesses in `hooks`, the subscription windows `limits` names |
+| `lgtm check` | tells whether the pipeline can start: role and step files, skills, the orchestrator's soul when set, command roles' programs, tool checks, the price list, hook events of the harnesses in `hooks`, and the subscription windows `limits` names; prints the run directory and the soul when one is set |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's values |
 | `lgtm config set <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides the key of the layers below |
 | `lgtm config unset <key>…` | removes stored keys from the run values, or the task values with `--task <id>`, so the layer below shows; `--all` removes the whole layer |

@@ -1,11 +1,9 @@
-// Package settings loads the lgtm settings of a repository: the built-in
-// defaults, the personal file, the repository's file and the local file, merged
-// in that order.
+// Package settings loads the lgtm settings of a repository: the personal file,
+// the repository's file and the local file, merged in that order.
 package settings
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,9 +29,6 @@ const (
 	LocalFileName = "lgtm.local.yaml"
 )
 
-//go:embed defaults.yaml
-var defaults []byte
-
 type Settings struct {
 	// SkillDirs are the directories the harness reads skills from.
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
@@ -56,8 +51,8 @@ type Settings struct {
 	// Worktree is the path of a task's working tree, with {id} for the task ID; a relative path is taken from the
 	// run's directory.
 	Worktree string `json:"worktree" yaml:"worktree"`
-	// Sources maps each setting that does not come from the built-in defaults, by its dotted path, to the layer
-	// that set it last: a settings file, "run" or "task <ID>". Load derives it; no layer sets it.
+	// Sources maps each setting, by its dotted path, to the layer that set it last:
+	// a settings file, "run" or "task <ID>". Load derives it; no layer sets it.
 	Sources map[string]string `json:"sources,omitempty" yaml:"sources,omitempty"`
 }
 
@@ -167,15 +162,12 @@ func Paths(configDir, repo string) []string {
 
 // Load reads the settings of the repository repo with the personal settings under configDir.
 //
-// It merges the built-in defaults, each settings file that exists in the order of Paths, then each layer in order:
+// It merges each settings file that exists in the order of Paths, then each layer in order:
 // maps merge key by key, a list or a value replaces the one before it, and null removes the key. Load fails when no settings file exists,
 // when a file or a layer does not parse or names a key the settings do not have, or when the merged settings are
 // invalid; the error lists every problem found.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	merged := koanf.New(".")
-	if err := merged.Load(rawbytes.Provider(defaults), kyaml.Parser()); err != nil {
-		return nil, fmt.Errorf("defaults: %w", err)
-	}
 	sources := map[string]string{}
 	add := func(source string, doc []byte) error {
 		layer := koanf.New(".")
@@ -315,6 +307,9 @@ func parseValues(base []byte) (*koanf.Koanf, error) {
 }
 
 func (s *Settings) validate() error {
+	if s.Pipeline.Empty() {
+		return errors.New("no pipeline in the settings; invoke the setup-lgtm skill to write one")
+	}
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 

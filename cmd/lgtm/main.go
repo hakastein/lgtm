@@ -42,7 +42,7 @@ func main() {
 
 Typical orchestrator flow:
   1. lgtm run start              start (or resume) the repository's run and get its directory
-  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits; prints run dir and soul
+  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits; prints run dir and soul when set
   3. lgtm task create <id>       enter a task at the workflow's initial step
   4. lgtm task advance <id> <ev> advance a task by the event its step ended with
   5. lgtm task show / task list  inspect one task or all tasks at any time (e.g. after compaction)
@@ -635,10 +635,10 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Verify the workflow can start; prints run dir and soul, exits 1 on failure",
+		Short: "Verify the workflow can start; prints run dir and soul when set, exits 1 on failure",
 		Long: "Verify that the configured workflow can start and exit 1 if any check fails.\n" +
 			"Checks role files, step files, skills, orchestrator soul, command role binaries on PATH, tool check commands, the prices catalog, hooks for harnesses in hooks, and subscription windows in limits.\n" +
-			"Prints the run directory (run:) and, on success, the resolved orchestrator soul path (soul:).",
+			"Prints the run directory (run:) and, on success, the resolved orchestrator soul path (soul:) when one is set.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
@@ -715,8 +715,10 @@ func checkCmd() *cobra.Command {
 				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
 			}
 			fmt.Fprintf(out, "ok    %d roles, their files, skills and commands\n", len(s.Roles))
-			if soul, ok := s.File(root, s.Orchestrator.Soul); ok {
-				fmt.Fprintf(out, "ok    soul: %s\n", soul)
+			if s.Orchestrator.Soul != "" {
+				if soul, ok := s.File(root, s.Orchestrator.Soul); ok {
+					fmt.Fprintf(out, "ok    soul: %s\n", soul)
+				}
 			}
 			return nil
 		},

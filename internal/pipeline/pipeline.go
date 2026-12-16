@@ -134,7 +134,7 @@ func Start(m *machine.Machine, now time.Time) *Task {
 	return task
 }
 
-// CheckID refuses what cannot be a task ID: empty (the run's own ID) or not one path segment.
+// CheckID refuses what cannot be a task ID: empty (the run's own ID) or a name rundir.Segment refuses.
 func CheckID(id string) error {
 	if id == "" {
 		return errors.New("the task ID is empty")

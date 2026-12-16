@@ -233,11 +233,14 @@ func Remove(root, id string) error {
 	return os.RemoveAll(filepath.Join(root, "tasks", id))
 }
 
-// CheckLaunch refuses a launch whose <role>[-<model>] stem does not split back into role and model against roles.
+// CheckLaunch refuses a launch whose <role>[-<model>] stem ends in .md or does not split back into role and model against roles.
 func CheckLaunch(role, model string, roles []string) error {
 	stem := role
 	if model != "" {
 		stem += "-" + model
+	}
+	if strings.HasSuffix(stem, ".md") {
+		return fmt.Errorf("launch name %s ends in .md", stem)
 	}
 	gotRole, gotModel := splitRoleModel(stem, roles)
 	if gotRole != role || gotModel != model {

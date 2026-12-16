@@ -393,7 +393,15 @@ func (s *Settings) validate() error {
 		if len(models) == 0 {
 			models = []string{""}
 		}
+		seenModels := map[string]int{}
 		for _, model := range models {
+			seenModels[model]++
+			if seenModels[model] == 2 {
+				add("roles.%s.models: %s is listed twice", name, model)
+			}
+			if seenModels[model] > 1 {
+				continue
+			}
 			nameModel, err := role.NameModel(model)
 			if err != nil {
 				add("roles.%s.models: %v", name, err)

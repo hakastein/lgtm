@@ -23,6 +23,10 @@ Start every run by calling `lgtm --help`, and call `lgtm <command> --help` for e
 
 ## Principles
 
+### What you do yourself
+
+You run `lgtm` commands and the mechanical commands of `by: orchestrator` steps, write the briefs and the task file at the paths `task show` prints, and pipe a command role's output into its `write` (see Brief). Every other change to a file or to a text outside the repository (code, tests, designs, settings, run-wide records, issue, pull request and comment texts) is made by a subagent you brief.
+
 ### Steps
 
 Every step `lgtm` prints has one performer:
@@ -30,11 +34,11 @@ Every step `lgtm` prints has one performer:
 - **Roles (`roles` present):** Launch every listed role in parallel.
   - Give each assignment a fresh agent. Where a role is meant for direct interactive discussion with the owner and your harness supports persistent interactive sessions or subthreads, keep one session alive for the run and wake the orchestrator only when the role reports its outcome.
   - A role with several `models` gets one separate run per model; merge their findings (the strictest verdict wins) and include disagreements in the next owner gate.
-  - A role with `command` runs in the task's working tree with its `{...}` placeholders filled as [SETTINGS.md](../setup-lgtm/SETTINGS.md) defines them.
+  - A role with `command` runs in the task's working tree once it exists, otherwise in the repository, with its `{...}` placeholders filled as [SETTINGS.md](../setup-lgtm/SETTINGS.md) defines them.
   - Launch roles listed under `helpers` with briefs of their own at each helper's `brief` path in `launches` (a helper has no `answer` or `write`, because it answers to its role), and tell the parent role in its brief how to reach them.
   - When `lgtm` prints a step-level `file`, pass it to every role of the step alongside its role file.
 - **Owner (`by: owner`):** Bring the decision to the owner; the step's `events` are the possible outcomes. When `lgtm` prints `ran-out`, a loop limit ran out on the way to this step — include the history across rounds so the owner can decide. A decision the owner already gave in the interview, such as who merges, is the decision of that step.
-- **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions. The step's `file`, when `lgtm` prints one, is its instruction. The orchestrator runs only purely mechanical commands: `lgtm` commands and `by: orchestrator` steps themselves, such as opening a pull request, tagging, installing, or advancing a task. Every change to a file (code, tests, designs, settings, records, issue and comment texts, or memory) is made by a subagent the orchestrator briefs.
+- **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions. The step's `file`, when `lgtm` prints one, is its instruction.
 - **Final (no `events`):** The task leaves the active queue and goes into the end-of-run report with its outcome and any owner reason.
 
 ### Answers and loops
@@ -44,7 +48,7 @@ Every step `lgtm` prints has one performer:
 - Pass `inputs` as `lgtm task show` prints them into the next brief so roles see the answers of this and earlier rounds, oldest first.
 - Findings that contradict an earlier approved artifact escalate through the workflow's escalation event or to the owner rather than being patched around.
 - Handle `CANNOT`: supply missing context and relaunch; if it matches an escalation event of the current step, advance with that event; otherwise bring a **Decision** to the owner.
-- Record non-blocking findings set aside (such as minor findings remaining when a loop limit runs out, or findings outside the current fix) in `interview.md` for the end-of-run report.
+- Have a subagent record non-blocking findings set aside (such as minor findings remaining when a loop limit runs out, or findings outside the current fix) in `interview.md` for the end-of-run report.
 
 ### Subscription limits
 
@@ -61,11 +65,11 @@ Every step `lgtm` prints has one performer:
 
 ## Run directory
 
-`.lgtm/` lives in the run directory `lgtm` prints, kept out of git. Every path comes from `task show`: `task-file`, `inputs`, and `launches` (`brief`, `answer`, `write`); an answer's attachments are the folder of the same name beside it. Briefs carry absolute paths, and a role's prompt must name its brief by that path so `lgtm` attributes the session to the task and role.
+`.lgtm/` lives in the run directory `lgtm` prints, kept out of git. Every task path comes from `task show`: `task-file`, `inputs`, and `launches` (`brief`, `answer`, `write`); an answer's attachments are the folder of the same name beside it. Briefs carry absolute paths, and a role's prompt must name its brief by that path so `lgtm` attributes the session to the task and role.
 
 | Path | Holds / written by |
 |---|---|
-| `interview.md`, `doctrine.md`, `audit.md` | run-wide records, at the top (`interview.md` holds interview answers, owner gate decisions, and deferred findings) |
+| `interview.md`, `doctrine.md`, `audit.md` | run-wide records, at the top, written by subagents you brief (`interview.md` holds interview answers, owner gate decisions, and deferred findings) |
 | `tasks/<ID>/<step>/<round>-<role>[-<model>].md` | the role, via `lgtm task write` |
 | `tasks/<ID>/<step>/<round>-<role>[-<model>]/` | attachments, via `lgtm task write --attach` |
 | `tasks/<ID>/briefs/<step>/<round>-<role>[-<model>].md` | the orchestrator, at the launch's `brief` |
@@ -86,11 +90,11 @@ Inspect the repository and active workflow first: repository root, target branch
 - **Landing** — how finished work lands (commit on target branch, pull request, or other), if the workflow lands changes.
 - **Settings** — overrides for this run or individual tasks beyond the settings files.
 
-Write the answers to `interview.md`. Apply run or task **Settings** overrides via `lgtm` (keys in [SETTINGS.md](../setup-lgtm/SETTINGS.md)) and re-run preflight checks after changing run settings. Take up each task once its dependencies have finished.
+Have a subagent write the answers to `interview.md`. Apply run or task **Settings** overrides via `lgtm` (keys in [SETTINGS.md](../setup-lgtm/SETTINGS.md)) and re-run preflight checks after changing run settings. Take up each task once its dependencies have finished.
 
 ## Brief
 
-Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). For a command role, run it in the task's working tree; after it ends, pipe what it printed into its `write` only when its `answer` does not exist (a command that follows the brief writes the answer itself).
+Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). For a command role, after it ends, pipe what it printed into its `write` unless its `answer` changed during this launch (a command that follows the brief writes the answer itself).
 
 ## Owner gates
 

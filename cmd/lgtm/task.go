@@ -213,7 +213,7 @@ func taskDeleteCmd() *cobra.Command {
 		Use:   "delete <id>",
 		Short: "Delete an untouched task (still at its initial step), its task values and its task folder",
 		Long: "Delete task <id>, its task values and its folder .lgtm/tasks/<id>/ when it has not left the step it was created at.\n" +
-			"Removes the task's folder before the database rows commit; if the folder cannot be removed, nothing is deleted.\n" +
+			"Removes the task's folder before the database rows commit; if the removal fails, the task stays and the command can be repeated, and files already removed stay removed.\n" +
 			"A task with history ends through the events of its workflow. It loads no settings, so a task whose values no longer load can still be deleted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

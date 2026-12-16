@@ -52,7 +52,7 @@ type Meta struct {
 	File string `json:"file,omitempty" yaml:"file,omitempty"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
 	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`
-	// Inputs lists the steps whose answers this step's roles read.
+	// Inputs lists the steps whose answers this step's reader reads: its roles, or the orchestrator at an owner or orchestrator step.
 	Inputs []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 }
 
@@ -545,7 +545,15 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			case len(state.Meta.Roles) == 0 && state.Meta.By != Owner && state.Meta.By != Orchestrator:
 				add("%s.meta needs roles, or by: owner or orchestrator", at)
 			}
+			seenRoles := map[string]int{}
 			for _, role := range state.Meta.Roles {
+				seenRoles[role]++
+				if seenRoles[role] == 2 {
+					add("%s.meta.roles: %s is listed twice", at, role)
+				}
+				if seenRoles[role] > 1 {
+					continue
+				}
 				if !roles(role) {
 					add("%s.meta.roles: %s is not in roles", at, role)
 				}

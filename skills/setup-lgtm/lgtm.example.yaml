@@ -51,7 +51,7 @@ pipeline:
             PASS: reviewed
             NEEDS_FIX: review-triage
         review-triage:
-          meta: {roles: [architect], file: review-triage.md, inputs: [design, review]}
+          meta: {roles: [architect], file: review-triage.md, inputs: [design, review, review-triage]}
           on:
             FIX:
               - {target: development, guard: {type: limit, params: {max: 5}}}

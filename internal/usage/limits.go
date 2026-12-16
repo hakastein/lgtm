@@ -25,7 +25,10 @@ const Margin = 10
 // Readings are serialized across processes. With wait, Refresh waits for one already running; without it, Refresh
 // returns at once and leaves the harnesses to the one running. The error is a database or lock failure, or a harness
 // lgtm has no driver for; a harness that does not answer is a failed reading.
-func Refresh(db *store.DB, harnesses []string, now time.Time, maxAge time.Duration, wait bool) error {
+func Refresh(db *store.Cache, harnesses []string, now time.Time, maxAge time.Duration, wait bool) error {
+	if len(harnesses) == 0 {
+		return nil
+	}
 	lock := flock.New(db.Path + ".limits.lock")
 	if wait {
 		if err := lock.Lock(); err != nil {
@@ -86,7 +89,7 @@ func (r Reading) String() string {
 
 // Readings returns a Reading for every window s.Limits names, sorted by harness and window, from the last reading
 // of each harness in db. It reads no harness itself; Refresh does.
-func Readings(db *store.DB, s *settings.Settings) ([]Reading, error) {
+func Readings(db *store.Reader, s *settings.Settings) ([]Reading, error) {
 	var out []Reading
 	for _, harness := range slices.Sorted(maps.Keys(s.Limits)) {
 		sub, err := db.Subscription(harness)
@@ -148,5 +151,5 @@ func Warning(readings []Reading) string {
 		return ""
 	}
 	return "lgtm: subscription windows near their limits:\n" + strings.Join(lines, "\n") +
-		"\nAt a limit, lgtm task and lgtm advance hold the roles on that harness until the window resets: bring the work in progress to a point where it can wait."
+		"\nAt a limit, lgtm task create, show and advance hold the roles on that harness until the window resets: bring the work in progress to a point where it can wait."
 }

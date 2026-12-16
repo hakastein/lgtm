@@ -87,7 +87,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
 	require.NoError(t, err)
 	defer db.Close()
-	run, err := db.StartRun(repo, t0)
+	run, err := db.StartRun(repo, store.Call{Time: t0, Command: "run start", Driver: "claude", Session: "orch"})
 	require.NoError(t, err)
 
 	s, err := settings.Load(t.TempDir(), repo)
@@ -95,13 +95,15 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	st := pipeline.NewState(nil)
 	clock := t0
 	st.Now = func() time.Time { return clock }
-	st.Task("T-1", &s.Pipeline)
+	st.Tasks["T-1"] = pipeline.Start(&s.Pipeline, st.Now())
 	clock = t0.Add(10 * time.Minute)
 	_, err = st.Advance("T-1", "DONE", &s.Pipeline)
 	require.NoError(t, err)
 	task, err := st.Advance("T-1", "DONE", &s.Pipeline)
 	require.NoError(t, err)
-	require.NoError(t, db.SaveTask(run, "T-1", task))
+	require.NoError(t, db.Change(run, store.Call{Time: t0, Command: "task advance", Task: "T-1", Driver: "claude", Session: "orch"}, func(tx *store.Tx) error {
+		return tx.SaveTask("T-1", task)
+	}))
 
 	projects := t.TempDir()
 	main := filepath.Join(projects, "orch.jsonl")
@@ -124,18 +126,17 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 		answer("orch", 4.5, "x1a", "claude-opus-5-5", 300, 10),
 	)
 
-	recorded, err := usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main, "cwd": repo})), t0)
+	recorded, err := usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main, "cwd": repo})), t0)
 	require.NoError(t, err)
 	assert.NotNil(t, recorded)
 	elsewhere := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(elsewhere, ".git"), 0o755))
-	recorded, err = usage.Hook(db, "claude", []byte(toJSON(line{"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x.jsonl", "cwd": elsewhere})), t0)
+	recorded, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x.jsonl", "cwd": elsewhere})), t0)
 	require.NoError(t, err)
 	assert.Nil(t, recorded, "a session outside every run is not recorded")
-	require.NoError(t, db.Call(run, t0, "task", "T-1", "claude", "orch"))
-	require.NoError(t, usage.Ingest(db, true))
+	require.NoError(t, usage.Ingest(db.Cache, true))
 
-	r, err := report.Build(db, repo, []string{"reviewer-task", "reviewer-tests"}, &s.Pipeline, t0.Add(time.Hour))
+	r, err := report.Build(db.Reader, repo, []string{"reviewer-task", "reviewer-tests"}, &s.Pipeline, t0.Add(time.Hour))
 	require.NoError(t, err)
 
 	require.Len(t, r.Sessions, 3)

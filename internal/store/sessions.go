@@ -20,8 +20,8 @@ type Event struct {
 	Payload []byte
 }
 
-func (db *DB) Event(e Event) error {
-	tx, err := db.Begin()
+func (c *Cache) Event(e Event) error {
+	tx, err := c.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -67,12 +67,12 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	return s, err
 }
 
-func (db *DB) Sessions(run int64) ([]Session, error) {
+func (r *Reader) Sessions(run int64) ([]Session, error) {
 	query, args := "SELECT "+sessionColumns+" FROM sessions ORDER BY first, journal", []any{}
 	if run != 0 {
 		query, args = "SELECT "+sessionColumns+" FROM sessions WHERE run = ? ORDER BY first, journal", []any{run}
 	}
-	rows, err := db.Query(query, args...)
+	rows, err := r.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +88,8 @@ func (db *DB) Sessions(run int64) ([]Session, error) {
 	return out, rows.Err()
 }
 
-func (db *DB) Failed(journal string, err error) error {
-	_, e := db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
+func (c *Cache) Failed(journal string, err error) error {
+	_, e := c.db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
 	return e
 }
 
@@ -114,8 +114,8 @@ type Request struct {
 	Cost  *float64
 }
 
-func (db *DB) Read(s Session, j *Batch) (bool, error) {
-	tx, err := db.Begin()
+func (c *Cache) Read(s Session, j *Batch) (bool, error) {
+	tx, err := c.db.Begin()
 	if err != nil {
 		return false, err
 	}

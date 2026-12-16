@@ -35,10 +35,10 @@ pipeline:
           meta: {roles: [architect], file: review-triage.md}
           on:
             FIX:
-              - {target: development, guard: {type: limit, params: {max: 3}}}
+              - {target: development, guard: {type: limit, params: {max: 5}}}
               - review-gate
             FIX_TESTS:
-              - {target: tests, guard: {type: limit, params: {max: 3}}}
+              - {target: tests, guard: {type: limit, params: {max: 5}}}
               - review-gate
             REDESIGN: review-gate
         review-gate:

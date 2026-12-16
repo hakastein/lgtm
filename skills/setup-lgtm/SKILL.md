@@ -72,7 +72,7 @@ In every harness the settings name in `hooks`, add to the user's hooks, alongsid
 
 A harness that asks to trust a new hook: the owner trusts it.
 
-Then run a short non-interactive session of each of these harnesses in the repository.
+Then run `lgtm run start` in the repository, because a hook records only in a directory with a run. After it, run a short non-interactive session of each of these harnesses in the repository.
 
 ## 7. Check
 

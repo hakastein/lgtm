@@ -23,9 +23,16 @@ func builtin(t *testing.T) *machine.Machine {
 	return &s.Pipeline
 }
 
+func begin(t *testing.T) (*pipeline.State, *machine.Machine) {
+	t.Helper()
+	st, m := pipeline.NewState(nil), builtin(t)
+	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
+	return st, m
+}
+
 func walk(t *testing.T, st *pipeline.State, m *machine.Machine, events ...string) *pipeline.Task {
 	t.Helper()
-	task := st.Task("T-1", m)
+	task := st.Tasks["T-1"]
 	for _, event := range events {
 		var err error
 		task, err = st.Advance("T-1", event, m)
@@ -50,9 +57,9 @@ func limit(t *testing.T, m *machine.Machine, e machine.Edge) int {
 }
 
 func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := begin(t)
 
-	assert.Equal(t, "design", st.Task("T-1", m).Step)
+	assert.Equal(t, "design", st.Tasks["T-1"].Step)
 	for _, step := range []struct{ event, want string }{
 		{"DONE", "design-review"}, {"DONE", "approval"}, {"APPROVED", "tests"}, {"DONE", "development"}, {"DONE", "review"},
 		{"PASS", "qa"}, {"PASS", "landing"}, {"LANDED", "done"},
@@ -66,7 +73,7 @@ func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
 }
 
 func TestTriageSendsCodeFindingsToDevelopmentAndTestFindingsToTests(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := begin(t)
 
 	walk(t, st, m, toReview...)
 	assert.Equal(t, "development", walk(t, st, m, "NEEDS_FIX", "FIX").Step)
@@ -77,7 +84,7 @@ func TestTriageSendsCodeFindingsToDevelopmentAndTestFindingsToTests(t *testing.T
 }
 
 func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := begin(t)
 	n := limit(t, m, fix)
 
 	walk(t, st, m, toReview...)
@@ -100,7 +107,7 @@ func TestFindingsLoopUntilTheLimitStopsForTheOwnerWhoseDecisionStartsItAnew(t *t
 }
 
 func TestTestFindingsLoopUnderTheirOwnLimitUntilTheOwnerSendsThemBackToTests(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := begin(t)
 
 	walk(t, st, m, toReview...)
 	walk(t, st, m, "NEEDS_FIX", "FIX", "DONE")
@@ -121,7 +128,7 @@ func TestTestFindingsLoopUnderTheirOwnLimitUntilTheOwnerSendsThemBackToTests(t *
 }
 
 func TestTriageRedesignStopsForTheOwner(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := begin(t)
 
 	walk(t, st, m, toReview...)
 	assert.Equal(t, "review-triage", walk(t, st, m, "NEEDS_FIX").Step)
@@ -134,7 +141,7 @@ func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
 		{"DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT"},
 		{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT"},
 	} {
-		st, m := pipeline.NewState(nil), builtin(t)
+		st, m := begin(t)
 
 		assert.Equal(t, "review-gate", walk(t, st, m, events...).Step, events)
 		assert.Equal(t, "design", walk(t, st, m, "REDESIGN").Step, events)
@@ -142,7 +149,7 @@ func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
 }
 
 func TestAFailedQAStartsTheTestsOverWithReview(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
+	st, m := begin(t)
 
 	walk(t, st, m, toReview...)
 	task := walk(t, st, m, "PASS", "FAIL")
@@ -169,15 +176,14 @@ func TestEachPhaseEndsATaskItsOwnWay(t *testing.T) {
 		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT", "ABANDONED"}, "abandoned"},
 		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "ABANDONED"}, "abandoned"},
 	} {
-		st, m := pipeline.NewState(nil), builtin(t)
+		st, m := begin(t)
 
 		assert.Equal(t, c.want, walk(t, st, m, c.events...).Step, c.events)
 	}
 }
 
 func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {
-	st, m := pipeline.NewState(nil), builtin(t)
-	st.Task("T-1", m)
+	st, m := begin(t)
 
 	_, err := st.Advance("T-1", "PASS", m)
 
@@ -189,10 +195,90 @@ func TestEveryStepIsTimedFromEntryToEvent(t *testing.T) {
 	st, m := pipeline.NewState(nil), builtin(t)
 	clock := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	st.Now = func() time.Time { clock = clock.Add(time.Minute); return clock }
+	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
 
 	task := walk(t, st, m, "DONE", "DONE", "APPROVED")
 
 	require.Len(t, task.Visits, 4)
 	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
 	assert.Equal(t, pipeline.Visit{Step: "tests", Round: 1, Entered: clock}, task.Visits[3])
+}
+
+func TestFindReturnsTheTaskAndRefusesAnUnknownOne(t *testing.T) {
+	known := &pipeline.Task{Step: "design", Round: 1}
+	st := pipeline.NewState(map[string]*pipeline.Task{"T-1": known})
+
+	got, err := st.Find("T-1")
+	require.NoError(t, err)
+	assert.Same(t, known, got)
+
+	got, err = st.Find("T1")
+	assert.Nil(t, got)
+	assert.EqualError(t, err, "task T1 does not exist")
+	assert.Len(t, st.Tasks, 1, "a lookup brings no task into being")
+}
+
+func TestAdvanceRefusesAnUnknownTaskLikeFind(t *testing.T) {
+	st := pipeline.NewState(nil)
+
+	_, err := st.Advance("T-1", "DONE", builtin(t))
+
+	assert.EqualError(t, err, "task T-1 does not exist")
+	assert.Empty(t, st.Tasks)
+}
+
+func TestAnEmptyTaskIDIsRefusedWhateverTheStateHolds(t *testing.T) {
+	st := pipeline.NewState(map[string]*pipeline.Task{"": {Step: "design", Round: 1}})
+
+	assert.EqualError(t, pipeline.CheckID(""), "the task ID is empty")
+	assert.NoError(t, pipeline.CheckID("T-1"))
+	got, err := st.Find("")
+	assert.Nil(t, got)
+	assert.EqualError(t, err, "the task ID is empty")
+	_, err = st.Advance("", "DONE", builtin(t))
+	assert.EqualError(t, err, "the task ID is empty")
+}
+
+func ownPipeline(t *testing.T) *machine.Machine {
+	t.Helper()
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+roles:
+  worker: {assignment: write}
+  checker: {assignment: check}
+pipeline:
+  initial: write
+  states:
+    write: {meta: {roles: [worker]}, on: {DONE: check}}
+    check:
+      meta: {roles: [checker]}
+      on:
+        PASS: done
+        FAIL:
+          - {target: write, guard: {type: limit, params: {max: 3}}}
+          - done
+    done: {type: final}
+`), 0o644))
+	s, err := settings.Load(t.TempDir(), repo)
+	require.NoError(t, err)
+	return &s.Pipeline
+}
+
+func TestATaskIsUntouchedWhileItStandsAtTheStepItWasCreatedAt(t *testing.T) {
+	m := ownPipeline(t)
+	st := pipeline.NewState(map[string]*pipeline.Task{"T-1": pipeline.Start(m, time.Now())})
+
+	assert.True(t, st.Tasks["T-1"].Untouched())
+
+	task, err := st.Advance("T-1", "DONE", m)
+	require.NoError(t, err)
+	assert.False(t, task.Untouched(), "an event moved it")
+
+	task, err = st.Advance("T-1", "FAIL", m)
+	require.NoError(t, err)
+	require.Equal(t, st.Tasks["T-1"].Visits[0].Step, task.Step, "back at the first step")
+	assert.False(t, task.Untouched(), "its history is longer than one visit")
+
+	ended := &pipeline.Task{Step: "done", Visits: []pipeline.Visit{{Step: "write", Round: 1, Outcome: "DONE"}}}
+	assert.False(t, ended.Untouched(), "its one visit has an outcome")
 }

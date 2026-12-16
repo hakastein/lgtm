@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -244,10 +245,93 @@ func TestValuesMergeFilesAndPairsOverTheValuesBefore(t *testing.T) {
 	}`, string(doc))
 }
 
-func TestValuesRefuseAPairWithoutAValue(t *testing.T) {
+func TestValuesApplyThePairsInTheOrderGiven(t *testing.T) {
+	whole := `tools.t={check: "true", for: [all]}`
+	narrow := `tools.t.check="false"`
+
+	// A map would pick the winner at random, so the pairs are applied 40 times in both orders.
+	for range 40 {
+		later, err := settings.Values(nil, nil, []string{whole, narrow})
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"tools": {"t": {"check": "false", "for": ["all"]}}}`, string(later))
+
+		earlier, err := settings.Values(nil, nil, []string{narrow, whole})
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"tools": {"t": {"check": "true", "for": ["all"]}}}`, string(earlier))
+	}
+}
+
+func TestValuesRefuseAPairWithoutAValueNamingThePairAlone(t *testing.T) {
 	_, err := settings.Values(nil, nil, []string{"limits.claude.seven_day"})
 
-	require.ErrorContains(t, err, "want key=value")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "limits.claude.seven_day: want key=value")
+	assert.NotContains(t, err.Error(), "--set")
+}
+
+func TestValuesRefuseAPairWhoseValueIsNotYAMLNamingThePairAlone(t *testing.T) {
+	_, err := settings.Values(nil, nil, []string{"models=[a"})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "models=[a")
+	assert.NotContains(t, err.Error(), "--set")
+}
+
+func TestValuesAndUnsetReadTheValuesBeforeThemAlike(t *testing.T) {
+	broken := []byte(`{"models": [`)
+
+	_, set := settings.Values(broken, nil, []string{"limits.claude.seven_day=80"})
+	_, unset := settings.Unset(broken, []string{"models"})
+
+	require.Error(t, set)
+	require.Error(t, unset)
+	assert.EqualError(t, unset, set.Error())
+}
+
+func TestUnsetRemovesTheKeyAndLeavesItsSiblings(t *testing.T) {
+	base := []byte(`{"limits": {"claude": {"seven_day": 80, "five_hour": 90}}, "roles": {"lead": {"models": ["a"]}}, "models": ["m"]}`)
+
+	doc, err := settings.Unset(base, []string{"limits.claude.seven_day", "models"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"limits": {"claude": {"five_hour": 90}}, "roles": {"lead": {"models": ["a"]}}}`, string(doc))
+}
+
+func TestUnsetOfAKeyWithChildrenRemovesThemAll(t *testing.T) {
+	base := []byte(`{"tools": {"t": {"check": true, "for": ["all"]}, "u": {"check": false}}}`)
+
+	doc, err := settings.Unset(base, []string{"tools.t"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"tools": {"u": {"check": false}}}`, string(doc))
+}
+
+func TestUnsetOfTheLastKeyLeavesNothing(t *testing.T) {
+	base := []byte(`{"limits": {"claude": {"seven_day": 80}}}`)
+
+	doc, err := settings.Unset(base, []string{"limits.claude.seven_day"})
+
+	require.NoError(t, err)
+	assert.Nil(t, doc)
+}
+
+func TestUnsetRefusesAKeyThatIsNotInTheValues(t *testing.T) {
+	base := []byte(`{"limits": {"claude": {"seven_day": 80}}}`)
+
+	for _, key := range []string{"nope", "limits.codex", "limits.claude.seven_day.deeper"} {
+		_, err := settings.Unset(base, []string{key})
+
+		assert.ErrorContains(t, err, key)
+	}
+}
+
+func TestUnsetKeepsANullThatHidesAKeyOfTheLayersBelow(t *testing.T) {
+	base := []byte(`{"models": null, "limits": {"claude": {"seven_day": 80}}}`)
+
+	doc, err := settings.Unset(base, []string{"limits.claude.seven_day"})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"models": null}`, string(doc))
 }
 
 func TestTheRepositorysPipelineReplacesThePersonalOneWhole(t *testing.T) {
@@ -275,4 +359,172 @@ pipeline:
 	assert.NotContains(t, s.Roles, "architect")
 	assert.NotContains(t, s.Sources, "pipeline.states.design.on.DONE")
 	assert.Equal(t, filepath.Join(repo, settings.FileName), s.Sources["pipeline.initial"])
+}
+
+// runTool is a complete tool; taskTool refines it with a `check` of its own and has no `for`, so it loads only over the run's.
+const (
+	runTool  = `{"tools": {"t": {"check": "true", "for": ["all"]}}}`
+	taskTool = `{"tools": {"t": {"check": "false"}}}`
+)
+
+// loadWith is the load a caller of CheckChange passes: the settings files of the test with the layers over them.
+func loadWith(t *testing.T, files string) func(...settings.Layer) error {
+	t.Helper()
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), files)
+	return func(layers ...settings.Layer) error {
+		_, err := settings.Load(configDir, repo, layers...)
+		return err
+	}
+}
+
+func TestLayersGiveTheRunsDocumentBeforeTheTasksAndLeaveOutAMissingOne(t *testing.T) {
+	v := settings.StoredValues{Run: []byte(`{"models": ["run"]}`), Tasks: map[string][]byte{"T-1": []byte(`{"models": ["task"]}`)}}
+
+	assert.Equal(t, []settings.Layer{{Source: "run", Doc: v.Run}}, v.Layers(""))
+	assert.Equal(t, []settings.Layer{{Source: "run", Doc: v.Run}, {Source: "task T-1", Doc: v.Tasks["T-1"]}}, v.Layers("T-1"))
+	assert.Equal(t, []settings.Layer{{Source: "run", Doc: v.Run}}, v.Layers("T-2"), "a task without values stands with the run")
+	assert.Equal(t, []settings.Layer{{Source: "task T-1", Doc: v.Tasks["T-1"]}}, settings.StoredValues{Tasks: v.Tasks}.Layers("T-1"))
+	assert.Empty(t, settings.StoredValues{}.Layers(""))
+	assert.Empty(t, settings.StoredValues{}.Layers("T-1"))
+}
+
+func TestLayersLoadTheTasksValuesOverTheRunsOverTheFiles(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [file]\n")
+	v := settings.StoredValues{Run: []byte(`{"models": ["run"], "limits": {"claude": {"five_hour": 90}}}`),
+		Tasks: map[string][]byte{"T-1": []byte(`{"models": ["task"]}`)}}
+
+	forRun, err := settings.Load(configDir, repo, v.Layers("")...)
+	require.NoError(t, err)
+	forTask, err := settings.Load(configDir, repo, v.Layers("T-1")...)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"run"}, forRun.Models)
+	assert.Equal(t, []string{"task"}, forTask.Models)
+	assert.Equal(t, 90.0, forTask.Limits["claude"]["five_hour"])
+}
+
+func TestRemovingTheRunsValuesIsRefusedWhenTheFilesAloneDoNotLoad(t *testing.T) {
+	// The files alone name no price list: the run's values supply it, and so does every task without values of its own
+	// (what such a task loads is the run's scope).
+	load := loadWith(t, "models: [m]\nprices: \"\"\n")
+	v := settings.StoredValues{Run: []byte(`{"prices": "p.json"}`)}
+
+	err := v.CheckChange("", nil, load)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the run would no longer load")
+	assert.Contains(t, err.Error(), "prices")
+}
+
+func TestAChangeOfTheRunIsAcceptedWhenTheRunAndItsTasksStillLoad(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	v := settings.StoredValues{Run: []byte(runTool), Tasks: map[string][]byte{"T-1": []byte(taskTool)}}
+
+	assert.NoError(t, v.CheckChange("", []byte(`{"tools": {"t": {"check": "true", "for": ["all"]}}, "models": ["x"]}`), load))
+	assert.NoError(t, settings.StoredValues{}.CheckChange("", []byte(`{"models": ["x"]}`), load))
+}
+
+func TestAChangeOfTheRunIsRefusedWhenATaskWithValuesWouldStopLoadingAndNamesTheFirstByID(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	v := settings.StoredValues{Run: []byte(runTool), Tasks: map[string][]byte{"T-5": []byte(taskTool)}}
+
+	err := v.CheckChange("", nil, load)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "task T-5 would no longer load")
+	assert.Contains(t, err.Error(), "tools.t needs for")
+	assert.NotContains(t, err.Error(), "the run")
+
+	v.Tasks = map[string][]byte{"T-5": []byte(taskTool), "T-2": []byte(taskTool), "T-9": []byte(taskTool)}
+	err = v.CheckChange("", nil, load)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "task T-2 would no longer load")
+	assert.NotContains(t, err.Error(), "T-5")
+}
+
+func TestAChangeOfATaskIsRefusedWhenItBreaksTheTaskAndAcceptedWhenItRemovesItsValues(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	v := settings.StoredValues{Run: []byte(runTool), Tasks: map[string][]byte{"T-1": []byte(taskTool), "T-2": []byte(taskTool)}}
+
+	err := v.CheckChange("T-1", []byte(`{"tools": {"t": {"for": ["nobody"]}}}`), load)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "task T-1 would no longer load")
+	assert.NoError(t, v.CheckChange("T-1", nil, load), "the task stands with the run, which loads")
+	assert.NoError(t, v.CheckChange("T-3", []byte(`{"models": ["x"]}`), load), "a task without values gets its first")
+}
+
+func TestAChangeOfATaskLeavesTheRunAndTheOtherTasksAlone(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	// The run's values lack `for`, so the run and T-2 do not load; T-1 supplies it.
+	v := settings.StoredValues{Run: []byte(`{"tools": {"t": {"check": "true"}}}`),
+		Tasks: map[string][]byte{"T-1": []byte(`{"tools": {"t": {"for": ["all"]}}}`), "T-2": []byte(`{"models": ["x"]}`)}}
+
+	assert.NoError(t, v.CheckChange("T-1", []byte(`{"tools": {"t": {"for": ["all"]}}, "models": ["y"]}`), load))
+}
+
+func TestARunThatDoesNotLoadCanBeRepairedAndBlocksNothing(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	// The run's values name a tool without `for`.
+	v := settings.StoredValues{Run: []byte(`{"tools": {"t": {"check": "true"}}}`)}
+
+	assert.NoError(t, v.CheckChange("", []byte(runTool), load), "repaired by adding the key")
+	assert.NoError(t, v.CheckChange("", nil, load), "repaired by removing everything")
+	assert.NoError(t, v.CheckChange("", []byte(`{"tools": {"t": {"check": "false"}}}`), load), "still broken, stored without a refusal")
+	assert.NoError(t, v.CheckChange("", []byte(`{"tools": {"t": {"check": "true"}}, "models": ["x"]}`), load), "another key beside the broken one")
+}
+
+func TestARunThatDoesNotLoadStillRefusesAChangeThatBreaksATaskThatLoaded(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	// The run's values lack `for` and do not load alone; T-1 supplies it and loads.
+	v := settings.StoredValues{Run: []byte(`{"tools": {"t": {"check": "true"}}}`),
+		Tasks: map[string][]byte{"T-1": []byte(`{"tools": {"t": {"for": ["all"]}}}`)}}
+
+	err := v.CheckChange("", []byte(`{"tools": {"t": {"for": ["all"]}}}`), load)
+	require.Error(t, err, "the run does not load before or after, and T-1 would lose `check`")
+	assert.Contains(t, err.Error(), "task T-1 would no longer load")
+	assert.NotContains(t, err.Error(), "the run")
+	assert.NoError(t, v.CheckChange("", []byte(runTool), load), "repaired, and T-1 still loads")
+	assert.NoError(t, v.CheckChange("", []byte(`{"tools": {"t": {"check": "x"}}, "models": ["x"]}`), load), "left broken, T-1 still loads")
+}
+
+func TestATaskThatDoesNotLoadBlocksNoChangeAndCanBeRepaired(t *testing.T) {
+	load := loadWith(t, "models: [m]\n")
+	// T-1 names a tool with no `for`, and the run has none to give.
+	v := settings.StoredValues{Run: []byte(`{"models": ["a"]}`), Tasks: map[string][]byte{"T-1": []byte(`{"tools": {"t": {"check": "true"}}}`)}}
+
+	assert.NoError(t, v.CheckChange("", []byte(`{"models": ["b"]}`), load), "a broken task does not block the run")
+	assert.NoError(t, v.CheckChange("", nil, load))
+	assert.NoError(t, v.CheckChange("T-1", []byte(runTool), load), "repaired")
+	assert.NoError(t, v.CheckChange("T-1", nil, load), "repaired by removing its values")
+	assert.NoError(t, v.CheckChange("T-1", []byte(`{"tools": {"t": {"check": "false"}}}`), load), "left broken")
+}
+
+func TestAChangeIsRefusedForAProblemOnlyTheCallersLoadFinds(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n")
+	known := map[string]bool{"claude": true}
+	load := func(layers ...settings.Layer) error {
+		s, err := settings.Load(configDir, repo, layers...)
+		if err != nil {
+			return err
+		}
+		for harness := range s.Limits {
+			if !known[harness] {
+				return errors.New("limits." + harness + ": no such harness")
+			}
+		}
+		return nil
+	}
+	v := settings.StoredValues{Run: []byte(`{"limits": {"claude": {"five_hour": 80}}}`)}
+
+	assert.NoError(t, v.CheckChange("", []byte(`{"limits": {"claude": {"five_hour": 90}}}`), load))
+	err := v.CheckChange("", []byte(`{"limits": {"claud": {"five_hour": 80}}}`), load)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the run would no longer load")
+	assert.Contains(t, err.Error(), "limits.claud: no such harness")
 }

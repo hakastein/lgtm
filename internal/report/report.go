@@ -149,7 +149,7 @@ type request struct {
 
 // Build returns the report on the run of repo, empty when repo has no run. roles are the role names a brief file
 // name may carry; m is the pipeline, nil when the settings do not load.
-func Build(db *store.DB, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
+func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
 	r := &Report{Repo: repo, Generated: now, Tasks: []Task{}, Roles: []Group{}, Models: []Group{}, Steps: []Step{},
 		Sessions: []Session{}, Drivers: []Driver{}, StepOrder: []string{}}
 	if m != nil {
@@ -159,11 +159,9 @@ func Build(db *store.DB, repo string, roles []string, m *machine.Machine, now ti
 	if err != nil || run == 0 {
 		return r, err
 	}
-	var started string
-	if err := db.QueryRow("SELECT started FROM runs WHERE id = ?", run).Scan(&started); err != nil {
+	if r.Started, err = db.Started(run); err != nil {
 		return nil, err
 	}
-	r.Started = store.ParseTime(started)
 	r.First, r.Last = r.Started, r.Started
 
 	st, err := db.State(run)
@@ -426,77 +424,47 @@ func longestPrefix(s string, names []string) string {
 	return best
 }
 
-func orchestrators(db *store.DB, run int64) (map[string]bool, error) {
-	rows, err := db.Query("SELECT DISTINCT driver, session FROM calls WHERE run = ? AND session != ''", run)
+func orchestrators(db *store.Reader, run int64) (map[string]bool, error) {
+	sessions, err := db.CallerSessions(run)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[string]bool{}
-	for rows.Next() {
-		var driver, session string
-		if err := rows.Scan(&driver, &session); err != nil {
-			return nil, err
-		}
-		out[driver+"\x00"+session] = true
+	for _, s := range sessions {
+		out[s.Driver+"\x00"+s.Session] = true
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-func activity(db *store.DB, run int64) (map[string][]request, map[string][]time.Time, error) {
-	rows, err := db.Query(`SELECT r.journal, r.time, r.model, r.input, r.output, r.cache_read, r.cache_write, r.cache_write_1h,
-		r.reasoning, r.cost FROM requests r JOIN sessions s ON s.journal = r.journal WHERE s.run = ? ORDER BY r.time`, run)
+func activity(db *store.Reader, run int64) (map[string][]request, map[string][]time.Time, error) {
+	stored, err := db.Requests(run)
 	if err != nil {
 		return nil, nil, err
 	}
 	requests := map[string][]request{}
-	for rows.Next() {
-		var journal, at string
-		var q request
-		if err := rows.Scan(&journal, &at, &q.model, &q.usage.Input, &q.usage.Output, &q.usage.CacheRead, &q.usage.CacheWrite,
-			&q.usage.CacheWrite1h, &q.usage.Reasoning, &q.cost); err != nil {
-			rows.Close()
-			return nil, nil, err
+	for journal, qs := range stored {
+		for _, q := range qs {
+			u := q.Usage
+			requests[journal] = append(requests[journal], request{time: q.Time, model: q.Model, cost: q.Cost,
+				usage: Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadInputTokens,
+					CacheWrite: u.CacheCreationInputTokens, CacheWrite1h: u.CacheCreation1hInputTokens, Reasoning: u.ReasoningOutputTokens}})
 		}
-		q.time = store.ParseTime(at)
-		requests[journal] = append(requests[journal], q)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	rows, err = db.Query(`SELECT p.journal, p.time FROM prompts p JOIN sessions s ON s.journal = p.journal WHERE s.run = ?
-		ORDER BY p.time`, run)
+	prompts, err := db.Prompts(run)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	prompts := map[string][]time.Time{}
-	for rows.Next() {
-		var journal, at string
-		if err := rows.Scan(&journal, &at); err != nil {
-			return nil, nil, err
-		}
-		prompts[journal] = append(prompts[journal], store.ParseTime(at))
-	}
-	return requests, prompts, rows.Err()
+	return requests, prompts, nil
 }
 
-func driverStats(db *store.DB, run int64, sessions []store.Session) ([]Driver, error) {
-	rows, err := db.Query("SELECT driver, count(*), max(time) FROM events WHERE run = ? GROUP BY driver", run)
+func driverStats(db *store.Reader, run int64, sessions []store.Session) ([]Driver, error) {
+	events, err := db.EventsByDriver(run)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	byName := map[string]*Driver{}
-	for rows.Next() {
-		var d Driver
-		var last string
-		if err := rows.Scan(&d.Name, &d.Events, &last); err != nil {
-			return nil, err
-		}
-		d.LastEvent = store.ParseTime(last)
-		byName[d.Name] = &d
+	for _, e := range events {
+		byName[e.Driver] = &Driver{Name: e.Driver, Events: e.Events, LastEvent: e.Last}
 	}
 	for _, s := range sessions {
 		if byName[s.Driver] == nil {
@@ -508,5 +476,5 @@ func driverStats(db *store.DB, run int64, sessions []store.Session) ([]Driver, e
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		out = append(out, *byName[name])
 	}
-	return out, rows.Err()
+	return out, nil
 }

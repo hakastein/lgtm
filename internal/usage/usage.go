@@ -58,7 +58,7 @@ type payload struct {
 
 // Hook records the hook event data that the harness of driver sent, and returns the event as recorded. It returns
 // nil and no error when the session works in no directory with a run: such events are not kept.
-func Hook(db *store.DB, driver string, data []byte, now time.Time) (*store.Event, error) {
+func Hook(db *store.Cache, driver string, data []byte, now time.Time) (*store.Event, error) {
 	if _, err := get(driver); err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func Caller() (driver, session string) {
 }
 
 // Without wait, an ingest already running makes this one a no-op: what it missed waits for the next ingest.
-func Ingest(db *store.DB, wait bool) error {
+func Ingest(db *store.Cache, wait bool) error {
 	lock := flock.New(db.Path + ".ingest.lock")
 	if wait {
 		if err := lock.Lock(); err != nil {
@@ -112,11 +112,15 @@ func Ingest(db *store.DB, wait bool) error {
 		if err != nil {
 			return nil, err
 		}
+		values, err := db.StoredValues(run)
+		if err != nil {
+			return nil, err
+		}
 		configDir, err := os.UserConfigDir()
 		if err != nil {
 			return nil, err
 		}
-		s, err := settings.Load(configDir, repo)
+		s, err := settings.Load(configDir, repo, values.Layers("")...)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +148,7 @@ func Ingest(db *store.DB, wait bool) error {
 	return nil
 }
 
-func read(db *store.DB, s store.Session, catalogOf func(run int64) (prices.Catalog, error)) (bool, error) {
+func read(db *store.Cache, s store.Session, catalogOf func(run int64) (prices.Catalog, error)) (bool, error) {
 	d, err := get(s.Driver)
 	if err != nil {
 		return false, db.Failed(s.Journal, err)

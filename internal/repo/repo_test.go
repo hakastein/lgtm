@@ -361,3 +361,54 @@ func TestCheckWorktreeAndHeadAnswerForTheDirectoryWhateverGitDirIsExported(t *te
 	require.NoError(t, err)
 	assert.Equal(t, want, head)
 }
+
+func TestCheckWorktreeRefusesAnEmptyGitInsideTheMainTreeAsNotItsOwnTree(t *testing.T) {
+	main := real(t, t.TempDir())
+	git(t, main, "init", "-q", "-b", "main")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+
+	asDirectory := filepath.Join(main, "dir")
+	require.NoError(t, os.MkdirAll(filepath.Join(asDirectory, ".git"), 0o755))
+	asFile := filepath.Join(main, "file")
+	require.NoError(t, os.Mkdir(asFile, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(asFile, ".git"), nil, 0o644))
+
+	for _, dir := range []string{asDirectory, asFile} {
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			err := repo.CheckWorktree(dir, main, "main")
+
+			require.Error(t, err)
+			assert.ErrorContains(t, err, "no working tree at "+dir)
+		})
+	}
+}
+
+func TestMainOfALinkedWorktreeTakesCoreWorktreeVerbatimWhateverItsValue(t *testing.T) {
+	base := real(t, t.TempDir())
+	gitdir := filepath.Join(base, "g")
+	tree := filepath.Join(gitdir, "on")
+	git(t, base, "init", "-q", "-b", "trunk", "--separate-git-dir", gitdir, tree)
+	git(t, tree, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "config", "--file", filepath.Join(gitdir, "config"), "core.worktree", "on")
+	linked := filepath.Join(base, "wt")
+	git(t, tree, "worktree", "add", "-q", "-b", "b2", linked)
+
+	got, err := repo.Main(linked)
+
+	require.NoError(t, err)
+	assert.Equal(t, tree, got, "not %s, which a boolean reading of the value would make", filepath.Join(gitdir, "true"))
+}
+
+func TestMainOfACheckoutWhoseGitDirectoryNamesAnotherTreeIsThatTree(t *testing.T) {
+	base := real(t, t.TempDir())
+	checkout := filepath.Join(base, "m")
+	tree := filepath.Join(base, "t")
+	require.NoError(t, os.Mkdir(tree, 0o755))
+	git(t, base, "init", "-q", "-b", "trunk", checkout)
+	git(t, base, "config", "--file", filepath.Join(checkout, ".git", "config"), "core.worktree", tree)
+
+	got, err := repo.Main(checkout)
+
+	require.NoError(t, err)
+	assert.Equal(t, tree, got)
+}

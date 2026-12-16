@@ -25,7 +25,7 @@ Start every run by calling `lgtm --help`, and call `lgtm <command> --help` for e
 
 ### What you do yourself
 
-You run `lgtm` commands and the mechanical commands of `by: orchestrator` steps, write the briefs and the task file at the paths `task show` prints, and pipe a command role's output into its `write` (see Brief). Every other change to a file or to a text outside the repository (code, tests, designs, settings, run-wide records, issue, pull request and comment texts) is made by a subagent you brief.
+You run `lgtm` commands and the mechanical commands of `by: orchestrator` steps, write the briefs and the task file at the paths `task show` prints, and pipe a role's output into its `write` when the role could not write it (see Brief). Every other change to a file or to a text outside the repository (code, tests, designs, settings, run-wide records, issue, pull request and comment texts) is made by a subagent you brief.
 
 ### Steps
 
@@ -94,7 +94,7 @@ Have a subagent write the answers to `interview.md`. Apply run or task **Setting
 
 ## Brief
 
-Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). For a command role, after it ends, pipe what it printed into its `write` unless its `answer` changed during this launch (a command that follows the brief writes the answer itself).
+Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). After a role ends, pipe what it printed into its `write` unless its `answer` changed during this launch (a role that follows the brief writes the answer itself, and replies with the whole answer only when `write` fails).
 
 ## Owner gates
 

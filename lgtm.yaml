@@ -24,10 +24,10 @@ pipeline:
       meta: {branch: true}
       states:
         tests:
-          meta: {roles: [test-writer], inputs: [design, tests, review, review-triage, qa]}
+          meta: {roles: [test-writer], inputs: [design, design-review, tests, review, review-triage, qa]}
           on: {DONE: development, DESIGN_DOES_NOT_FIT: review-gate}
         development:
-          meta: {roles: [developer], inputs: [design, tests, development, review, review-triage, qa]}
+          meta: {roles: [developer], inputs: [design, design-review, tests, development, review, review-triage, qa]}
           on: {DONE: review, DESIGN_DOES_NOT_FIT: review-gate}
         review:
           meta: {roles: [reviewer-task, reviewer-tests, reviewer-texts, llamer, architect-check], inputs: [design, design-review, tests, development, review, qa]}

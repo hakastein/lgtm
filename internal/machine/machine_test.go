@@ -351,6 +351,9 @@ initial: design
 states:
   design:
     meta: {roles: [architect]}
+    on: {DONE: prepare}
+  prepare:
+    meta: {by: orchestrator}
     on: {DONE: review}
   review:
     meta: {roles: [reviewer], ` + inputs + `}
@@ -376,11 +379,37 @@ func problemsAbout(problems []string, words ...string) []string {
 	return out
 }
 
-func TestMetaInputsNameTheStepsWhoseAnswersAStepReads(t *testing.T) {
+func TestMetaInputsNameTheStepsWhoseAnswersAStepReadsIncludingItselfAndOtherGroups(t *testing.T) {
 	m := parse(t, inputsPipeline("inputs: [design, review]"))
 
 	assert.Equal(t, []string{"design", "review"}, m.States["review"].Meta.Inputs)
 	assert.Empty(t, m.Validate(anyRole), "a step may name itself: a review reads the findings of the rounds before")
+
+	grouped := parse(t, `
+initial: plan
+states:
+  plan:
+    initial: design
+    states:
+      design:
+        meta: {roles: [architect], inputs: [design]}
+        on: {DONE: approved}
+      approved: {type: final}
+    on: {approved: build}
+  build:
+    initial: write
+    states:
+      write:
+        meta: {roles: [developer], inputs: [design, write, check]}
+        on: {DONE: check}
+      check:
+        meta: {roles: [reviewer], inputs: [design, write, check]}
+        on: {PASS: done, FAIL: [{target: write, guard: {type: limit, params: {max: 2}}}, done]}
+      done: {type: final}
+    on: {done: finished}
+  finished: {type: final}
+`)
+	assert.Empty(t, grouped.Validate(anyRole), "a step in one group may read answers of steps in other groups")
 }
 
 func TestAWorkflowWithoutInputsIsValid(t *testing.T) {
@@ -391,18 +420,17 @@ func TestAWorkflowWithoutInputsIsValid(t *testing.T) {
 }
 
 func TestValidateRefusesAnInputThatIsNotAStepWithRoles(t *testing.T) {
-	m := parse(t, inputsPipeline("inputs: [design, nope, approval, done]"))
-
-	problems := m.Validate(anyRole)
+	m := parse(t, inputsPipeline("inputs: [design, nope, prepare, approval, done]"))
 
 	assert.ElementsMatch(t, []string{
 		"pipeline.states.review.meta.inputs: nope is not a step with roles",
+		"pipeline.states.review.meta.inputs: prepare is not a step with roles",
 		"pipeline.states.review.meta.inputs: approval is not a step with roles",
 		"pipeline.states.review.meta.inputs: done is not a step with roles",
-	}, problems)
+	}, m.Validate(anyRole))
 }
 
-func TestValidateRefusesAGroupAsAnInputAndInputsOnAGroup(t *testing.T) {
+func TestValidateRefusesAGroupOrGroupExitAsAnInputAndInputsOnAGroup(t *testing.T) {
 	m := parse(t, `
 initial: build
 states:
@@ -414,16 +442,23 @@ states:
         meta: {roles: [developer]}
         on: {DONE: built}
       built: {type: final}
-    on: {built: check}
-  check:
-    meta: {roles: [reviewer], inputs: [build]}
-    on: {PASS: done}
+    on: {built: verify}
+  verify:
+    initial: check
+    states:
+      check:
+        meta: {roles: [reviewer], inputs: [build, built, nope]}
+        on: {PASS: ok}
+      ok: {type: final}
+    on: {ok: done}
   done: {type: final}
 `)
 
 	problems := m.Validate(anyRole)
 
-	assert.Contains(t, problems, "pipeline.states.check.meta.inputs: build is not a step with roles")
+	assert.Contains(t, problems, "pipeline.states.verify.states.check.meta.inputs: build is not a step with roles")
+	assert.Contains(t, problems, "pipeline.states.verify.states.check.meta.inputs: built is not a step with roles")
+	assert.Contains(t, problems, "pipeline.states.verify.states.check.meta.inputs: nope is not a step with roles")
 	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.build", "inputs"), "a group has no inputs; its steps have them")
 }
 
@@ -433,18 +468,27 @@ initial: design
 states:
   design:
     meta: {roles: [architect]}
+    on: {DONE: prepare}
+  prepare:
+    meta: {by: orchestrator, inputs: [design]}
     on: {DONE: approval}
   approval:
     meta: {by: owner, inputs: [design]}
     on: {APPROVED: done}
-  done: {type: final}
+  done:
+    type: final
+    meta: {inputs: [design]}
 `)
 
-	assert.NotEmpty(t, problemsAbout(m.Validate(anyRole), "pipeline.states.approval", "inputs"))
+	problems := m.Validate(anyRole)
+
+	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.prepare", "inputs"))
+	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.approval", "inputs"))
+	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.done"))
 }
 
 func TestValidateRefusesAStepNamedBriefsBecauseTheBriefsFolderSitsBesideTheSteps(t *testing.T) {
-	m := parse(t, `
+	topLevel := parse(t, `
 initial: briefs
 states:
   briefs:
@@ -452,19 +496,49 @@ states:
     on: {DONE: done}
   done: {type: final}
 `)
+	assert.NotEmpty(t, problemsAbout(topLevel.Validate(anyRole), "briefs"))
 
-	assert.NotEmpty(t, problemsAbout(m.Validate(anyRole), "briefs"))
+	inGroup := parse(t, `
+initial: plan
+states:
+  plan:
+    initial: briefs
+    states:
+      briefs:
+        meta: {roles: [architect]}
+        on: {DONE: ok}
+      ok: {type: final}
+    on: {ok: done}
+  done: {type: final}
+`)
+	assert.NotEmpty(t, problemsAbout(inGroup.Validate(anyRole), "briefs"))
 }
 
 func TestValidateRefusesAStepNameThatCannotBeAFolderName(t *testing.T) {
-	m := parse(t, `
-initial: "a`+"`"+`b"
-states:
-  "a`+"`"+`b":
-    meta: {roles: [architect]}
-    on: {DONE: done}
-  done: {type: final}
-`)
+	for _, bad := range []string{"..", ".", "a/b", `a\b`, "a`b", `a"b`, "a\nb"} {
+		topLevel := &machine.Machine{
+			Initial: bad,
+			States: map[string]machine.State{
+				bad:    {Meta: machine.Meta{Roles: []string{"architect"}}, On: map[string]machine.Transitions{"DONE": {{Target: "done"}}}},
+				"done": {Type: "final"},
+			},
+		}
+		assert.NotEmpty(t, topLevel.Validate(anyRole), "top-level step %q", bad)
 
-	assert.NotEmpty(t, m.Validate(anyRole))
+		inGroup := &machine.Machine{
+			Initial: "plan",
+			States: map[string]machine.State{
+				"plan": {
+					Initial: bad,
+					States: map[string]machine.State{
+						bad:  {Meta: machine.Meta{Roles: []string{"architect"}}, On: map[string]machine.Transitions{"DONE": {{Target: "ok"}}}},
+						"ok": {Type: "final"},
+					},
+					On: map[string]machine.Transitions{"ok": {{Target: "done"}}},
+				},
+				"done": {Type: "final"},
+			},
+		}
+		assert.NotEmpty(t, inGroup.Validate(anyRole), "grouped step %q", bad)
+	}
 }

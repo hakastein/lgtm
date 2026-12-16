@@ -184,7 +184,8 @@ func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testin
 	t.Setenv("APPDATA", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"m": {"litellm_provider": "anthropic", "mode": "chat"}}`), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte("models: [m]\nprices: "+priceList+"\n"), 0o644))
+	cfg := fmt.Sprintf("models: [m]\nprices: %q\nroles:\n  worker: {assignment: work}\npipeline:\n  initial: work\n  states:\n    work: {meta: {roles: [worker]}, on: {DONE: done}}\n    done: {type: final}\n", priceList)
+	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte(cfg), 0o644))
 	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
 	require.NoError(t, err)
 	defer db.Close()
@@ -198,23 +199,34 @@ func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testin
 	}))
 
 	brief := func(parts ...string) string { return filepath.Join(append([]string{main, ".lgtm"}, parts...)...) }
-	briefs := []struct{ agent, path string }{
-		{"new", brief("tasks", "T-1", "briefs", "review", "2-reviewer-task-opus high.md")},
-		{"old", brief("briefs", "T-1-reviewer-task-opus high-3.md")},
-		{"removed", brief("tasks", "T-7", "briefs", "design", "1-architect.md")},
-	}
 	projects := t.TempDir()
-	orch := []line{prompt("orch", 0, "run the queue")}
-	for i, b := range briefs {
-		orch = append(orch, spawned("orch", float64(i+1), b.agent))
-		writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-"+b.agent+".jsonl"),
-			prompt("orch", float64(i+1), "Follow the brief at "+b.path+". Reply with the first line only."),
-			answer("orch", float64(i+1)+0.5, b.agent+"a", "m", 10, 1),
-		)
-	}
-	main1 := filepath.Join(projects, "orch.jsonl")
-	writeJournal(t, main1, orch...)
-	_, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main1, "cwd": main})), t0)
+	writeJournal(t, filepath.Join(projects, "orch.jsonl"),
+		prompt("orch", 0, "run the queue"),
+		spawned("orch", 1, "new"),
+		spawned("orch", 2, "old"),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-new.jsonl"),
+		prompt("orch", 1, "Follow the brief at "+brief("tasks", "T-1", "briefs", "review", "2-reviewer-task-opus high.md")+". Reply with the first line only."),
+		answer("orch", 1.5, "new-a", "m", 10, 1),
+		spawned("orch", 1.5, "child"),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-child.jsonl"),
+		prompt("orch", 1.5, "inspect the files"),
+		answer("orch", 1.8, "child-a", "m", 10, 1),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-old.jsonl"),
+		prompt("orch", 2, "Follow the brief at "+brief("briefs", "T-1-reviewer-task-opus high-3.md")+". Reply with the first line only."),
+		answer("orch", 2.5, "old-a", "m", 10, 1),
+	)
+	removed := filepath.Join(projects, "removed.jsonl")
+	writeJournal(t, removed,
+		prompt("removed", 3, "Follow the brief at "+brief("tasks", "T-7", "briefs", "design", "1-architect.md")),
+		answer("removed", 3.5, "rem-a", "m", 10, 1),
+	)
+
+	_, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": filepath.Join(projects, "orch.jsonl"), "cwd": main})), t0)
+	require.NoError(t, err)
+	_, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "removed", "transcript_path": removed, "cwd": main})), t0)
 	require.NoError(t, err)
 	require.NoError(t, usage.Ingest(db.Cache, true))
 
@@ -225,19 +237,30 @@ func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testin
 	for _, s := range r.Sessions {
 		got[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(s.Journal), "agent-"), ".jsonl")] = s
 	}
-	for agent, want := range map[string][]any{
+	assert.Equal(t, report.Orchestrator, got["orch"].Kind)
+	for name, want := range map[string][]any{
 		"new":     {report.Role, "T-1", "reviewer-task", "opus high", 2},
+		"child":   {report.Role, "T-1", "reviewer-task", "opus high", 2},
 		"old":     {report.Role, "T-1", "reviewer-task", "opus high", 3},
 		"removed": {report.Role, "T-7", "architect", "", 1},
 	} {
-		s := got[agent]
-		assert.Equal(t, want, []any{s.Kind, s.Task, s.Role, s.Model, s.Round}, agent)
+		s := got[name]
+		assert.Equal(t, want, []any{s.Kind, s.Task, s.Role, s.Model, s.Round}, name)
 	}
 	assert.Equal(t, "tasks/T-1/briefs/review/2-reviewer-task-opus high", filepath.ToSlash(got["new"].Brief))
+	assert.Empty(t, got["child"].Brief)
 	assert.Equal(t, "briefs/T-1-reviewer-task-opus high-3", filepath.ToSlash(got["old"].Brief))
-	ids := []string{}
+	assert.Equal(t, "tasks/T-7/briefs/design/1-architect", filepath.ToSlash(got["removed"].Brief))
+
+	byTask := map[string]int{}
 	for _, task := range r.Tasks {
-		ids = append(ids, task.ID)
+		byTask[task.ID] = task.Requests
 	}
-	assert.Equal(t, []string{"T-1", "T-7"}, ids, "a session of a task that is not in the state keeps the task's ID")
+	assert.Equal(t, map[string]int{"T-1": 3, "T-7": 1}, byTask, "a session of a task not in the state keeps its ID and totals")
+
+	byRole := map[string]int{}
+	for _, role := range r.Roles {
+		byRole[role.Name] = role.Requests
+	}
+	assert.Equal(t, map[string]int{"reviewer-task": 3, "architect": 1}, byRole)
 }

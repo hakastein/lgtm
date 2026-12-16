@@ -243,21 +243,25 @@ func TestAnEmptyTaskIDIsRefusedWhateverTheStateHolds(t *testing.T) {
 }
 
 func TestATaskIDThatIsNotOnePathSegmentIsRefusedWhateverTheStateHolds(t *testing.T) {
-	bad := []string{"..", ".", "../x", "a/b", `a\b`, "a\nb", `a"b`}
+	m := ownPipeline(t)
+	bad := []string{"..", ".", "../x", "a/b", `a\b`, `a"b`, "a'b", "a`b", "a\nb"}
 	tasks := map[string]*pipeline.Task{}
 	for _, id := range bad {
-		tasks[id] = &pipeline.Task{Step: "design", Round: 1}
+		tasks[id] = &pipeline.Task{Step: "write", Round: 1}
 	}
 	st := pipeline.NewState(tasks)
 
-	assert.NoError(t, pipeline.CheckID("T-1"))
+	for _, ok := range []string{"T-1", "33", "feat.1"} {
+		assert.NoError(t, pipeline.CheckID(ok), ok)
+	}
 	for _, id := range bad {
 		assert.Error(t, pipeline.CheckID(id), "%q", id)
 		got, err := st.Find(id)
 		assert.Nil(t, got, "%q", id)
 		assert.Error(t, err, "%q", id)
-		_, err = st.Advance(id, "DONE", builtin(t), nil)
+		_, err = st.Advance(id, "DONE", m, nil)
 		assert.Error(t, err, "%q", id)
+		assert.Equal(t, "write", st.Tasks[id].Step, "%q: a refusal leaves the task where it stands", id)
 	}
 }
 

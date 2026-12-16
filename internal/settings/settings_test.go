@@ -623,11 +623,22 @@ roles:
   reviewer: {models: [sonnet high]}
   checker: {command: "check {brief}"}
 pipeline:
-  initial: design
+  initial: plan
   states:
-    design:
-      meta: {roles: [architect]}
-      on: {DONE: review}
+    plan:
+      initial: design
+      states:
+        design:
+          meta: {roles: [architect]}
+          on: {DONE: approval}
+        approval:
+          meta: {by: owner}
+          on: {APPROVED: prepare}
+        prepare:
+          meta: {by: orchestrator}
+          on: {DONE: approved}
+        approved: {type: final}
+      on: {approved: review}
     review:
       meta: {roles: [reviewer, checker]}
       on: {PASS: done}
@@ -655,9 +666,14 @@ func TestARoleWithTwoModelsNamesTheModelInItsFiles(t *testing.T) {
 func TestARoleWithOneModelOrACommandNamesNoModelInItsFiles(t *testing.T) {
 	s := loadSeating(t, seating)
 
-	one, err := s.Roles["reviewer"].NameModel("sonnet high")
+	omitted, err := s.Roles["reviewer"].NameModel("")
 	require.NoError(t, err)
-	assert.Empty(t, one)
+	assert.Empty(t, omitted, "task write passes no --model for a single-model role")
+
+	named, err := s.Roles["reviewer"].NameModel("sonnet high")
+	require.NoError(t, err)
+	assert.Empty(t, named)
+
 	command, err := s.Roles["checker"].NameModel("")
 	require.NoError(t, err)
 	assert.Empty(t, command)
@@ -670,6 +686,10 @@ func TestNameModelRefusesAModelTheRoleDoesNotListAndAMissingOneWhenThereAreTwo(t
 	assert.Error(t, err)
 	_, err = s.Roles["architect"].NameModel("")
 	assert.Error(t, err)
+	_, err = s.Roles["reviewer"].NameModel("gpt")
+	assert.Error(t, err, "a model not among the role's models is refused even when the role has one")
+	_, err = s.Roles["checker"].NameModel("sonnet high")
+	assert.Error(t, err, "a command role lists no models")
 }
 
 func TestSeatNamesTheModelOfARoleSeatedAtTheStep(t *testing.T) {
@@ -677,29 +697,42 @@ func TestSeatNamesTheModelOfARoleSeatedAtTheStep(t *testing.T) {
 
 	two, err := s.Seat("design", "architect", "opus high")
 	require.NoError(t, err)
-	assert.Equal(t, "opus high", two)
-	one, err := s.Seat("review", "reviewer", "sonnet high")
+	assert.Equal(t, "opus high", two, "a step inside a group is found by Seat")
+
+	oneOmitted, err := s.Seat("review", "reviewer", "")
 	require.NoError(t, err)
-	assert.Empty(t, one)
+	assert.Empty(t, oneOmitted)
+
+	oneNamed, err := s.Seat("review", "reviewer", "sonnet high")
+	require.NoError(t, err)
+	assert.Empty(t, oneNamed)
+
 	command, err := s.Seat("review", "checker", "")
 	require.NoError(t, err)
 	assert.Empty(t, command)
 }
 
-func TestSeatRefusesARoleThatIsNotSeatedAtTheStep(t *testing.T) {
+func TestSeatRefusesARoleThatIsNotSeatedAtTheStepNamingBoth(t *testing.T) {
 	s := loadSeating(t, seating)
 
 	for _, c := range []struct{ step, role, model string }{
 		{"review", "architect", "opus high"},
 		{"design", "reviewer", ""},
 		{"design", "scribe", "haiku"},
+		{"approval", "architect", "opus high"},
+		{"prepare", "architect", "opus high"},
 		{"done", "architect", "opus high"},
-		{"nowhere", "architect", "opus high"},
 		{"design", "ghost", ""},
 	} {
 		_, err := s.Seat(c.step, c.role, c.model)
-		assert.Error(t, err, "%+v", c)
+		require.Error(t, err, "%+v", c)
+		assert.Contains(t, err.Error(), c.role, "%+v", c)
+		assert.Contains(t, err.Error(), c.step, "%+v", c)
 	}
+
+	_, err := s.Seat("nowhere", "architect", "opus high")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nowhere")
 }
 
 func TestSeatRefusesAModelTheRoleDoesNotListAndAMissingOneWhenThereAreTwo(t *testing.T) {
@@ -708,6 +741,10 @@ func TestSeatRefusesAModelTheRoleDoesNotListAndAMissingOneWhenThereAreTwo(t *tes
 	_, err := s.Seat("design", "architect", "gpt")
 	assert.Error(t, err)
 	_, err = s.Seat("design", "architect", "")
+	assert.Error(t, err)
+	_, err = s.Seat("review", "reviewer", "gpt")
+	assert.Error(t, err)
+	_, err = s.Seat("review", "checker", "sonnet high")
 	assert.Error(t, err)
 }
 
@@ -720,6 +757,8 @@ func TestAHelperNamesItsModelThroughNameModelAlthoughItIsNotSeatedAtAStep(t *tes
 	require.NoError(t, err)
 	assert.Equal(t, "haiku", got)
 	_, err = s.Roles["scribe"].NameModel("")
+	assert.Error(t, err)
+	_, err = s.Roles["scribe"].NameModel("gpt")
 	assert.Error(t, err)
 }
 
@@ -738,39 +777,54 @@ pipeline:
 	require.NoError(t, err)
 
 	got, err := s.Seat("work", "worker", "two")
-
 	require.NoError(t, err)
 	assert.Equal(t, "two", got)
+
+	_, err = s.Seat("work", "worker", "")
+	assert.Error(t, err)
 }
 
 func TestLoadRefusesTwoModelsOneOfWhichCannotBeInAFileName(t *testing.T) {
+	for _, bad := range []string{"a/b", "..", `a"b`, "a`b"} {
+		configDir, repo := dirs(t)
+		write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "[opus high, sonnet high]", `[opus high, '`+bad+`']`, 1))
+
+		_, err := settings.Load(configDir, repo)
+
+		assert.Error(t, err, "role model %q", bad)
+	}
+
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "[opus high, sonnet high]", "[opus high, a/b]", 1))
-
+	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "[haiku, sonnet]", "[haiku, a/b]", 1))
 	_, err := settings.Load(configDir, repo)
-
-	assert.Error(t, err)
+	assert.Error(t, err, "a helper with two models checks each model as a segment")
 }
 
-func TestLoadRefusesTopLevelModelsThatCannotBeInAFileNameForARoleThatTakesThem(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [ok, a/b]\n"+strings.Replace(seating, "reviewer: {models: [sonnet high]}", "reviewer: {}", 1))
+func TestLoadRefusesTopLevelModelsThatCannotBeInAFileNameForARoleOrHelperThatTakesThem(t *testing.T) {
+	for name, doc := range map[string]string{
+		"role":   strings.Replace(seating, "reviewer: {models: [sonnet high]}", "reviewer: {}", 1),
+		"helper": strings.Replace(seating, "scribe: {models: [haiku, sonnet]}", "scribe: {}", 1),
+	} {
+		configDir, repo := dirs(t)
+		write(t, filepath.Join(repo, settings.FileName), "models: [ok, a/b]\n"+doc)
 
-	_, err := settings.Load(configDir, repo)
+		_, err := settings.Load(configDir, repo)
 
-	assert.Error(t, err)
+		assert.Error(t, err, name)
+	}
 }
 
 func TestLoadAcceptsOneModelWhateverItsNameBecauseItIsNotInTheFileName(t *testing.T) {
-	loadSeating(t, strings.Replace(seating, "reviewer: {models: [sonnet high]}", "reviewer: {models: [a/b]}", 1))
+	loadSeating(t, strings.Replace(seating, "reviewer: {models: [sonnet high]}", "reviewer: {models: [provider/model]}", 1))
 }
 
 func TestLoadRefusesASeatedRoleOrHelperThatCannotBeInAFileName(t *testing.T) {
-	configDir, repo := dirs(t)
 	for name, document := range map[string]string{
-		"role":   strings.NewReplacer("reviewer:", `"a/b":`, "[reviewer, checker]", `["a/b", checker]`).Replace(seating),
-		"helper": strings.NewReplacer("scribe:", `"a/b":`, "helpers: [scribe]", `helpers: ["a/b"]`).Replace(seating),
+		"role slash":  strings.NewReplacer("reviewer:", `"a/b":`, "[reviewer, checker]", `["a/b", checker]`).Replace(seating),
+		"role dotdot": strings.NewReplacer("reviewer:", `"..":`, "[reviewer, checker]", `["..", checker]`).Replace(seating),
+		"helper":      strings.NewReplacer("scribe:", `"a/b":`, "helpers: [scribe]", `helpers: ["a/b"]`).Replace(seating),
 	} {
+		configDir, repo := dirs(t)
 		write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+document)
 
 		_, err := settings.Load(configDir, repo)
@@ -781,7 +835,9 @@ func TestLoadRefusesASeatedRoleOrHelperThatCannotBeInAFileName(t *testing.T) {
 
 func TestLoadKeepsTheInputsOfAStepAndRefusesAnInputThatIsNotAStep(t *testing.T) {
 	s := loadSeating(t, strings.Replace(seating, "meta: {roles: [reviewer, checker]}", "meta: {roles: [reviewer, checker], inputs: [design, review]}", 1))
-	assert.Equal(t, []string{"design", "review"}, s.Pipeline.States["review"].Meta.Inputs)
+	review, ok := s.Pipeline.State("review")
+	require.True(t, ok)
+	assert.Equal(t, []string{"design", "review"}, review.Meta.Inputs)
 
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "meta: {roles: [reviewer, checker]}", "meta: {roles: [reviewer, checker], inputs: [nope]}", 1))

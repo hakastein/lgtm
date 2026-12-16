@@ -560,3 +560,30 @@ func TestValidateRefusesAStepNameThatCannotBeAFolderName(t *testing.T) {
 		assert.NotEmpty(t, inGroup.Validate(anyRole), "grouped step %q", bad)
 	}
 }
+
+func TestValidateRefusesARoleListedTwiceInAStep(t *testing.T) {
+	topLevel := parse(t, `
+initial: review
+states:
+  review:
+    meta: {roles: [a, a]}
+    on: {DONE: done}
+  done: {type: final}
+`)
+	assert.Contains(t, topLevel.Validate(anyRole), "pipeline.states.review.meta.roles: a is listed twice")
+
+	inGroup := parse(t, `
+initial: verify
+states:
+  verify:
+    initial: check
+    states:
+      check:
+        meta: {roles: [a, b, a]}
+        on: {PASS: ok}
+      ok: {type: final}
+    on: {ok: done}
+  done: {type: final}
+`)
+	assert.Contains(t, inGroup.Validate(anyRole), "pipeline.states.verify.states.check.meta.roles: a is listed twice")
+}

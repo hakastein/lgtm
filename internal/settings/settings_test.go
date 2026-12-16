@@ -887,6 +887,113 @@ pipeline:
 	assert.ErrorContains(t, err, "roles.a")
 }
 
+func TestLoadRefusesAModelListedTwiceInARoleOrInheritedFromTopLevel(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{
+			name: "seated role",
+			doc: `
+models: [top]
+roles:
+  reviewer: {models: [opus, opus]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [reviewer]}, on: {PASS: done}}
+    done: {type: final}
+`,
+			want: "roles.reviewer.models: opus is listed twice",
+		},
+		{
+			name: "inherited top-level models",
+			doc: `
+models: [opus, opus]
+roles:
+  reviewer: {}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [reviewer]}, on: {PASS: done}}
+    done: {type: final}
+`,
+			want: "roles.reviewer.models: opus is listed twice",
+		},
+		{
+			name: "helper",
+			doc: `
+models: [top]
+roles:
+  reviewer: {models: [sonnet], helpers: [scribe]}
+  scribe: {models: [opus, opus]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [reviewer]}, on: {PASS: done}}
+    done: {type: final}
+`,
+			want: "roles.scribe.models: opus is listed twice",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), c.doc)
+
+			_, err := settings.Load(configDir, repo)
+
+			assert.ErrorContains(t, err, c.want)
+		})
+	}
+}
+
+func TestLoadRefusesALaunchNameEndingInMd(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{
+			name: "multi-model ending in .md",
+			doc: `
+models: [top]
+roles:
+  reviewer: {models: [opus, opus.md]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [reviewer]}, on: {PASS: done}}
+    done: {type: final}
+`,
+			want: "roles.reviewer: launch name reviewer-opus.md ends in .md",
+		},
+		{
+			name: "role ending in .md",
+			doc: `
+models: [top]
+roles:
+  notes.md: {models: [opus]}
+pipeline:
+  initial: review
+  states:
+    review: {meta: {roles: [notes.md]}, on: {PASS: done}}
+    done: {type: final}
+`,
+			want: "roles.notes.md: launch name notes.md ends in .md",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(repo, settings.FileName), c.doc)
+
+			_, err := settings.Load(configDir, repo)
+
+			assert.ErrorContains(t, err, c.want)
+		})
+	}
+}
+
 func TestStepHelpersReturnsTransitiveHelpersBreadthFirstEachOnceExcludingSeatedRoles(t *testing.T) {
 	s := loadSeating(t, `
 roles:

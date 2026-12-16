@@ -141,7 +141,7 @@ func TestAnswersSkipsFilesThatAreNotNumberedAnswers(t *testing.T) {
 	second, err := rundir.Write(root, "T-1", "design", 2, "architect", "", []byte("DONE\n"), nil)
 	require.NoError(t, err)
 	stepDir := filepath.Dir(first)
-	for _, stray := range []string{"1-architect.md~", "notes.md", "x-1.md", "0-architect.md", "1-.md", "1--h.md"} {
+	for _, stray := range []string{"1-architect.md~", "notes.md", "x-1.md", "0-architect.md", "01-architect.md", "1-.md", "1--h.md"} {
 		touch(t, filepath.Join(stepDir, stray))
 	}
 
@@ -205,9 +205,11 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 	dupA := filepath.Join(srcA, "shot.png")
 	dupB := filepath.Join(srcB, "shot.png")
 	dash := filepath.Join(srcA, "-h")
+	keep := filepath.Join(srcA, "keep.png")
 	require.NoError(t, os.WriteFile(dupA, []byte("a"), 0o644))
 	require.NoError(t, os.WriteFile(dupB, []byte("b"), 0o644))
 	require.NoError(t, os.WriteFile(dash, []byte("c"), 0o644))
+	require.NoError(t, os.WriteFile(keep, []byte("keep-data"), 0o644))
 
 	for name, attachments := range map[string][]string{
 		"duplicate base name": {dupA, dupB},
@@ -227,6 +229,42 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 			assert.NoDirExists(t, attachDir)
 		})
 	}
+
+	for name, attachments := range map[string][]string{
+		"repeat duplicate base name": {dupA, dupB},
+		"repeat unreadable file":     {dupA, filepath.Join(srcA, "missing.png")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := runDir(t)
+			firstAnswer, err := rundir.Write(root, "T-1", "qa", 1, "qa", "", []byte("FAIL\nfirst\n"), []string{keep})
+			require.NoError(t, err)
+
+			stepEntries, err := os.ReadDir(filepath.Dir(firstAnswer))
+			require.NoError(t, err)
+			var dirs []string
+			for _, e := range stepEntries {
+				if e.IsDir() {
+					dirs = append(dirs, filepath.Join(filepath.Dir(firstAnswer), e.Name()))
+				}
+			}
+			require.Len(t, dirs, 1)
+			attachDir := dirs[0]
+
+			_, err = rundir.Write(root, "T-1", "qa", 1, "qa", "", []byte("PASS\nsecond\n"), attachments)
+
+			assert.Error(t, err)
+			body, err := os.ReadFile(firstAnswer)
+			require.NoError(t, err)
+			assert.Equal(t, "FAIL\nfirst\n", string(body))
+			entries, err := os.ReadDir(attachDir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Equal(t, "keep.png", entries[0].Name())
+			data, err := os.ReadFile(filepath.Join(attachDir, "keep.png"))
+			require.NoError(t, err)
+			assert.Equal(t, "keep-data", string(data))
+		})
+	}
 }
 
 func TestCheckLaunchRefusesNamesThatParseAsAnotherRole(t *testing.T) {
@@ -236,6 +274,11 @@ func TestCheckLaunchRefusesNamesThatParseAsAnotherRole(t *testing.T) {
 	assert.NoError(t, rundir.CheckLaunch("reviewer-task", "", []string{"reviewer", "reviewer-task"}))
 	assert.NoError(t, rundir.CheckLaunch("reviewer", "sonnet", []string{"reviewer", "reviewer-opus"}))
 	assert.NoError(t, rundir.CheckLaunch("reviewer", "", []string{"reviewer", "reviewer-task"}))
+}
+
+func TestCheckLaunchRefusesNamesEndingInMd(t *testing.T) {
+	assert.EqualError(t, rundir.CheckLaunch("reviewer", "opus.md", []string{"reviewer"}), "launch name reviewer-opus.md ends in .md")
+	assert.EqualError(t, rundir.CheckLaunch("notes.md", "", []string{"notes.md"}), "launch name notes.md ends in .md")
 }
 
 func TestAnswersOfAStepWithNoFolderAreEmpty(t *testing.T) {

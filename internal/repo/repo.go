@@ -78,18 +78,22 @@ func Main(dir string) (string, error) {
 // Head returns the full commit HEAD of the git working tree dir stands at; it fails with git's message when git cannot
 // read it, as outside a repository or before the first commit.
 func Head(dir string) (string, error) {
-	out, err := git(dir, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimRight(out, "\r\n"), nil
+	return git(dir, "rev-parse", "--verify", "HEAD")
 }
 
-// CheckWorktree refuses dir when it is not a git working tree of its own or does not stand on branch.
-func CheckWorktree(dir, branch string) error {
+// CheckWorktree refuses dir when it is not a git working tree of its own, belongs to a repository other than the one
+// whose main tree is main, or does not stand on branch.
+func CheckWorktree(dir, main, branch string) error {
 	// git in a directory without its own .git answers for the repository above it.
 	if !exists(filepath.Join(dir, ".git")) {
 		return fmt.Errorf("no working tree at %s", dir)
+	}
+	owner, err := Main(dir)
+	if err != nil {
+		return err
+	}
+	if owner != canonical(main) {
+		return fmt.Errorf("the working tree at %s belongs to the repository at %s, not %s", dir, owner, main)
 	}
 	// Full refs: --short names a branch heads/<name> when a tag has its name.
 	out, err := git(dir, "symbolic-ref", "-q", "HEAD")
@@ -100,8 +104,8 @@ func CheckWorktree(dir, branch string) error {
 	case err != nil:
 		return err
 	}
-	if ref := strings.TrimRight(out, "\r\n"); ref != "refs/heads/"+branch {
-		return fmt.Errorf("the working tree at %s is on %s, not on %s", dir, strings.TrimPrefix(ref, "refs/heads/"), branch)
+	if out != "refs/heads/"+branch {
+		return fmt.Errorf("the working tree at %s is on %s, not on %s", dir, strings.TrimPrefix(out, "refs/heads/"), branch)
 	}
 	return nil
 }
@@ -117,7 +121,7 @@ func git(dir string, args ...string) (string, error) {
 		}
 		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
 	}
-	return string(out), nil
+	return strings.TrimRight(string(out), "\r\n"), nil
 }
 
 func exists(path string) bool {

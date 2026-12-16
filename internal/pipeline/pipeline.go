@@ -32,8 +32,8 @@ type Visit struct {
 	Commit string
 }
 
-// Verdict is the one event the engine gives a meaning: the step verified the commit its branch stands at.
-const Verdict = "PASS"
+// Pass is the one event the engine gives a meaning: the step verified the commit its branch stands at.
+const Pass = "PASS"
 
 // History returns the visits the task ended, oldest first.
 func (t *Task) History() []Visit {
@@ -55,7 +55,7 @@ func (t *Task) VerifiedCommit(m *machine.Machine) string {
 		if !m.Branch(v.Step) {
 			continue
 		}
-		if v.Outcome == Verdict {
+		if v.Outcome == Pass {
 			return v.Commit
 		}
 		return ""
@@ -166,17 +166,15 @@ func (st *State) Advance(id, event string, m *machine.Machine, head func() (stri
 	var commit string
 	if head != nil && m.Branch(task.Step) {
 		var headErr error
-		commit, headErr = head()
-		if event == Verdict {
-			if headErr != nil {
+		if commit, headErr = head(); headErr != nil {
+			if event == Pass {
 				return nil, fmt.Errorf("task %s: %s at %s: %w", id, event, task.Step, headErr)
 			}
+			commit = ""
+		} else if event == Pass {
 			if verified := task.VerifiedCommit(m); verified != "" && verified != commit {
 				return nil, refusal(id, task.Step, commit, verified, m)
 			}
-		}
-		if headErr != nil {
-			commit = ""
 		}
 	}
 	now := st.Now()
@@ -189,8 +187,8 @@ func (st *State) Advance(id, event string, m *machine.Machine, head func() (stri
 
 func refusal(id, step, commit, verified string, m *machine.Machine) error {
 	msg := fmt.Sprintf("task %s: %s at %s is for %s, but %s was verified before it; bring the branch back to it",
-		id, Verdict, step, short(commit), short(verified))
-	others := slices.DeleteFunc(m.Events(step), func(e string) bool { return e == Verdict })
+		id, Pass, step, short(commit), short(verified))
+	others := slices.DeleteFunc(m.Events(step), func(e string) bool { return e == Pass })
 	if len(others) > 0 {
 		msg += ", or end the step with another event: " + strings.Join(others, " or ")
 	}

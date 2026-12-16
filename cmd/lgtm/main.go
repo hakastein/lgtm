@@ -140,7 +140,7 @@ func (h historyLine) MarshalYAML() (any, error) {
 }
 
 func (rn *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
-	s, repo := rn.settings, rn.repo
+	s, repo := rn.settings, rn.main
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
@@ -226,7 +226,7 @@ func withRoleFile(s *settings.Settings, repo, name string) settings.Role {
 // run is the run of the working directory as a command that only reads sees it: through a Reader, so it has no
 // write to make.
 type run struct {
-	repo string
+	// main is the main tree of the repository the working directory is in; the run and its settings belong to it.
 	main string
 	git  bool
 	db   *store.Reader
@@ -249,7 +249,7 @@ var errNoRun = errors.New("no run: lgtm run start")
 
 // readRun looks up the run of the working directory and its tasks; with no run it has ID 0 and no tasks.
 func readRun(db *store.Reader) (*run, error) {
-	root, git, err := repoRoot()
+	git, err := inGit()
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +265,7 @@ func readRun(db *store.Reader) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run{repo: root, main: main, git: git, db: db, id: id, state: st}, nil
+	return &run{main: main, git: git, db: db, id: id, state: st}, nil
 }
 
 func writeRun(db *store.DB) (*change, error) {
@@ -306,7 +306,7 @@ func (r *run) load() error {
 
 func (r *run) loadOver(values settings.StoredValues) error {
 	var err error
-	r.settings, err = loadAt(r.repo, values.Layers(r.taskID)...)
+	r.settings, err = loadAt(r.main, values.Layers(r.taskID)...)
 	return err
 }
 
@@ -321,7 +321,7 @@ func (r *run) worktree(id string) (string, error) {
 		}
 		return "", fmt.Errorf("the task has no branch: create it with its working tree at %s and pin it with %s", dir, pin)
 	}
-	return dir, repo.CheckWorktree(dir, r.settings.Branch)
+	return dir, repo.CheckWorktree(dir, r.main, r.settings.Branch)
 }
 
 // head reads the commit of the task's working tree for Advance; nil outside git.
@@ -343,7 +343,7 @@ func (r *run) needWorktree(id string, task *pipeline.Task) error {
 		return nil
 	}
 	if !r.git {
-		return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
+		return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.main)
 	}
 	if _, err := r.worktree(id); err != nil {
 		return fmt.Errorf("task %s cannot enter %s: %w", id, task.Step, err)
@@ -652,7 +652,7 @@ func checkCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			root, s := r.repo, r.settings
+			root, s := r.main, r.settings
 			out := cmd.OutOrStdout()
 			failures := s.Preflight(root)
 			for _, failure := range failures {
@@ -755,13 +755,13 @@ func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 	return s, nil
 }
 
-func repoRoot() (string, bool, error) {
+func inGit() (bool, error) {
 	dir, err := os.Getwd()
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
-	root, git := repo.Root(dir)
-	return root, git, nil
+	_, git := repo.Root(dir)
+	return git, nil
 }
 
 // A built-in shell, not the system's: a check runs the same on every system, Windows without sh among them.

@@ -152,7 +152,7 @@ func (w *change) valuesOf(values settings.StoredValues) []byte {
 // storeValues replaces the document of the task found, or the run's, with doc; nil removes it.
 func (w *change) storeValues(command string, values settings.StoredValues, doc []byte) error {
 	check := func(layers ...settings.Layer) error {
-		_, err := loadAt(w.repo, layers...)
+		_, err := loadAt(w.main, layers...)
 		return err
 	}
 	if err := values.CheckChange(w.taskID, doc, check); err != nil {

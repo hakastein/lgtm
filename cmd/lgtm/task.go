@@ -28,8 +28,9 @@ func taskCreateCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "create <id> [--set key=value]... [-f file]...",
 		Short: "Create a task at the workflow's initial step and print its step as YAML",
-		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles and events as YAML.\n" +
-			"Refuses an existing ID, invalid overrides, or entering a step on the task's branch outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing or on another branch.",
+		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles, events, branch and worktree as YAML.\n" +
+			"Refuses an existing ID or invalid overrides.\n" +
+			"An initial step on the task's branch is refused outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing, of another repository or on another branch.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -80,7 +81,7 @@ func taskCreateCmd() *cobra.Command {
 func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Print a task's current step, roles, events, loops and limits as YAML",
+		Short: "Print a task's current step, roles, events, loops, limits, branch, worktree and history as YAML",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -145,8 +146,9 @@ func taskAdvanceCmd() *cobra.Command {
 		Use:   "advance <id> <event>",
 		Short: "Advance a task by an event and print the step it enters",
 		Long: "Advance task <id> by <event> (one of the current step's events) and print the entered step as YAML.\n" +
-			"Enforces loop limits and ingests session usage. A step on the task's branch needs git, the branch pinned and the working tree at worktree on it; it records the tree's commit,\n" +
-			"and PASS is refused when the commit differs from the one the last step on the branch verified with PASS.",
+			"Enforces loop limits and ingests session usage.\n" +
+			"A step on the task's branch needs git, the branch pinned and the working tree at worktree of this repository and on that branch, and it records the tree's commit.\n" +
+			"There PASS is refused when the commit differs from the one the nearest earlier step on the branch verified with PASS.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, event := args[0], args[1]

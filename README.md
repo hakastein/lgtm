@@ -237,7 +237,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
 | `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch, the events the step takes, the task's branch and working tree, and the steps it ended with their outcomes and commits; `--set` and `-f` give the task's values; refuses an ID that exists |
 | `lgtm task show <id>` | prints the step a task stands at, in the same form |
-| `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step; refuses `PASS` on a commit other than the one the previous step on the branch verified |
+| `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step; refuses `PASS` on a commit other than the one the nearest earlier step on the branch verified |
 | `lgtm task list` | prints the step of every task as YAML |
 | `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |

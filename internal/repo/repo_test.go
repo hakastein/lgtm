@@ -130,3 +130,67 @@ func TestHeadOfARepositoryWithoutCommitsIsAnError(t *testing.T) {
 	assert.Empty(t, commit)
 	assert.Error(t, err)
 }
+
+func TestCheckWorktreeAcceptsTheTreeOnTheBranchInAMainTreeAndInALinkedWorktree(t *testing.T) {
+	main := t.TempDir()
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	tree := filepath.Join(t.TempDir(), "tree")
+	git(t, main, "worktree", "add", "-q", "-b", "task", tree)
+
+	assert.NoError(t, repo.CheckWorktree(main, "trunk"))
+	assert.NoError(t, repo.CheckWorktree(tree, "task"))
+}
+
+func TestCheckWorktreeRefusesATreeOnAnotherBranchNamingBoth(t *testing.T) {
+	main := t.TempDir()
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	tree := filepath.Join(t.TempDir(), "tree")
+	git(t, main, "worktree", "add", "-q", "-b", "other", tree)
+
+	err := repo.CheckWorktree(tree, "task")
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, tree)
+	assert.ErrorContains(t, err, "other")
+	assert.ErrorContains(t, err, "task")
+	assert.Error(t, repo.CheckWorktree(main, "task"))
+}
+
+func TestCheckWorktreeRefusesADetachedHead(t *testing.T) {
+	main := t.TempDir()
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, main, "checkout", "-q", "--detach")
+
+	assert.Error(t, repo.CheckWorktree(main, "trunk"))
+}
+
+func TestCheckWorktreeRefusesADirectoryWithoutItsOwnGitEvenInsideAnotherRepository(t *testing.T) {
+	main := t.TempDir()
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	inside := filepath.Join(main, ".lgtm", "worktrees", "24")
+	require.NoError(t, os.MkdirAll(inside, 0o755))
+
+	err := repo.CheckWorktree(inside, "trunk")
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, inside)
+	assert.Error(t, repo.CheckWorktree(filepath.Join(main, "absent"), "trunk"))
+}
+
+func TestCheckWorktreeDoesNotTakeATagOfTheBranchsNameForTheBranch(t *testing.T) {
+	main := t.TempDir()
+	git(t, main, "init", "-q", "-b", "trunk")
+	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, main, "tag", "release")
+	git(t, main, "checkout", "-q", "-b", "other")
+
+	assert.Error(t, repo.CheckWorktree(main, "release"))
+	assert.NoError(t, repo.CheckWorktree(main, "other"))
+
+	git(t, main, "checkout", "-q", "-b", "release")
+	assert.NoError(t, repo.CheckWorktree(main, "release"), "the branch and the tag share the name")
+}

@@ -220,6 +220,29 @@ func TestTheTasksValuesGoOverTheRunsWhichGoOverTheFiles(t *testing.T) {
 	assert.Equal(t, "task T-1", s.Sources["limits.claude.seven_day"])
 }
 
+func TestTheBranchIsEmptyUntilALayerNamesIt(t *testing.T) {
+	assert.Empty(t, loadWorktree(t, "").Branch)
+}
+
+func TestTheTasksBranchGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nbranch: main\n")
+	run := settings.Layer{Source: "run", Doc: []byte("branch: release\n")}
+	task := settings.Layer{Source: "task T-1", Doc: []byte("branch: 24-release-fix\n")}
+
+	files, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	withRun, err := settings.Load(configDir, repo, run)
+	require.NoError(t, err)
+	withTask, err := settings.Load(configDir, repo, run, task)
+	require.NoError(t, err)
+
+	assert.Equal(t, "main", files.Branch)
+	assert.Equal(t, "release", withRun.Branch)
+	assert.Equal(t, "24-release-fix", withTask.Branch)
+	assert.Equal(t, "task T-1", withTask.Sources["branch"])
+}
+
 func TestSourcesAreDerived(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\nsources: {models: elsewhere}\n")

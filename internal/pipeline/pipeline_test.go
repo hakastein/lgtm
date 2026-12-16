@@ -43,7 +43,7 @@ func walk(t *testing.T, st *pipeline.State, m *machine.Machine, events ...string
 	return task
 }
 
-var toReview = []string{"DONE", "DONE", "APPROVED", "DONE", "DONE"}
+var toReview = []string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DONE"}
 
 var (
 	fix      = machine.Edge{From: "review-triage", Event: "FIX", To: "development"}
@@ -64,7 +64,7 @@ func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
 
 	assert.Equal(t, "design", st.Tasks["T-1"].Step)
 	for _, step := range []struct{ event, want string }{
-		{"DONE", "design-review"}, {"DONE", "approval"}, {"APPROVED", "tests"}, {"DONE", "development"}, {"DONE", "review"},
+		{"DONE", "design-review"}, {"DONE", "approval"}, {"APPROVED", "prepare"}, {"DONE", "tests"}, {"DONE", "development"}, {"DONE", "review"},
 		{"PASS", "qa"}, {"PASS", "ci"}, {"PASS", "landing"}, {"LANDED", "done"},
 	} {
 		task, err := st.Advance("T-1", step.event, m, nil)
@@ -141,8 +141,8 @@ func TestTriageRedesignStopsForTheOwner(t *testing.T) {
 
 func TestADesignThatDoesNotFitStopsForTheOwner(t *testing.T) {
 	for _, events := range [][]string{
-		{"DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT"},
 		{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT"},
+		{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DESIGN_DOES_NOT_FIT"},
 	} {
 		st, m := begin(t)
 
@@ -175,9 +175,9 @@ func TestEachPhaseEndsATaskItsOwnWay(t *testing.T) {
 		want   string
 	}{
 		{[]string{"DONE", "DONE", "REJECTED"}, "rejected"},
-		{[]string{"DONE", "DONE", "APPROVED", "DESIGN_DOES_NOT_FIT", "REJECTED"}, "rejected"},
-		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT", "ABANDONED"}, "abandoned"},
-		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "ABANDONED"}, "abandoned"},
+		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DESIGN_DOES_NOT_FIT", "REJECTED"}, "rejected"},
+		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DESIGN_DOES_NOT_FIT", "ABANDONED"}, "abandoned"},
+		{[]string{"DONE", "DONE", "APPROVED", "DONE", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "DONE", "DONE", "PASS", "FAIL", "ABANDONED"}, "abandoned"},
 	} {
 		st, m := begin(t)
 
@@ -200,11 +200,11 @@ func TestEveryStepIsTimedFromEntryToEvent(t *testing.T) {
 	st.Now = func() time.Time { clock = clock.Add(time.Minute); return clock }
 	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
 
-	task := walk(t, st, m, "DONE", "DONE", "APPROVED")
+	task := walk(t, st, m, "DONE", "DONE", "APPROVED", "DONE")
 
-	require.Len(t, task.Visits, 4)
-	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-3 * time.Minute), Left: clock.Add(-2 * time.Minute), Outcome: "DONE"}, task.Visits[0])
-	assert.Equal(t, pipeline.Visit{Step: "tests", Round: 1, Entered: clock}, task.Visits[3])
+	require.Len(t, task.Visits, 5)
+	assert.Equal(t, pipeline.Visit{Step: "design", Round: 1, Entered: clock.Add(-4 * time.Minute), Left: clock.Add(-3 * time.Minute), Outcome: "DONE"}, task.Visits[0])
+	assert.Equal(t, pipeline.Visit{Step: "tests", Round: 1, Entered: clock}, task.Visits[4])
 }
 
 func TestFindReturnsTheTaskAndRefusesAnUnknownOne(t *testing.T) {

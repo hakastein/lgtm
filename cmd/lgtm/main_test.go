@@ -50,7 +50,7 @@ func workspace(t *testing.T, settings string) (dir string, run func(dir string, 
 	}
 }
 
-func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
+func TestOutsideGitATaskGoesUpToPrepareAndStopsBeforeTheBranch(t *testing.T) {
 	dir, lgtm := workspace(t, "")
 	sub := filepath.Join(dir, "pkg")
 	require.NoError(t, os.Mkdir(sub, 0o755))
@@ -80,6 +80,10 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	}
 
 	out, err = lgtm(sub, "task", "advance", "T-1", "APPROVED")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "step: prepare")
+
+	out, err = lgtm(sub, "task", "advance", "T-1", "DONE")
 	require.Error(t, err)
 	assert.Contains(t, out, "git")
 
@@ -87,7 +91,7 @@ func TestOutsideGitATaskGoesUpToApprovalAndStopsBeforeTheBranch(t *testing.T) {
 	require.NoError(t, err, out)
 	var listed []map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(out), &listed), out)
-	assert.Equal(t, []map[string]any{{"task": "T-1", "step": "approval", "round": 1}}, listed)
+	assert.Equal(t, []map[string]any{{"task": "T-1", "step": "prepare", "round": 1}}, listed)
 }
 
 func TestPipelineOfATaskShowsItsStepAndLoopCount(t *testing.T) {

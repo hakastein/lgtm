@@ -242,6 +242,25 @@ func TestAnEmptyTaskIDIsRefusedWhateverTheStateHolds(t *testing.T) {
 	assert.EqualError(t, err, "the task ID is empty")
 }
 
+func TestATaskIDThatIsNotOnePathSegmentIsRefusedWhateverTheStateHolds(t *testing.T) {
+	bad := []string{"..", ".", "../x", "a/b", `a\b`, "a\nb", `a"b`}
+	tasks := map[string]*pipeline.Task{}
+	for _, id := range bad {
+		tasks[id] = &pipeline.Task{Step: "design", Round: 1}
+	}
+	st := pipeline.NewState(tasks)
+
+	assert.NoError(t, pipeline.CheckID("T-1"))
+	for _, id := range bad {
+		assert.Error(t, pipeline.CheckID(id), "%q", id)
+		got, err := st.Find(id)
+		assert.Nil(t, got, "%q", id)
+		assert.Error(t, err, "%q", id)
+		_, err = st.Advance(id, "DONE", builtin(t), nil)
+		assert.Error(t, err, "%q", id)
+	}
+}
+
 func ownPipeline(t *testing.T) *machine.Machine {
 	t.Helper()
 	repo := t.TempDir()

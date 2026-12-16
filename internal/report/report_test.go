@@ -173,3 +173,71 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	require.Len(t, r.Drivers, 1)
 	assert.Equal(t, 1, r.Drivers[0].Events)
 }
+
+func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
+	main, err := repo.Main(dir)
+	require.NoError(t, err)
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("APPDATA", config)
+	priceList := filepath.Join(t.TempDir(), "prices.json")
+	require.NoError(t, os.WriteFile(priceList, []byte(`{"m": {"litellm_provider": "anthropic", "mode": "chat"}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte("models: [m]\nprices: "+priceList+"\n"), 0o644))
+	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	run, err := db.StartRun(main, store.Call{Time: t0, Command: "run start", Driver: "claude", Session: "orch"})
+	require.NoError(t, err)
+	s, err := settings.Load(t.TempDir(), main)
+	require.NoError(t, err)
+	task := pipeline.Start(&s.Pipeline, t0)
+	require.NoError(t, db.Change(run, store.Call{Time: t0, Command: "task create", Task: "T-1", Driver: "claude", Session: "orch"}, func(tx *store.Tx) error {
+		return tx.SaveTask("T-1", task)
+	}))
+
+	brief := func(parts ...string) string { return filepath.Join(append([]string{main, ".lgtm"}, parts...)...) }
+	briefs := []struct{ agent, path string }{
+		{"new", brief("tasks", "T-1", "briefs", "review", "2-reviewer-task-opus high.md")},
+		{"old", brief("briefs", "T-1-reviewer-task-opus high-3.md")},
+		{"removed", brief("tasks", "T-7", "briefs", "design", "1-architect.md")},
+	}
+	projects := t.TempDir()
+	orch := []line{prompt("orch", 0, "run the queue")}
+	for i, b := range briefs {
+		orch = append(orch, spawned("orch", float64(i+1), b.agent))
+		writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-"+b.agent+".jsonl"),
+			prompt("orch", float64(i+1), "Follow the brief at "+b.path+". Reply with the first line only."),
+			answer("orch", float64(i+1)+0.5, b.agent+"a", "m", 10, 1),
+		)
+	}
+	main1 := filepath.Join(projects, "orch.jsonl")
+	writeJournal(t, main1, orch...)
+	_, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": main1, "cwd": main})), t0)
+	require.NoError(t, err)
+	require.NoError(t, usage.Ingest(db.Cache, true))
+
+	r, err := report.Build(db.Reader, main, []string{"reviewer-task", "reviewer", "architect"}, &s.Pipeline, t0.Add(time.Hour))
+	require.NoError(t, err)
+
+	got := map[string]report.Session{}
+	for _, s := range r.Sessions {
+		got[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(s.Journal), "agent-"), ".jsonl")] = s
+	}
+	for agent, want := range map[string][]any{
+		"new":     {report.Role, "T-1", "reviewer-task", "opus high", 2},
+		"old":     {report.Role, "T-1", "reviewer-task", "opus high", 3},
+		"removed": {report.Role, "T-7", "architect", "", 1},
+	} {
+		s := got[agent]
+		assert.Equal(t, want, []any{s.Kind, s.Task, s.Role, s.Model, s.Round}, agent)
+	}
+	assert.Equal(t, "tasks/T-1/briefs/review/2-reviewer-task-opus high", filepath.ToSlash(got["new"].Brief))
+	assert.Equal(t, "briefs/T-1-reviewer-task-opus high-3", filepath.ToSlash(got["old"].Brief))
+	ids := []string{}
+	for _, task := range r.Tasks {
+		ids = append(ids, task.ID)
+	}
+	assert.Equal(t, []string{"T-1", "T-7"}, ids, "a session of a task that is not in the state keeps the task's ID")
+}

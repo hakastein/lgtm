@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -342,4 +343,128 @@ func TestGroupsShareTheNamesOfTheirWaysOut(t *testing.T) {
 	next, err := m.Next("approval", "REJECTED", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "dropped", next)
+}
+
+func inputsPipeline(inputs string) string {
+	return `
+initial: design
+states:
+  design:
+    meta: {roles: [architect]}
+    on: {DONE: review}
+  review:
+    meta: {roles: [reviewer], ` + inputs + `}
+    on: {PASS: approval, FAIL: approval}
+  approval:
+    meta: {by: owner}
+    on: {APPROVED: done, CHANGES_REQUESTED: design}
+  done: {type: final}
+`
+}
+
+func problemsAbout(problems []string, words ...string) []string {
+	var out []string
+	for _, p := range problems {
+		all := true
+		for _, w := range words {
+			all = all && strings.Contains(p, w)
+		}
+		if all {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestMetaInputsNameTheStepsWhoseAnswersAStepReads(t *testing.T) {
+	m := parse(t, inputsPipeline("inputs: [design, review]"))
+
+	assert.Equal(t, []string{"design", "review"}, m.States["review"].Meta.Inputs)
+	assert.Empty(t, m.Validate(anyRole), "a step may name itself: a review reads the findings of the rounds before")
+}
+
+func TestAWorkflowWithoutInputsIsValid(t *testing.T) {
+	m := parse(t, inputsPipeline("file: review.md"))
+
+	assert.Empty(t, m.States["review"].Meta.Inputs)
+	assert.Empty(t, m.Validate(anyRole))
+}
+
+func TestValidateRefusesAnInputThatIsNotAStepWithRoles(t *testing.T) {
+	m := parse(t, inputsPipeline("inputs: [design, nope, approval, done]"))
+
+	problems := m.Validate(anyRole)
+
+	assert.ElementsMatch(t, []string{
+		"pipeline.states.review.meta.inputs: nope is not a step with roles",
+		"pipeline.states.review.meta.inputs: approval is not a step with roles",
+		"pipeline.states.review.meta.inputs: done is not a step with roles",
+	}, problems)
+}
+
+func TestValidateRefusesAGroupAsAnInputAndInputsOnAGroup(t *testing.T) {
+	m := parse(t, `
+initial: build
+states:
+  build:
+    initial: write
+    meta: {inputs: [write]}
+    states:
+      write:
+        meta: {roles: [developer]}
+        on: {DONE: built}
+      built: {type: final}
+    on: {built: check}
+  check:
+    meta: {roles: [reviewer], inputs: [build]}
+    on: {PASS: done}
+  done: {type: final}
+`)
+
+	problems := m.Validate(anyRole)
+
+	assert.Contains(t, problems, "pipeline.states.check.meta.inputs: build is not a step with roles")
+	assert.NotEmpty(t, problemsAbout(problems, "pipeline.states.build", "inputs"), "a group has no inputs; its steps have them")
+}
+
+func TestValidateRefusesInputsOnAStepWithoutRoles(t *testing.T) {
+	m := parse(t, `
+initial: design
+states:
+  design:
+    meta: {roles: [architect]}
+    on: {DONE: approval}
+  approval:
+    meta: {by: owner, inputs: [design]}
+    on: {APPROVED: done}
+  done: {type: final}
+`)
+
+	assert.NotEmpty(t, problemsAbout(m.Validate(anyRole), "pipeline.states.approval", "inputs"))
+}
+
+func TestValidateRefusesAStepNamedBriefsBecauseTheBriefsFolderSitsBesideTheSteps(t *testing.T) {
+	m := parse(t, `
+initial: briefs
+states:
+  briefs:
+    meta: {roles: [architect]}
+    on: {DONE: done}
+  done: {type: final}
+`)
+
+	assert.NotEmpty(t, problemsAbout(m.Validate(anyRole), "briefs"))
+}
+
+func TestValidateRefusesAStepNameThatCannotBeAFolderName(t *testing.T) {
+	m := parse(t, `
+initial: "a`+"`"+`b"
+states:
+  "a`+"`"+`b":
+    meta: {roles: [architect]}
+    on: {DONE: done}
+  done: {type: final}
+`)
+
+	assert.NotEmpty(t, m.Validate(anyRole))
 }

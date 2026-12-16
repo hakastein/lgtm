@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -613,4 +614,177 @@ func TestAnEmptyWorktreeIsRefused(t *testing.T) {
 	_, err := settings.Load(configDir, repo)
 
 	assert.ErrorContains(t, err, "worktree")
+}
+
+const seating = `
+roles:
+  architect: {models: [opus high, sonnet high], helpers: [scribe]}
+  scribe: {models: [haiku, sonnet]}
+  reviewer: {models: [sonnet high]}
+  checker: {command: "check {brief}"}
+pipeline:
+  initial: design
+  states:
+    design:
+      meta: {roles: [architect]}
+      on: {DONE: review}
+    review:
+      meta: {roles: [reviewer, checker]}
+      on: {PASS: done}
+    done: {type: final}
+`
+
+func loadSeating(t *testing.T, document string) *settings.Settings {
+	t.Helper()
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+document)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	return s
+}
+
+func TestARoleWithTwoModelsNamesTheModelInItsFiles(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	got, err := s.Roles["architect"].NameModel("sonnet high")
+
+	require.NoError(t, err)
+	assert.Equal(t, "sonnet high", got)
+}
+
+func TestARoleWithOneModelOrACommandNamesNoModelInItsFiles(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	one, err := s.Roles["reviewer"].NameModel("sonnet high")
+	require.NoError(t, err)
+	assert.Empty(t, one)
+	command, err := s.Roles["checker"].NameModel("")
+	require.NoError(t, err)
+	assert.Empty(t, command)
+}
+
+func TestNameModelRefusesAModelTheRoleDoesNotListAndAMissingOneWhenThereAreTwo(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	_, err := s.Roles["architect"].NameModel("gpt")
+	assert.Error(t, err)
+	_, err = s.Roles["architect"].NameModel("")
+	assert.Error(t, err)
+}
+
+func TestSeatNamesTheModelOfARoleSeatedAtTheStep(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	two, err := s.Seat("design", "architect", "opus high")
+	require.NoError(t, err)
+	assert.Equal(t, "opus high", two)
+	one, err := s.Seat("review", "reviewer", "sonnet high")
+	require.NoError(t, err)
+	assert.Empty(t, one)
+	command, err := s.Seat("review", "checker", "")
+	require.NoError(t, err)
+	assert.Empty(t, command)
+}
+
+func TestSeatRefusesARoleThatIsNotSeatedAtTheStep(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	for _, c := range []struct{ step, role, model string }{
+		{"review", "architect", "opus high"},
+		{"design", "reviewer", ""},
+		{"design", "scribe", "haiku"},
+		{"done", "architect", "opus high"},
+		{"nowhere", "architect", "opus high"},
+		{"design", "ghost", ""},
+	} {
+		_, err := s.Seat(c.step, c.role, c.model)
+		assert.Error(t, err, "%+v", c)
+	}
+}
+
+func TestSeatRefusesAModelTheRoleDoesNotListAndAMissingOneWhenThereAreTwo(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	_, err := s.Seat("design", "architect", "gpt")
+	assert.Error(t, err)
+	_, err = s.Seat("design", "architect", "")
+	assert.Error(t, err)
+}
+
+func TestAHelperNamesItsModelThroughNameModelAlthoughItIsNotSeatedAtAStep(t *testing.T) {
+	s := loadSeating(t, seating)
+
+	_, err := s.Seat("design", "scribe", "haiku")
+	require.Error(t, err)
+	got, err := s.Roles["scribe"].NameModel("haiku")
+	require.NoError(t, err)
+	assert.Equal(t, "haiku", got)
+	_, err = s.Roles["scribe"].NameModel("")
+	assert.Error(t, err)
+}
+
+func TestARoleTakingTheTopLevelModelsNamesThemInItsFilesWhenThereAreTwo(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [one, two]\n"+`
+roles:
+  worker: {}
+pipeline:
+  initial: work
+  states:
+    work: {meta: {roles: [worker]}, on: {DONE: done}}
+    done: {type: final}
+`)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+
+	got, err := s.Seat("work", "worker", "two")
+
+	require.NoError(t, err)
+	assert.Equal(t, "two", got)
+}
+
+func TestLoadRefusesTwoModelsOneOfWhichCannotBeInAFileName(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "[opus high, sonnet high]", "[opus high, a/b]", 1))
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.Error(t, err)
+}
+
+func TestLoadRefusesTopLevelModelsThatCannotBeInAFileNameForARoleThatTakesThem(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [ok, a/b]\n"+strings.Replace(seating, "reviewer: {models: [sonnet high]}", "reviewer: {}", 1))
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.Error(t, err)
+}
+
+func TestLoadAcceptsOneModelWhateverItsNameBecauseItIsNotInTheFileName(t *testing.T) {
+	loadSeating(t, strings.Replace(seating, "reviewer: {models: [sonnet high]}", "reviewer: {models: [a/b]}", 1))
+}
+
+func TestLoadRefusesASeatedRoleOrHelperThatCannotBeInAFileName(t *testing.T) {
+	configDir, repo := dirs(t)
+	for name, document := range map[string]string{
+		"role":   strings.NewReplacer("reviewer:", `"a/b":`, "[reviewer, checker]", `["a/b", checker]`).Replace(seating),
+		"helper": strings.NewReplacer("scribe:", `"a/b":`, "helpers: [scribe]", `helpers: ["a/b"]`).Replace(seating),
+	} {
+		write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+document)
+
+		_, err := settings.Load(configDir, repo)
+
+		assert.Error(t, err, name)
+	}
+}
+
+func TestLoadKeepsTheInputsOfAStepAndRefusesAnInputThatIsNotAStep(t *testing.T) {
+	s := loadSeating(t, strings.Replace(seating, "meta: {roles: [reviewer, checker]}", "meta: {roles: [reviewer, checker], inputs: [design, review]}", 1))
+	assert.Equal(t, []string{"design", "review"}, s.Pipeline.States["review"].Meta.Inputs)
+
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "meta: {roles: [reviewer, checker]}", "meta: {roles: [reviewer, checker], inputs: [nope]}", 1))
+	_, err := settings.Load(configDir, repo)
+	assert.ErrorContains(t, err, "pipeline.states.review.meta.inputs: nope is not a step with roles")
 }

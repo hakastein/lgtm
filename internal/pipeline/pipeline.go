@@ -3,7 +3,9 @@ package pipeline
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/hakastein/lgtm/internal/machine"
@@ -14,9 +16,6 @@ type Task struct {
 	Step string
 	// Round counts the task's entries into Step, this one included.
 	Round int
-	// VerifiedBranch and VerifiedCommit record the git branch and HEAD verified at the last PASS.
-	VerifiedBranch string
-	VerifiedCommit string
 	// Visits are the steps the task entered, the current one last; a final step gets no visit.
 	Visits []Visit
 }
@@ -28,6 +27,40 @@ type Visit struct {
 	Entered time.Time
 	Left    time.Time
 	Outcome string
+	// Commit is the HEAD of the task's working tree when a step on the task's branch ended; empty for other steps,
+	// outside git, and in history stored before LGTM recorded it.
+	Commit string
+}
+
+// Verdict is the one event the engine gives a meaning: the step verified the commit its branch stands at.
+const Verdict = "PASS"
+
+// History returns the visits the task ended, oldest first.
+func (t *Task) History() []Visit {
+	var out []Visit
+	for _, v := range t.Visits {
+		if v.Outcome != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// VerifiedCommit returns the commit the nearest ended step on the task's branch verified with PASS, and "" when that
+// step ended with another event. Steps off the branch are passed over: they leave the branch as it was.
+func (t *Task) VerifiedCommit(m *machine.Machine) string {
+	history := t.History()
+	for i := len(history) - 1; i >= 0; i-- {
+		v := history[i]
+		if !m.Branch(v.Step) {
+			continue
+		}
+		if v.Outcome == Verdict {
+			return v.Commit
+		}
+		return ""
+	}
+	return ""
 }
 
 // Taken counts the transitions of m the task took since the owner last decided at an owner step, keyed by edge:
@@ -118,8 +151,10 @@ func (st *State) Find(id string) (*Task, error) {
 	return nil, fmt.Errorf("task %s does not exist", id)
 }
 
-// Advance moves the task by the event its step ended with.
-func (st *State) Advance(id, event string, m *machine.Machine) (*Task, error) {
+// Advance moves the task by the event its step ended with and returns it; it refuses an unknown task or an event the
+// step does not take. head reads the commit of the task's working tree, nil outside git. At a step on the task's
+// branch PASS is refused when head fails or the commit differs from VerifiedCommit.
+func (st *State) Advance(id, event string, m *machine.Machine, head func() (string, error)) (*Task, error) {
 	task, err := st.Find(id)
 	if err != nil {
 		return nil, err
@@ -128,12 +163,45 @@ func (st *State) Advance(id, event string, m *machine.Machine) (*Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("task %s: %w", id, err)
 	}
+	var commit string
+	if head != nil && m.Branch(task.Step) {
+		var headErr error
+		commit, headErr = head()
+		if event == Verdict {
+			if headErr != nil {
+				return nil, fmt.Errorf("task %s: %s at %s: %w", id, event, task.Step, headErr)
+			}
+			if verified := task.VerifiedCommit(m); verified != "" && verified != commit {
+				return nil, refusal(id, task.Step, commit, verified, m)
+			}
+		}
+		if headErr != nil {
+			commit = ""
+		}
+	}
 	now := st.Now()
 	if n := len(task.Visits); n > 0 {
-		task.Visits[n-1].Left, task.Visits[n-1].Outcome = now, event
+		task.Visits[n-1].Left, task.Visits[n-1].Outcome, task.Visits[n-1].Commit = now, event, commit
 	}
 	task.enter(next, m, now)
 	return task, nil
+}
+
+func refusal(id, step, commit, verified string, m *machine.Machine) error {
+	msg := fmt.Sprintf("task %s: %s at %s is for %s, but %s was verified before it; bring the branch back to it",
+		id, Verdict, step, short(commit), short(verified))
+	others := slices.DeleteFunc(m.Events(step), func(e string) bool { return e == Verdict })
+	if len(others) > 0 {
+		msg += ", or end the step with another event: " + strings.Join(others, " or ")
+	}
+	return errors.New(msg)
+}
+
+func short(commit string) string {
+	if len(commit) > 7 {
+		return commit[:7]
+	}
+	return commit
 }
 
 func (t *Task) enter(step string, m *machine.Machine, now time.Time) {

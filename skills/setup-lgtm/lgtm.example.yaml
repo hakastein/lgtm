@@ -2,6 +2,9 @@ skill-dirs: [~/.claude/skills, .claude/skills]
 models: [sonnet high]
 prices: ~/prices/litellm.json
 hooks: [claude, codex]
+# Each task's working tree; {id} is the task ID, a relative path is taken from the run's directory.
+worktree: ../worktrees/{id}
+# branch is a task's value, pinned by the preparation step: lgtm config set --task <ID> branch=<name>.
 
 limits:
   claude: {five_hour: 90, seven_day: 95}
@@ -25,7 +28,12 @@ pipeline:
           on: {DONE: approval}
         approval:
           meta: {by: owner}
-          on: {APPROVED: approved, CHANGES_REQUESTED: design, REJECTED: rejected}
+          on: {APPROVED: prepare, CHANGES_REQUESTED: design, REJECTED: rejected}
+        # The file tells the preparer to reuse the branch pinned for the task if there is one, and otherwise to
+        # create a branch with the task's number from the current release, its working tree at worktree, and pin it.
+        prepare:
+          meta: {roles: [preparer], file: docs/agents/prepare-branch.md}
+          on: {DONE: approved}
         approved: {type: final}
         rejected: {type: final}
       on: {approved: build, rejected: rejected}
@@ -87,14 +95,23 @@ pipeline:
         abandoned: {type: final}
       on: {verified: release, failed: build, abandoned: abandoned}
     release:
-      initial: landing
+      initial: ci
       meta: {branch: true}
       states:
-        landing:
+        ci:
           meta: {by: orchestrator}
-          on: {LANDED: landed}
+          on:
+            PASS: landing
+            FAIL:
+              - {target: failed, guard: {type: limit, params: {max: 3}}}
+              - landing
+        landing:
+          meta: {by: owner}
+          on: {LANDED: landed, NEEDS_FIX: failed, ABANDONED: abandoned}
         landed: {type: final}
-      on: {landed: done}
+        failed: {type: final}
+        abandoned: {type: final}
+      on: {landed: done, failed: build, abandoned: abandoned}
     done: {type: final}
     rejected: {type: final}
     abandoned: {type: final}
@@ -102,6 +119,9 @@ pipeline:
 roles:
   architect:
     models: [opus high]
+  preparer:
+    models: [haiku]
+    description: creates the task's branch and working tree and pins the branch
   developer:
     skills: [our-code-style]
     helpers: [writer, check-runner]

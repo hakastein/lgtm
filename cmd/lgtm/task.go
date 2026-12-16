@@ -8,7 +8,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
-	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
 )
@@ -30,7 +29,7 @@ func taskCreateCmd() *cobra.Command {
 		Use:   "create <id> [--set key=value]... [-f file]...",
 		Short: "Create a task at the workflow's initial step and print its step as YAML",
 		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles and events as YAML.\n" +
-			"Refuses an existing ID, invalid overrides, or entering a branch step outside a git repository.",
+			"Refuses an existing ID, invalid overrides, or entering a step on the task's branch outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing or on another branch.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -60,7 +59,7 @@ func taskCreateCmd() *cobra.Command {
 				return err
 			}
 			task := pipeline.Start(&w.settings.Pipeline, time.Now())
-			if err := w.needGit(id, task); err != nil {
+			if err := w.needWorktree(id, task); err != nil {
 				return err
 			}
 			if err := w.apply("task create", id, func(tx *store.Tx) error { return tx.CreateTask(id, task, doc) }); err != nil {
@@ -70,7 +69,7 @@ func taskCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printTask(cmd, id, task, w.settings, w.repo, readings)
+			return w.printTask(cmd, id, task, readings)
 		},
 	}
 	c.Flags().StringArrayVarP(&v.files, "values", "f", nil, "a settings file whose settings are task values; repeat to merge several in order")
@@ -104,7 +103,7 @@ func taskShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printTask(cmd, id, r.task, r.settings, r.repo, readings)
+			return r.printTask(cmd, id, r.task, readings)
 		},
 	}
 }
@@ -146,7 +145,8 @@ func taskAdvanceCmd() *cobra.Command {
 		Use:   "advance <id> <event>",
 		Short: "Advance a task by an event and print the step it enters",
 		Long: "Advance task <id> by <event> (one of the current step's events) and print the entered step as YAML.\n" +
-			"Enforces loop limits, requires git for branch steps, verifies the branch commit has not changed since PASS on LANDED, and ingests session usage.",
+			"Enforces loop limits and ingests session usage. A step on the task's branch needs git, the branch pinned and the working tree at worktree on it; it records the tree's commit,\n" +
+			"and PASS is refused when the commit differs from the one the last step on the branch verified with PASS.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, event := args[0], args[1]
@@ -165,28 +165,12 @@ func taskAdvanceCmd() *cobra.Command {
 			if err := w.load(); err != nil {
 				return err
 			}
-			prev := w.task.Step
-			if event == "LANDED" && w.settings.Pipeline.Branch(prev) {
-				if err := w.checkVerified(id, w.task); err != nil {
-					return err
-				}
-			}
-			task, err := w.state.Advance(id, event, &w.settings.Pipeline)
+			task, err := w.state.Advance(id, event, &w.settings.Pipeline, w.head(id))
 			if err != nil {
 				return err
 			}
-			if err := w.needGit(id, task); err != nil {
+			if err := w.needWorktree(id, task); err != nil {
 				return err
-			}
-			if w.git {
-				switch {
-				case event == "PASS" && w.settings.Pipeline.Branch(prev):
-					if branch, commit, err := repo.Head(w.taskDir(id)); err == nil && commit != "" {
-						task.VerifiedBranch, task.VerifiedCommit = branch, commit
-					}
-				case !w.settings.Pipeline.Branch(task.Step) || task.Step == "development":
-					task.VerifiedBranch, task.VerifiedCommit = "", ""
-				}
 			}
 			if err := w.apply("task advance "+event, id, func(tx *store.Tx) error { return tx.SaveTask(id, task) }); err != nil {
 				return err
@@ -198,7 +182,7 @@ func taskAdvanceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printTask(cmd, id, task, w.settings, w.repo, readings)
+			return w.printTask(cmd, id, task, readings)
 		},
 	}
 }

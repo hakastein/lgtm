@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,13 +116,41 @@ type taskReport struct {
 	Helpers map[string]settings.Role `yaml:"helpers,omitempty"`
 	Limits  []string                 `yaml:"limits,omitempty"`
 	Held    map[string]string        `yaml:"held,omitempty"`
+	Branch  string                   `yaml:"branch,omitempty"`
+	// Worktree is where the task's working tree is, or is to be made.
+	Worktree string        `yaml:"worktree,omitempty"`
+	History  []historyLine `yaml:"history,omitempty"`
 }
 
-func printTask(cmd *cobra.Command, id string, task *pipeline.Task, s *settings.Settings, repo string, readings []usage.Reading) error {
+type historyLine pipeline.Visit
+
+// MarshalYAML prints a visit as one line: its step, round, outcome and commit.
+func (h historyLine) MarshalYAML() (any, error) {
+	var n yaml.Node
+	if err := n.Encode(struct {
+		Step    string `yaml:"step"`
+		Round   int    `yaml:"round"`
+		Outcome string `yaml:"outcome"`
+		Commit  string `yaml:"commit,omitempty"`
+	}{h.Step, h.Round, h.Outcome, h.Commit}); err != nil {
+		return nil, err
+	}
+	n.Style = yaml.FlowStyle
+	return &n, nil
+}
+
+func (rn *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
+	s, repo := rn.settings, rn.repo
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
 	r := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
-		Orchestrator: s.Orchestrator}
+		Orchestrator: s.Orchestrator, Branch: s.Branch}
+	if rn.git && !state.Final() {
+		r.Worktree = s.TaskWorktree(rn.main, id)
+	}
+	for _, v := range task.History() {
+		r.History = append(r.History, historyLine(v))
+	}
 	if state.Meta.File != "" {
 		r.File, _ = s.File(repo, state.Meta.File)
 	}
@@ -283,44 +310,46 @@ func (r *run) loadOver(values settings.StoredValues) error {
 	return err
 }
 
-func (r *run) taskDir(id string) string {
-	wt := filepath.Join(r.main, ".lgtm", "worktrees", id)
-	if _, err := os.Lstat(filepath.Join(wt, ".git")); err == nil {
-		return wt
+// worktree returns the working tree of task id and refuses a task with no branch pinned or a tree not on it.
+func (r *run) worktree(id string) (string, error) {
+	dir := r.settings.TaskWorktree(r.main, id)
+	if r.settings.Branch == "" {
+		// A task being created has no values to set yet: it takes its branch with its creation.
+		pin := "lgtm config set --task " + id + " branch=<name>"
+		if r.task == nil {
+			pin = "lgtm task create " + id + " --set branch=<name>"
+		}
+		return "", fmt.Errorf("task %s has no branch: create it with its working tree at %s and pin it with %s", id, dir, pin)
 	}
-	return r.repo
+	if err := repo.CheckWorktree(dir, r.settings.Branch); err != nil {
+		return "", fmt.Errorf("task %s: %w", id, err)
+	}
+	return dir, nil
 }
 
-func (r *run) checkVerified(id string, task *pipeline.Task) error {
-	if !r.git || task == nil || task.VerifiedCommit == "" {
+// head reads the commit of the task's working tree for Advance; nil outside git.
+func (r *run) head(id string) func() (string, error) {
+	if !r.git {
 		return nil
 	}
-	var got string
-	var err error
-	if task.VerifiedBranch != "" && task.VerifiedBranch != "HEAD" {
-		got, err = repo.BranchCommit(r.repo, task.VerifiedBranch)
-	} else {
-		_, got, err = repo.Head(r.taskDir(id))
+	return func() (string, error) {
+		dir, err := r.worktree(id)
+		if err != nil {
+			return "", err
+		}
+		return repo.Head(dir)
 	}
-	if err != nil || got == "" || got == task.VerifiedCommit {
-		return err
-	}
-	return fmt.Errorf("task %s cannot land: branch %s is at %s, but PASS verified %s; run review and qa on the new commit",
-		id, task.VerifiedBranch, shortSHA(got), shortSHA(task.VerifiedCommit))
 }
 
-func shortSHA(s string) string {
-	if len(s) > 7 {
-		return s[:7]
-	}
-	return s
-}
-
-func (r *run) needGit(id string, task *pipeline.Task) error {
-	if r.git || !r.settings.Pipeline.Branch(task.Step) {
+func (r *run) needWorktree(id string, task *pipeline.Task) error {
+	if !r.settings.Pipeline.Branch(task.Step) {
 		return nil
 	}
-	return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
+	if !r.git {
+		return fmt.Errorf("task %s cannot enter %s: the task's branch and diff need a git repository, and %s is not in one; run git init there and repeat", id, task.Step, r.repo)
+	}
+	_, err := r.worktree(id)
+	return err
 }
 
 func (w *change) apply(command, task string, do func(*store.Tx) error) error {

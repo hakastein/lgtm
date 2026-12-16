@@ -2,6 +2,7 @@ package repo
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,28 +75,49 @@ func Main(dir string) (string, error) {
 	return canonical(filepath.Dir(filepath.Clean(common))), nil
 }
 
-// Head returns the current branch name ("HEAD" when detached) and commit SHA of a git working tree.
-// Returns empty strings when dir has no commits yet.
-func Head(dir string) (branch, commit string, err error) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+// Head returns the full commit HEAD of the git working tree dir stands at; it fails with git's message when git cannot
+// read it, as outside a repository or before the first commit.
+func Head(dir string) (string, error) {
+	out, err := git(dir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return "", "", nil
+		return "", err
 	}
-	commit = strings.TrimSpace(string(out))
-	b, err := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if err != nil {
-		return "HEAD", commit, nil
-	}
-	return strings.TrimSpace(string(b)), commit, nil
+	return strings.TrimRight(out, "\r\n"), nil
 }
 
-// BranchCommit returns the commit SHA of refs/heads/<branch>, or empty string if the branch does not exist.
-func BranchCommit(dir, branch string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "refs/heads/"+branch).Output()
-	if err != nil {
-		return "", nil
+// CheckWorktree refuses dir when it is not a git working tree of its own or does not stand on branch.
+func CheckWorktree(dir, branch string) error {
+	// git in a directory without its own .git answers for the repository above it.
+	if !exists(filepath.Join(dir, ".git")) {
+		return fmt.Errorf("no working tree at %s", dir)
 	}
-	return strings.TrimSpace(string(out)), nil
+	// Full refs: --short names a branch heads/<name> when a tag has its name.
+	out, err := git(dir, "symbolic-ref", "-q", "HEAD")
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return fmt.Errorf("the working tree at %s has a detached HEAD, not %s", dir, branch)
+	case err != nil:
+		return err
+	}
+	if ref := strings.TrimRight(out, "\r\n"); ref != "refs/heads/"+branch {
+		return fmt.Errorf("the working tree at %s is on %s, not on %s", dir, strings.TrimPrefix(ref, "refs/heads/"), branch)
+	}
+	return nil
+}
+
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("git %s in %s: %s: %w", strings.Join(args, " "), dir, msg, err)
+		}
+		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
+	}
+	return string(out), nil
 }
 
 func exists(path string) bool {

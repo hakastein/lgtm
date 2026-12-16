@@ -15,8 +15,10 @@ func configCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
 		Use:   "config",
-		Short: "Print the merged settings as YAML with the run values and, with --task, the task values, and where each setting comes from",
-		Args:  cobra.NoArgs,
+		Short: "Print merged settings and their sources as YAML, or manage run/task overrides",
+		Long: "Print the merged settings as YAML, with sources naming which layer set each non-default key (personal file, lgtm.yaml, lgtm.local.yaml, run, or task <id>).\n" +
+			"Use --task <id> to include a task's overrides. Exits 1 if settings do not load.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
 			if err != nil {
@@ -49,8 +51,9 @@ func configSetCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "set [--task <id>] <key=value>... [-f file]...",
 		Short: "Store run values, or task values with --task",
-		Long: "A key is a dotted path such as limits.claude.seven_day; a value is YAML such as 80 or [a, b]. key=null hides the key of the layers below. " +
-			"Every later lgtm call in the run, or about the task, uses the stored values.",
+		Long: "Store run values, or task values with --task <id>.\n" +
+			"Pass -f <file> settings files and/or dotted key=value pairs with YAML values (e.g. limits.claude.seven_day=80 or 'roles.architect.models=[opus high]'). Files merge first, then pairs, in argument order.\n" +
+			"key=null hides the key of lower layers. Refuses with exit 1 if a currently valid run or task would no longer load; run lgtm check afterwards to verify files, skills and tools.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v.pairs = args
 			if v.empty() {
@@ -89,7 +92,9 @@ func configUnsetCmd() *cobra.Command {
 	var all bool
 	c := &cobra.Command{
 		Use:   "unset [--task <id>] <key>... | --all",
-		Short: "Remove keys from the run values, or from the task values with --task, so the layers below show",
+		Short: "Remove keys from run values (or task values with --task) so lower layers show",
+		Long: "Remove specific dotted keys (or every key with --all) from run values, or from task values with --task <id>, exposing lower layers again.\n" +
+			"Refuses with exit 1 if a currently valid run or task would no longer load.",
 		RunE: func(cmd *cobra.Command, keys []string) error {
 			if all == (len(keys) > 0) {
 				return errors.New("config unset: give the keys to remove, or --all")

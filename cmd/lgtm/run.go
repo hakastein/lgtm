@@ -8,7 +8,7 @@ import (
 func runCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "run",
-		Short: "Start the run of the repository",
+		Short: "Start or resume the repository's run",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -19,9 +19,11 @@ func runCmd() *cobra.Command {
 func runStartCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "start",
-		Short: "Start the run of the repository when it has none, and print the run's directory",
-		Long:  "Repeating it keeps the run, its values and its tasks. Without a run, lgtm hook records nothing and every other changing command refuses.",
-		Args:  cobra.NoArgs,
+		Short: "Start the repository's run (or keep the existing one) and print its directory",
+		Long: "Start the run of the repository when it has none, and print its directory as YAML (run: <dir>).\n" +
+			"Repeating it keeps the existing run, its stored values and its tasks.\n" +
+			"Without a started run, lgtm hook records nothing and every other state-changing command refuses.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			main, err := mainRepo()
 			if err != nil {

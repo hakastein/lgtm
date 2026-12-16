@@ -34,7 +34,7 @@ Every step `lgtm` prints has one performer:
   - Launch roles listed under `helpers` with briefs of their own at each helper's `brief` path in `launches` (a helper has no `answer` or `write`, because it answers to its role), and tell the parent role in its brief how to reach them.
   - When `lgtm` prints a step-level `file`, pass it to every role of the step alongside its role file.
 - **Owner (`by: owner`):** Bring the decision to the owner; the step's `events` are the possible outcomes. When `lgtm` prints `ran-out`, a loop limit ran out on the way to this step — include the history across rounds so the owner can decide. A decision the owner already gave in the interview, such as who merges, is the decision of that step.
-- **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions. The step's `file`, when `lgtm` prints one, is its instruction.
+- **Orchestrator (`by: orchestrator`):** Perform the step yourself following your `orchestrator` skills and the repository's conventions. The step's `file`, when `lgtm` prints one, is its instruction. The orchestrator runs only purely mechanical commands: `lgtm` commands and `by: orchestrator` steps themselves, such as opening a pull request, tagging, installing, or advancing a task. Every change to a file (code, tests, designs, settings, records, issue and comment texts, or memory) is made by a subagent the orchestrator briefs.
 - **Final (no `events`):** The task leaves the active queue and goes into the end-of-run report with its outcome and any owner reason.
 
 ### Answers and loops

@@ -528,3 +528,66 @@ func TestAChangeIsRefusedForAProblemOnlyTheCallersLoadFinds(t *testing.T) {
 	assert.Contains(t, err.Error(), "the run would no longer load")
 	assert.Contains(t, err.Error(), "limits.claud: no such harness")
 }
+
+func loadWorktree(t *testing.T, document string) *settings.Settings {
+	t.Helper()
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\n"+document)
+	s, err := settings.Load(configDir, repo)
+	require.NoError(t, err)
+	return s
+}
+
+func TestTheWorktreeOfATaskWithoutTheKeyIsItsOwnDirectoryUnderTheRun(t *testing.T) {
+	main := t.TempDir()
+	s := loadWorktree(t, "")
+
+	first, second := s.TaskWorktree(main, "T-1"), s.TaskWorktree(main, "T-2")
+
+	assert.True(t, filepath.IsAbs(first))
+	rel, err := filepath.Rel(main, first)
+	require.NoError(t, err)
+	assert.True(t, filepath.IsLocal(rel), "the default is inside the run's directory: %s", rel)
+	assert.Equal(t, "T-1", filepath.Base(first))
+	assert.Equal(t, "T-2", filepath.Base(second))
+	assert.Equal(t, filepath.Dir(first), filepath.Dir(second))
+}
+
+func TestARelativeWorktreeIsTakenFromTheRunsDirectoryWithTheTaskIDPutIn(t *testing.T) {
+	main := t.TempDir()
+	s := loadWorktree(t, "worktree: .wt/{id}/tree\n")
+
+	assert.Equal(t, filepath.Join(main, ".wt", "T-1", "tree"), s.TaskWorktree(main, "T-1"))
+}
+
+func TestADotWorktreeIsTheRunsOwnCheckout(t *testing.T) {
+	main := t.TempDir()
+	s := loadWorktree(t, "worktree: .\n")
+
+	assert.Equal(t, main, s.TaskWorktree(main, "T-1"))
+}
+
+func TestAWorktreeFromHomeIsExpandedAndNotTakenFromTheRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	s := loadWorktree(t, "worktree: ~/trees/{id}\n")
+
+	assert.Equal(t, filepath.Join(home, "trees", "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
+}
+
+func TestAnAbsoluteWorktreeIsKept(t *testing.T) {
+	elsewhere := t.TempDir()
+	s := loadWorktree(t, "worktree: "+filepath.ToSlash(filepath.Join(elsewhere, "{id}"))+"\n")
+
+	assert.Equal(t, filepath.Join(elsewhere, "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
+}
+
+func TestAnEmptyWorktreeIsRefused(t *testing.T) {
+	configDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nworktree: \"\"\n")
+
+	_, err := settings.Load(configDir, repo)
+
+	assert.ErrorContains(t, err, "worktree")
+}

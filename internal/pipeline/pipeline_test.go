@@ -1,8 +1,10 @@
 package pipeline_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +37,7 @@ func walk(t *testing.T, st *pipeline.State, m *machine.Machine, events ...string
 	task := st.Tasks["T-1"]
 	for _, event := range events {
 		var err error
-		task, err = st.Advance("T-1", event, m)
+		task, err = st.Advance("T-1", event, m, nil)
 		require.NoError(t, err, event)
 	}
 	return task
@@ -47,6 +49,7 @@ var (
 	fix      = machine.Edge{From: "review-triage", Event: "FIX", To: "development"}
 	fixTests = machine.Edge{From: "review-triage", Event: "FIX_TESTS", To: "tests"}
 	qaFail   = machine.Edge{From: "qa", Event: "FAIL", To: "failed"}
+	ciFail   = machine.Edge{From: "ci", Event: "FAIL", To: "failed"}
 )
 
 func limit(t *testing.T, m *machine.Machine, e machine.Edge) int {
@@ -62,13 +65,13 @@ func TestATaskWalksTheBuiltInPipelineToDone(t *testing.T) {
 	assert.Equal(t, "design", st.Tasks["T-1"].Step)
 	for _, step := range []struct{ event, want string }{
 		{"DONE", "design-review"}, {"DONE", "approval"}, {"APPROVED", "tests"}, {"DONE", "development"}, {"DONE", "review"},
-		{"PASS", "qa"}, {"PASS", "landing"}, {"LANDED", "done"},
+		{"PASS", "qa"}, {"PASS", "ci"}, {"PASS", "landing"}, {"LANDED", "done"},
 	} {
-		task, err := st.Advance("T-1", step.event, m)
+		task, err := st.Advance("T-1", step.event, m, nil)
 		require.NoError(t, err)
 		assert.Equal(t, step.want, task.Step)
 	}
-	_, err := st.Advance("T-1", "PASS", m)
+	_, err := st.Advance("T-1", "PASS", m, nil)
 	assert.ErrorContains(t, err, "the task ended at done")
 }
 
@@ -185,7 +188,7 @@ func TestEachPhaseEndsATaskItsOwnWay(t *testing.T) {
 func TestAnEventTheStepDoesNotTakeIsRefused(t *testing.T) {
 	st, m := begin(t)
 
-	_, err := st.Advance("T-1", "PASS", m)
+	_, err := st.Advance("T-1", "PASS", m, nil)
 
 	assert.ErrorContains(t, err, `design takes DONE, not "PASS"`)
 	assert.Equal(t, "design", st.Tasks["T-1"].Step)
@@ -221,7 +224,7 @@ func TestFindReturnsTheTaskAndRefusesAnUnknownOne(t *testing.T) {
 func TestAdvanceRefusesAnUnknownTaskLikeFind(t *testing.T) {
 	st := pipeline.NewState(nil)
 
-	_, err := st.Advance("T-1", "DONE", builtin(t))
+	_, err := st.Advance("T-1", "DONE", builtin(t), nil)
 
 	assert.EqualError(t, err, "task T-1 does not exist")
 	assert.Empty(t, st.Tasks)
@@ -235,7 +238,7 @@ func TestAnEmptyTaskIDIsRefusedWhateverTheStateHolds(t *testing.T) {
 	got, err := st.Find("")
 	assert.Nil(t, got)
 	assert.EqualError(t, err, "the task ID is empty")
-	_, err = st.Advance("", "DONE", builtin(t))
+	_, err = st.Advance("", "DONE", builtin(t), nil)
 	assert.EqualError(t, err, "the task ID is empty")
 }
 
@@ -270,15 +273,304 @@ func TestATaskIsUntouchedWhileItStandsAtTheStepItWasCreatedAt(t *testing.T) {
 
 	assert.True(t, st.Tasks["T-1"].Untouched())
 
-	task, err := st.Advance("T-1", "DONE", m)
+	task, err := st.Advance("T-1", "DONE", m, nil)
 	require.NoError(t, err)
 	assert.False(t, task.Untouched(), "an event moved it")
 
-	task, err = st.Advance("T-1", "FAIL", m)
+	task, err = st.Advance("T-1", "FAIL", m, nil)
 	require.NoError(t, err)
 	require.Equal(t, st.Tasks["T-1"].Visits[0].Step, task.Step, "back at the first step")
 	assert.False(t, task.Untouched(), "its history is longer than one visit")
 
 	ended := &pipeline.Task{Step: "done", Visits: []pipeline.Visit{{Step: "write", Round: 1, Outcome: "DONE"}}}
 	assert.False(t, ended.Untouched(), "its one visit has an outcome")
+}
+
+func TestARedCIStartsTheTestsOverAndStopsForTheOwnerAtLandingWhenItsLimitRunsOut(t *testing.T) {
+	st, m := begin(t)
+
+	walk(t, st, m, toReview...)
+	assert.Equal(t, "ci", walk(t, st, m, "PASS", "PASS").Step)
+	for range limit(t, m, ciFail) {
+		assert.Equal(t, "tests", walk(t, st, m, "FAIL").Step)
+		assert.Equal(t, "ci", walk(t, st, m, "DONE", "DONE", "PASS", "PASS").Step)
+	}
+	task := walk(t, st, m, "FAIL")
+
+	assert.Equal(t, "landing", task.Step)
+	last, ok := task.Last()
+	require.True(t, ok)
+	assert.Equal(t, []machine.Edge{ciFail}, m.RanOut(last))
+}
+
+func TestTheOwnersRemarksAtLandingSendTheTaskBackToTests(t *testing.T) {
+	st, m := begin(t)
+
+	walk(t, st, m, toReview...)
+	assert.Equal(t, "landing", walk(t, st, m, "PASS", "PASS", "PASS").Step)
+
+	assert.Equal(t, "tests", walk(t, st, m, "NEEDS_FIX").Step)
+}
+
+// shipping is a workflow of its own: write, review and qa work on the branch, a deploy does not, ci and landing do;
+// the owner's gate decides what review found.
+func shipping(t *testing.T) *machine.Machine {
+	t.Helper()
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+roles:
+  worker: {assignment: write}
+  checker: {assignment: check}
+pipeline:
+  initial: write
+  states:
+    write: {meta: {roles: [worker], branch: true}, on: {DONE: review}}
+    review: {meta: {roles: [checker], branch: true}, on: {PASS: qa, NEEDS_FIX: gate}}
+    gate: {meta: {by: owner, branch: true}, on: {PASS: qa, NEEDS_FIX: write}}
+    qa: {meta: {roles: [checker], branch: true}, on: {PASS: deploy, FAIL: [{target: write, guard: {type: limit, params: {max: 3}}}, gate]}}
+    deploy: {meta: {by: orchestrator}, on: {DONE: ci}}
+    ci: {meta: {roles: [checker], branch: true}, on: {PASS: landing, FAIL: [{target: write, guard: {type: limit, params: {max: 3}}}, gate]}}
+    landing: {meta: {by: owner, branch: true}, on: {LANDED: done}}
+    done: {type: final}
+`), 0o644))
+	s, err := settings.Load(t.TempDir(), repo)
+	require.NoError(t, err)
+	return &s.Pipeline
+}
+
+var (
+	commitA = strings.Repeat("a", 40)
+	commitB = strings.Repeat("b", 40)
+	commitC = strings.Repeat("c", 40)
+)
+
+// branch is a working tree whose HEAD the test moves; its head is what the engine is given.
+type branch struct {
+	at    string
+	err   error
+	calls int
+}
+
+func (b *branch) head() (string, error) {
+	b.calls++
+	return b.at, b.err
+}
+
+func shipped(t *testing.T) (*pipeline.State, *machine.Machine, *branch) {
+	t.Helper()
+	st, m := pipeline.NewState(nil), shipping(t)
+	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
+	return st, m, &branch{at: commitA}
+}
+
+func advance(t *testing.T, st *pipeline.State, m *machine.Machine, b *branch, events ...string) *pipeline.Task {
+	t.Helper()
+	task := st.Tasks["T-1"]
+	for _, event := range events {
+		var err error
+		task, err = st.Advance("T-1", event, m, b.head)
+		require.NoError(t, err, event)
+	}
+	return task
+}
+
+func TestPassOnTheCommitThatWasVerifiedBeforeIsAcceptedAllTheWayToLanding(t *testing.T) {
+	st, m, b := shipped(t)
+
+	task := advance(t, st, m, b, "DONE", "PASS", "PASS", "DONE", "PASS")
+
+	assert.Equal(t, "landing", task.Step)
+	assert.Equal(t, commitA, task.VerifiedCommit(m))
+	var commits []string
+	for _, v := range task.History() {
+		commits = append(commits, v.Commit)
+	}
+	assert.Equal(t, []string{commitA, commitA, commitA, "", commitA}, commits)
+	assert.Equal(t, "done", advance(t, st, m, b, "LANDED").Step)
+}
+
+func TestPassOnAnotherCommitIsRefusedNamingBothAndTheOtherEventsAndLeavesTheTaskWhereItStands(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "PASS")
+	b.at = commitB
+	before := *st.Tasks["T-1"]
+	before.Visits = append([]pipeline.Visit(nil), before.Visits...)
+
+	_, err := st.Advance("T-1", "PASS", m, b.head)
+
+	assert.EqualError(t, err, "task T-1: PASS at qa is for bbbbbbb, but aaaaaaa was verified before it; "+
+		"bring the branch back to it, or end the step with another event: FAIL")
+	assert.Equal(t, before, *st.Tasks["T-1"], "a refusal changes nothing")
+
+	b.at = commitA
+	assert.Equal(t, "deploy", advance(t, st, m, b, "PASS").Step, "back at the verified commit, the PASS is accepted")
+}
+
+func TestAnotherEventEndsAStepOnAMovedBranchAndRecordsTheCommitItEndedAt(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "PASS")
+	b.at = commitB
+
+	task := advance(t, st, m, b, "FAIL")
+
+	assert.Equal(t, "write", task.Step)
+	assert.Equal(t, commitB, task.History()[2].Commit)
+	assert.Empty(t, task.VerifiedCommit(m), "a failed step verifies nothing")
+}
+
+func TestAStepWithoutABranchBetweenTwoThatVerifyKeepsTheCommitVerified(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "PASS", "PASS")
+	callsBefore := b.calls
+	b.at = commitB
+
+	task := advance(t, st, m, b, "DONE")
+
+	assert.Equal(t, callsBefore, b.calls, "a step without a branch asks nothing of the working tree")
+	assert.Equal(t, "ci", task.Step)
+	assert.Empty(t, task.History()[3].Commit)
+	assert.Equal(t, commitA, task.VerifiedCommit(m))
+	_, err := st.Advance("T-1", "PASS", m, b.head)
+	assert.EqualError(t, err, "task T-1: PASS at ci is for bbbbbbb, but aaaaaaa was verified before it; "+
+		"bring the branch back to it, or end the step with another event: FAIL")
+}
+
+func TestAStepThatEndedWithDoneLeavesNothingVerifiedSoTheNextPassOnAnotherCommitIsAccepted(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "PASS", "FAIL")
+	b.at = commitB
+
+	task := advance(t, st, m, b, "DONE", "PASS")
+
+	assert.Equal(t, "qa", task.Step)
+	assert.Equal(t, commitB, task.VerifiedCommit(m))
+}
+
+func TestAStepThatEndedWithAnotherEventThanPassLeavesNothingVerifiedForTheOwnersPass(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "NEEDS_FIX")
+	b.at = commitB
+
+	task := advance(t, st, m, b, "PASS")
+
+	assert.Equal(t, "qa", task.Step, "the owner's PASS verifies the commit the branch stands at")
+	assert.Equal(t, commitB, task.VerifiedCommit(m))
+}
+
+func TestWithoutAHeadNothingIsComparedOrRecorded(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "PASS")
+	var task *pipeline.Task
+
+	for _, event := range []string{"PASS", "DONE", "PASS", "LANDED"} {
+		var err error
+		task, err = st.Advance("T-1", event, m, nil)
+		require.NoError(t, err, event)
+	}
+
+	assert.Equal(t, "done", task.Step)
+	for _, v := range task.History()[2:] {
+		assert.Empty(t, v.Commit, v.Step)
+	}
+}
+
+func TestAHeadThatFailsRefusesPassAndLeavesTheTaskWhereItStands(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE")
+	b.err = errors.New("fatal: not a git repository")
+
+	_, err := st.Advance("T-1", "PASS", m, b.head)
+
+	assert.ErrorContains(t, err, "fatal: not a git repository")
+	assert.Equal(t, "review", st.Tasks["T-1"].Step)
+	assert.Empty(t, st.Tasks["T-1"].History()[1:], "the step did not end")
+}
+
+func TestAHeadThatFailsDoesNotRefuseAnyOtherEventAndTheCommitStaysEmpty(t *testing.T) {
+	st, m, b := shipped(t)
+	advance(t, st, m, b, "DONE", "PASS", "PASS", "DONE", "PASS")
+	b.err = errors.New("fatal: cannot change to the removed working tree")
+
+	task, err := st.Advance("T-1", "LANDED", m, b.head)
+
+	require.NoError(t, err, "a task leaves landing after its working tree is gone")
+	assert.Equal(t, "done", task.Step)
+	last := task.History()[len(task.History())-1]
+	assert.Equal(t, "landing", last.Step)
+	assert.Equal(t, "LANDED", last.Outcome)
+	assert.Empty(t, last.Commit)
+}
+
+func TestAnEventTheStepDoesNotTakeIsRefusedBeforeTheWorkingTreeIsAsked(t *testing.T) {
+	st, m, b := shipped(t)
+	b.err = errors.New("no working tree")
+
+	_, err := st.Advance("T-1", "PASS", m, b.head)
+
+	assert.ErrorContains(t, err, `write takes DONE, not "PASS"`)
+	assert.NotContains(t, err.Error(), "no working tree")
+	assert.Zero(t, b.calls)
+}
+
+func TestVerifiedCommitIsTheCommitOfTheNearestBranchStepThatEndedWithPass(t *testing.T) {
+	m := shipping(t)
+	ended := func(step, outcome, commit string) pipeline.Visit {
+		return pipeline.Visit{Step: step, Round: 1, Entered: time.Now(), Left: time.Now(), Outcome: outcome, Commit: commit}
+	}
+	open := pipeline.Visit{Step: "ci", Round: 1, Entered: time.Now()}
+	for name, c := range map[string]struct {
+		visits []pipeline.Visit
+		want   string
+	}{
+		"a task that has ended no step": {[]pipeline.Visit{{Step: "write", Round: 1, Entered: time.Now()}}, ""},
+		"a PASS":                        {[]pipeline.Visit{ended("qa", "PASS", commitA), open}, commitA},
+		"the latest of two PASSes":      {[]pipeline.Visit{ended("review", "PASS", commitA), ended("qa", "PASS", commitB), open}, commitB},
+		"a step without a branch skipped": {
+			[]pipeline.Visit{ended("qa", "PASS", commitA), ended("deploy", "DONE", ""), open}, commitA,
+		},
+		"a DONE after the PASS":  {[]pipeline.Visit{ended("qa", "PASS", commitA), ended("write", "DONE", commitB), open}, ""},
+		"a FAIL after the PASS":  {[]pipeline.Visit{ended("review", "PASS", commitA), ended("qa", "FAIL", commitB), open}, ""},
+		"a NEEDS_FIX after PASS": {[]pipeline.Visit{ended("review", "PASS", commitA), ended("gate", "NEEDS_FIX", commitB), open}, ""},
+		"a PASS with no commit stored (history of an older version) ends the search": {
+			[]pipeline.Visit{ended("review", "PASS", commitA), ended("qa", "PASS", ""), open}, "",
+		},
+		"an older version's visits": {[]pipeline.Visit{ended("write", "DONE", ""), ended("review", "PASS", ""), open}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := &pipeline.Task{Step: "ci", Round: 1, Visits: c.visits}
+
+			assert.Equal(t, c.want, task.VerifiedCommit(m))
+		})
+	}
+}
+
+func TestHistoryIsTheEndedVisitsOldestFirstWithTheirRoundOutcomeAndCommit(t *testing.T) {
+	st, m, b := shipped(t)
+	assert.Empty(t, st.Tasks["T-1"].History(), "a task that has ended no step has no history")
+
+	advance(t, st, m, b, "DONE")
+	b.at = commitB
+	advance(t, st, m, b, "NEEDS_FIX", "NEEDS_FIX")
+	b.at = commitC
+	task := advance(t, st, m, b, "DONE", "PASS")
+
+	type line struct {
+		Step    string
+		Round   int
+		Outcome string
+		Commit  string
+	}
+	var got []line
+	for _, v := range task.History() {
+		got = append(got, line{v.Step, v.Round, v.Outcome, v.Commit})
+	}
+	assert.Equal(t, []line{
+		{"write", 1, "DONE", commitA},
+		{"review", 1, "NEEDS_FIX", commitB},
+		{"gate", 1, "NEEDS_FIX", commitB},
+		{"write", 2, "DONE", commitC},
+		{"review", 2, "PASS", commitC},
+	}, got)
+	assert.Equal(t, "qa", task.Step, "the step the task stands at is not in its history")
+	assert.Len(t, task.Visits, 6, "History selects from the visits and leaves them as they are")
 }

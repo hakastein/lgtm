@@ -34,4 +34,4 @@ This section replaces everything in your role file above `## Answer`; keep the a
 2. Change only what that requires, by yourself; hand no helper any work, even if the brief names one.
 3. Run the brief's checks and commit by the repository's convention; do not push.
 
-Answer `CANNOT` as soon as a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it) and the brief quotes no owner's choice of this path for it; name which condition failed.
+Answer `CANNOT` as soon as a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it) and the brief quotes no owner's choice of this path for it; name which condition failed, and undo your uncommitted changes before you answer.

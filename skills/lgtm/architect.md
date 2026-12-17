@@ -27,7 +27,7 @@ For each task in the queue: where its text is silent on "how", where it leads to
 
 ## Diff check
 
-Every point of the design, every module boundary and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design, a module boundary, a single-source invariant or a doctrine rule is broken; `MINOR` — everything else.
+Every point of the design, amended by any owner gate decisions in `Material`, every module boundary and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design, a module boundary, a single-source invariant or a doctrine rule is broken; `MINOR` — everything else.
 
 ## Answer
 

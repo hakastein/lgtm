@@ -26,12 +26,11 @@ const (
 // params.max times.
 const LimitGuard = "limit"
 
-// How long the agent of a step's role is kept for the role's later launches; a step that does not say it has a new agent
-// on every launch.
 const (
-	// PersistentGroup keeps it until the task leaves the group the step is in.
+	// PersistentGroup keeps the agent until the task leaves the step's innermost group, including a transition of the
+	// group back into itself.
 	PersistentGroup = "group"
-	// PersistentTask keeps it until the task ends.
+	// PersistentTask keeps the agent until the task ends.
 	PersistentTask = "task"
 )
 
@@ -66,9 +65,9 @@ type Meta struct {
 	File string `json:"file,omitempty" yaml:"file,omitempty"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
 	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`
-	// Persistent is how long the agents of the step's roles are kept: PersistentGroup, PersistentTask, or empty for a
+	// Persistent is how long the agents of the step's roles are kept: PersistentGroup, PersistentTask, or nil for a
 	// new agent on every launch.
-	Persistent string `json:"persistent,omitempty" yaml:"persistent,omitempty"`
+	Persistent *string `json:"persistent,omitempty" yaml:"persistent,omitempty"`
 }
 
 // Transitions are the candidates for one event, tried in order: the first whose guard holds is taken.
@@ -229,13 +228,14 @@ func (m *Machine) Branch(step string) bool {
 	return false
 }
 
-// Group returns the group the step is in, and "" at the top of the pipeline.
+// Group returns the step's immediate parent group, or "" for a top-level or unknown state.
 func (m *Machine) Group(step string) string { return m.index().parent[step] }
 
-// Leaves reports whether the move took the task out of the group, a move that enters the group again included.
-func (m *Machine) Leaves(mv Move, group string) bool {
+// Leaves reports whether mv exits group, takes a transition of group or an enclosing group (including back into
+// itself), or lands outside group. A non-nil taken selects the guarded path for mv; nil takes the first matching path.
+func (m *Machine) Leaves(mv Move, group string, taken map[Edge]int) bool {
 	ix := m.index()
-	if p, ok := ix.path(mv); ok {
+	if p, ok := ix.pathWith(mv, taken); ok {
 		for _, l := range p.links {
 			if l.edge.From == group || ix.inside(group, l.edge.From) {
 				return true
@@ -299,9 +299,10 @@ func (m *Machine) Next(step, event string, taken map[Edge]int) (string, error) {
 	return "", fmt.Errorf("%s %s: the way out of its groups loops", step, event)
 }
 
-// Edges returns the transitions a move took, out of groups included, and false when the machine has no way there.
-func (m *Machine) Edges(mv Move) ([]Edge, bool) {
-	p, ok := m.index().path(mv)
+// Edges returns the transitions mv took, out of groups included, and false when the machine has no way there. A non-nil
+// taken selects the guarded path for mv; nil takes the first matching path.
+func (m *Machine) Edges(mv Move, taken map[Edge]int) ([]Edge, bool) {
+	p, ok := m.index().pathWith(mv, taken)
 	if !ok {
 		return nil, false
 	}
@@ -327,6 +328,53 @@ func (ix index) path(mv Move) (path, bool) {
 		if p.to == mv.To {
 			return p, true
 		}
+	}
+	return path{}, false
+}
+
+func (ix index) pathWith(mv Move, taken map[Edge]int) (path, bool) {
+	if taken != nil {
+		if p, ok := ix.follow(mv.From, mv.Event, taken); ok && p.to == mv.To {
+			return p, true
+		}
+	}
+	return ix.path(mv)
+}
+
+func (ix index) follow(step, event string, taken map[Edge]int) (path, bool) {
+	if state, ok := ix.all[step]; !ok || state.Final() {
+		return path{}, false
+	}
+	if _, ok := ix.all[step].On[event]; !ok {
+		return path{}, false
+	}
+	from := step
+	var links []link
+	for range len(ix.all) + 1 {
+		var chosen *Transition
+		var skipped []Edge
+		for i := range ix.all[from].On[event] {
+			t := &ix.all[from].On[event][i]
+			e := Edge{from, event, t.Target}
+			if t.Guard == nil || taken[e] < t.Guard.Params.Max {
+				chosen = t
+				break
+			}
+			skipped = append(skipped, e)
+		}
+		if chosen == nil {
+			return path{}, false
+		}
+		links = append(links, link{
+			edge:    Edge{from, event, chosen.Target},
+			limited: chosen.Guard != nil,
+			skipped: skipped,
+		})
+		target := ix.key(ix.parent[from], chosen.Target)
+		if !ix.exit(target) {
+			return path{links: links, to: ix.resolve(target)}, true
+		}
+		from, event = ix.parent[target], chosen.Target
 	}
 	return path{}, false
 }
@@ -522,14 +570,15 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 	for _, name := range slices.Sorted(maps.Keys(ix.all)) {
 		state := ix.all[name]
 		at := path(name)
-		switch p := state.Meta.Persistent; {
-		case p == "":
-		case p != PersistentGroup && p != PersistentTask:
-			add("%s.meta.persistent: %q is not %s or %s", at, p, PersistentGroup, PersistentTask)
-		case state.Final() || len(state.States) > 0 || len(state.Meta.Roles) == 0:
-			add("%s.meta.persistent is for a step with roles", at)
-		case p == PersistentGroup && ix.parent[name] == "":
-			add("%s.meta.persistent: %s is for a step inside a group", at, PersistentGroup)
+		if state.Meta.Persistent != nil {
+			switch p := *state.Meta.Persistent; {
+			case p != PersistentGroup && p != PersistentTask:
+				add("%s.meta.persistent: %q is not %s or %s", at, p, PersistentGroup, PersistentTask)
+			case state.Final() || len(state.States) > 0 || len(state.Meta.Roles) == 0:
+				add("%s.meta.persistent is for a step with roles", at)
+			case p == PersistentGroup && ix.parent[name] == "":
+				add("%s.meta.persistent: %s is for a step inside a group", at, PersistentGroup)
+			}
 		}
 		switch {
 		case state.Final():

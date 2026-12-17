@@ -73,7 +73,7 @@ func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
 		if from, _ := m.State(mv.From); from.Meta.By == machine.Owner {
 			clear(taken)
 		}
-		edges, _ := m.Edges(mv)
+		edges, _ := m.Edges(mv, taken)
 		for _, e := range edges {
 			taken[e]++
 		}
@@ -81,24 +81,40 @@ func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
 	return taken
 }
 
-// Continues returns the visits whose agent of the role the current visit goes on with, the newest first: those of steps
-// that seat the role with the same persistent value, back to where the task left the step's group, or to the task's
-// start for PersistentTask.
+// Continues returns the earlier candidate visits whose agent the current launch of role may continue, newest first,
+// before the caller checks which brief exists on disk: visits of steps seating role with the same persistent value,
+// back to where the task left the step's group for PersistentGroup, or to the task's start for PersistentTask.
 func (t *Task) Continues(m *machine.Machine, role string) []Visit {
 	state, _ := m.State(t.Step)
-	keep, group := state.Meta.Persistent, m.Group(t.Step)
-	if keep == "" {
+	if state.Meta.Persistent == nil || !slices.Contains(state.Meta.Roles, role) {
 		return nil
 	}
-	var out []Visit
-	moves := t.moves()
-	for i := len(t.Visits) - 2; i >= 0; i-- {
-		if keep == machine.PersistentGroup && m.Leaves(moves[i], group) {
-			break
+	keep, group := *state.Meta.Persistent, m.Group(t.Step)
+	if keep != machine.PersistentGroup && keep != machine.PersistentTask {
+		return nil
+	}
+	start := 0
+	if keep == machine.PersistentGroup {
+		taken := map[machine.Edge]int{}
+		for i := 0; i < len(t.Visits)-1; i++ {
+			mv := machine.Move{From: t.Visits[i].Step, Event: t.Visits[i].Outcome, To: t.Visits[i+1].Step}
+			if from, _ := m.State(mv.From); from.Meta.By == machine.Owner {
+				clear(taken)
+			}
+			if m.Leaves(mv, group, taken) {
+				start = i + 1
+			}
+			edges, _ := m.Edges(mv, taken)
+			for _, e := range edges {
+				taken[e]++
+			}
 		}
+	}
+	var out []Visit
+	for i := len(t.Visits) - 2; i >= start; i-- {
 		v := t.Visits[i]
 		s, _ := m.State(v.Step)
-		if s.Meta.Persistent == keep && slices.Contains(s.Meta.Roles, role) && (keep == machine.PersistentTask || m.Group(v.Step) == group) {
+		if s.Meta.Persistent != nil && *s.Meta.Persistent == keep && slices.Contains(s.Meta.Roles, role) && (keep == machine.PersistentTask || m.Group(v.Step) == group) {
 			out = append(out, v)
 		}
 	}

@@ -135,7 +135,7 @@ type taskLaunch struct {
 	Write  string `yaml:"write,omitempty"`
 	// Persistent is how long the agent of this launch is kept for later launches; empty is for this one only.
 	Persistent string `yaml:"persistent,omitempty"`
-	// Continues is the brief of the earlier launch whose agent does this one.
+	// Continues is the path to the newest existing brief of an earlier launch for this role and model, or empty if none exists.
 	Continues string `yaml:"continues,omitempty"`
 }
 
@@ -195,13 +195,15 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 				if entry.Write, err = writeCommand(id, name, nameModel); err != nil {
 					return err
 				}
-				entry.Persistent = state.Meta.Persistent
+				if state.Meta.Persistent != nil {
+					entry.Persistent = *state.Meta.Persistent
+				}
 				for _, v := range task.Continues(&s.Pipeline, name) {
 					earlier, err := rundir.Brief(root, id, v.Step, v.Round, name, nameModel)
 					if err != nil {
 						return err
 					}
-					if _, err := os.Stat(earlier); err == nil {
+					if info, err := os.Stat(earlier); err == nil && info.Mode().IsRegular() {
 						entry.Continues = earlier
 						break
 					}

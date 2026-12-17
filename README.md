@@ -245,7 +245,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | Command | Does |
 |---|---|
 | `lgtm run start` | starts the run of the repository and prints its directory; until then `lgtm hook` records nothing and the other commands that change state refuse |
-| `lgtm check` | tells whether the pipeline can start: role and step files, skills, the orchestrator's soul when set, command roles' programs, tool checks, the price list, hook events of the harnesses in `hooks`, and the subscription windows `limits` names; prints the run directory and the soul when one is set |
+| `lgtm check` | tells whether the pipeline can start: role and step files, skills, the orchestrator's soul when set, command roles' programs, tool checks, the price list, hook events of the harnesses in `hooks`, and the subscription windows `limits` names |
 | `lgtm config` | prints the merged settings and where each comes from, or what is wrong with them; `--task <id>` with the task's values |
 | `lgtm config set <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides the key of the layers below |
 | `lgtm config unset <key>…` | removes stored keys from the run values, or the task values with `--task <id>`, so the layer below shows; `--all` removes the whole layer |

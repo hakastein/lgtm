@@ -123,19 +123,26 @@ pipeline:
       meta: {branch: true}
       states:
         ci:
-          meta: {by: orchestrator}
+          meta: {by: orchestrator, file: minor-fix.md}
           on:
             PASS: landing
             FAIL:
               - {target: failed, guard: {type: limit, params: {max: 3}}}
               - landing
+            MINOR_FIX:
+              - {target: minor-fix, guard: {type: limit, params: {max: 2}}}
+              - landing
         landing:
-          meta: {by: owner}
-          on: {LANDED: landed, NEEDS_FIX: failed, ABANDONED: abandoned}
+          meta: {by: owner, file: minor-fix.md}
+          on: {LANDED: landed, MINOR_FIX: minor-fix, NEEDS_FIX: failed, REDESIGN: redesign, ABANDONED: abandoned}
+        minor-fix:
+          meta: {roles: [developer], file: minor-fix.md}
+          on: {DONE: ci, NEEDS_FIX: failed}
         landed: {type: final}
         failed: {type: final}
+        redesign: {type: final}
         abandoned: {type: final}
-      on: {landed: done, failed: build, abandoned: abandoned}
+      on: {landed: done, failed: build, redesign: plan, abandoned: abandoned}
     done: {type: final}
     rejected: {type: final}
     abandoned: {type: final}

@@ -53,7 +53,7 @@ func (s State) Final() bool { return s.Type == "final" }
 type Meta struct {
 	Roles []string `json:"roles,omitempty" yaml:"roles,omitempty"`
 	By    string   `json:"by,omitempty" yaml:"by,omitempty"`
-	// File is a step-specific instructions file passed to the step's roles alongside their own role file.
+	// File is a step-specific instructions file for whoever works at the step.
 	File string `json:"file,omitempty" yaml:"file,omitempty"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
 	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`

@@ -15,14 +15,14 @@ flowchart LR
     s2["design-review<br/><small>lead, security-assessment</small>"]
     s3{{"approval<br/><small>owner</small>"}}
     s4(["prepare<br/><small>orchestrator</small>"])
-    s24(("approved"))
+    s25(("approved"))
     e0(["rejected"])
     s0 ==>|"DONE"| s2
     s2 ==>|"DONE"| s3
     s3 ==>|"APPROVED"| s4
     s0 <---|"CHANGES_REQUESTED"| s3
     s3 -->|"REJECTED"| e0
-    s4 ==>|"DONE"| s24
+    s4 ==>|"DONE"| s25
   end
   subgraph s5 ["build"]
     direction LR
@@ -31,8 +31,8 @@ flowchart LR
     s8["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
     s15{{"review-gate<br/><small>owner</small>"}}
     s17["review-triage<br/><small>architect</small>"]
-    s21(("redesign"))
-    s23(("reviewed"))
+    s22(("redesign"))
+    s24(("reviewed"))
     e3(["abandoned"])
     e4(["rejected"])
     s6 -->|"DESIGN_DOES_NOT_FIT"| s15
@@ -40,12 +40,12 @@ flowchart LR
     s7 -->|"DESIGN_DOES_NOT_FIT"| s15
     s7 ==>|"DONE"| s8
     s8 -->|"NEEDS_FIX"| s17
-    s8 ==>|"PASS"| s23
+    s8 ==>|"PASS"| s24
     s15 -->|"ABANDONED"| e3
     s6 <---|"FIX_TESTS"| s15
     s7 <---|"NEEDS_FIX"| s15
-    s15 -->|"PASS"| s23
-    s15 -->|"REDESIGN"| s21
+    s15 -->|"PASS"| s24
+    s15 -->|"REDESIGN"| s22
     s15 -->|"REJECTED"| e4
     s7 <-.-|"FIX ≤ 3"| s17
     s15 <---|"FIX > 3"| s17
@@ -57,29 +57,37 @@ flowchart LR
     direction LR
     s9["qa<br/><small>qa</small>"]
     s16{{"qa-gate<br/><small>owner</small>"}}
-    s30(("failed"))
-    s31(("verified"))
+    s32(("failed"))
+    s33(("verified"))
     e5(["abandoned"])
-    s9 -.->|"FAIL ≤ 3"| s30
+    s9 -.->|"FAIL ≤ 3"| s32
     s9 -->|"FAIL > 3"| s16
-    s9 ==>|"PASS"| s31
+    s9 ==>|"PASS"| s33
     s16 -->|"ABANDONED"| e5
-    s16 -->|"NEEDS_FIX"| s30
-    s16 -->|"PASS"| s31
+    s16 -->|"NEEDS_FIX"| s32
+    s16 -->|"PASS"| s33
   end
   subgraph s12 ["release"]
     direction LR
     s11(["ci<br/><small>orchestrator</small>"])
     s13{{"landing<br/><small>owner</small>"}}
-    s27(("failed"))
+    s18["minor-fix<br/><small>developer</small>"]
+    s28(("failed"))
+    s30(("redesign"))
     e1(["abandoned"])
     e2(["done"])
-    s11 -.->|"FAIL ≤ 3"| s27
+    s11 -.->|"FAIL ≤ 3"| s28
     s11 -->|"FAIL > 3"| s13
+    s11 -.->|"MINOR_FIX ≤ 2"| s18
+    s11 -->|"MINOR_FIX > 2"| s13
     s11 ==>|"PASS"| s13
     s13 -->|"ABANDONED"| e1
     s13 ==>|"LANDED"| e2
-    s13 -->|"NEEDS_FIX"| s27
+    s13 -->|"MINOR_FIX"| s18
+    s13 -->|"NEEDS_FIX"| s28
+    s13 -->|"REDESIGN"| s30
+    s11 <---|"DONE"| s18
+    s18 -->|"NEEDS_FIX"| s28
   end
   s1 ==>|"approved"| s5
   s1 <---|"redesign"| s5
@@ -87,15 +95,19 @@ flowchart LR
   s5 <---|"failed"| s10
   s10 ==>|"verified"| s12
   s5 <---|"failed"| s12
+  s1 <---|"redesign"| s12
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
   class s3,s15,s16,s13 owner
-  class s24,e0,s21,s23,e3,e4,s30,s31,e5,s27,e1,e2 final
+  class s25,e0,s22,s24,e3,e4,s32,s33,e5,s28,s30,e1,e2 final
   %% qa FAIL → failed ≤ 3 caps 5 loops through tests, review-gate, development, qa, review, review-triage
   %% ci FAIL → failed ≤ 3 caps 10 loops through tests, review-gate, development, qa, review, qa-gate, ci, review-triage
+  %% ci MINOR_FIX → minor-fix ≤ 2 caps 11 loops through tests, review-gate, development, qa, review, qa-gate, ci, review-triage, minor-fix
   %% review-triage FIX → development ≤ 3 caps the loop development → review → review-triage → development
   %% review-triage FIX_TESTS → tests ≤ 3 caps 2 loops through tests, review-gate, development, review, review-triage
 ```
+
+A minor fix found by CI or on the pull request goes to the developer and back to CI, and everything larger goes the whole way.
 
 ## Why
 
@@ -232,7 +244,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`lead`](skills/lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
 | [`security-assessment`](skills/lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
 | [`test-writer`](skills/lgtm/test-writer.md) | tests | failing tests of the task's behaviour, from the design, before its code |
-| [`developer`](skills/lgtm/developer.md) | development | production code until the test writer's tests pass |
+| [`developer`](skills/lgtm/developer.md) | development, minor-fix | production code until the test writer's tests pass; at `minor-fix`, makes a minor fix found at CI or on the pull request using [minor-fix.md](skills/lgtm/minor-fix.md) |
 | [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
 | [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
 | [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour, and did only a test writer change them |

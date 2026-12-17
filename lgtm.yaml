@@ -47,7 +47,7 @@ pipeline:
       initial: design
       states:
         design:
-          meta: {roles: [architect]}
+          meta: {roles: [architect], persistent: task}
           on: {DONE: design-review}
         design-review:
           meta: {roles: [lead, security-assessment]}
@@ -77,7 +77,7 @@ pipeline:
             PASS: reviewed
             NEEDS_FIX: review-triage
         review-triage:
-          meta: {roles: [architect], file: review-triage.md}
+          meta: {roles: [architect], persistent: task, file: review-triage.md}
           on:
             FIX:
               - {target: development, guard: {type: limit, params: {max: 3}}}

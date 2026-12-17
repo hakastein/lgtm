@@ -52,8 +52,6 @@ type Meta struct {
 	File string `json:"file,omitempty" yaml:"file,omitempty"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
 	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`
-	// Inputs lists the steps whose answers this step's reader reads: its roles, or the orchestrator at an owner or orchestrator step.
-	Inputs []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 }
 
 // Transitions are the candidates for one event, tried in order: the first whose guard holds is taken.
@@ -499,7 +497,7 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			if ix.parent[name] == "" {
 				ends++
 			}
-			if len(state.On) > 0 || len(state.States) > 0 || len(state.Meta.Roles) > 0 || state.Meta.By != "" || len(state.Meta.Inputs) > 0 {
+			if len(state.On) > 0 || len(state.States) > 0 || len(state.Meta.Roles) > 0 || state.Meta.By != "" {
 				add("%s is final: it has no transitions or states and nobody works at it", at)
 			}
 		case len(state.States) > 0:
@@ -508,9 +506,6 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			}
 			if len(state.Meta.Roles) > 0 || state.Meta.By != "" {
 				add("%s.meta: a group of states has no roles or by; its steps have them", at)
-			}
-			if len(state.Meta.Inputs) > 0 {
-				add("%s.meta.inputs: a group of states has no inputs; its steps have them", at)
 			}
 			exits := 0
 			for child, s := range state.States {
@@ -556,12 +551,6 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 				}
 				if !roles(role) {
 					add("%s.meta.roles: %s is not in roles", at, role)
-				}
-			}
-			for _, in := range state.Meta.Inputs {
-				target, ok := ix.all[in]
-				if !ok || target.Final() || len(target.States) > 0 || len(target.Meta.Roles) == 0 {
-					add("%s.meta.inputs: %s is not a step with roles", at, in)
 				}
 			}
 			if len(state.On) == 0 {

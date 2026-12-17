@@ -45,7 +45,7 @@ Every step `lgtm` prints has one performer:
 
 - Each seated role writes its answer with its `write` command from `launches` and replies with the first line only; read the launch's `answer`. Role files define each role's answer format and verdicts; map the merged verdict to the matching event of the current step and advance the task through `lgtm`.
 - On a step that edits the task branch, verify the branch has new commits (or the answer explains why none were needed) before accepting `DONE`.
-- Pass `inputs` as `lgtm task show` prints them into the next brief so roles see the answers of this and earlier rounds, oldest first.
+- Pass `answers` as `lgtm task show` prints them into every brief; a role reads the answers its role file names.
 - Findings that contradict an earlier approved artifact escalate through the workflow's escalation event or to the owner rather than being patched around.
 - Handle `CANNOT`: supply missing context and relaunch; if it matches an escalation event of the current step, advance with that event; otherwise bring a **Decision** to the owner.
 - Have a subagent record non-blocking findings set aside (such as minor findings remaining when a loop limit runs out, or findings outside the current fix) in `interview.md` for the end-of-run report.
@@ -65,7 +65,7 @@ Every step `lgtm` prints has one performer:
 
 ## Run directory
 
-`.lgtm/` lives in the run directory `lgtm` prints, kept out of git. Every task path comes from `task show`: `task-file`, `inputs`, and `launches` (`brief`, `answer`, `write`); an answer's attachments are the folder of the same name beside it. Briefs carry absolute paths, and a role's prompt must name its brief by that path so `lgtm` attributes the session to the task and role.
+`.lgtm/` lives in the run directory `lgtm` prints, kept out of git. Every task path comes from `task show`; an answer's attachments are the folder of the same name beside it. Briefs carry absolute paths, and a role's prompt must name its brief by that path so `lgtm` attributes the session to the task and role.
 
 | Path | Holds / written by |
 |---|---|
@@ -111,7 +111,7 @@ Every gate message carries everything the owner needs to decide from that messag
   Recommendation: <the option and why>
   ```
 
-- **Acceptance** — for the interview's **Acceptance** tasks: take the newest QA answer from the gate's `inputs` and its folder beside it, plus a way for the owner to inspect the result directly.
+- **Acceptance** — for the interview's **Acceptance** tasks: take the newest QA answer from `answers` and its folder beside it, plus a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
 Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).

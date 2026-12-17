@@ -43,7 +43,7 @@ func main() {
 
 Typical orchestrator flow:
   1. lgtm run start              start (or resume) the repository's run and get its directory
-  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits; prints run dir and soul
+  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits
   3. lgtm task create <id>       enter a task at the workflow's initial step
   4. lgtm task advance <id> <ev> advance a task by the event its step ended with
   5. lgtm task show / task list  inspect one task or all tasks at any time (e.g. after compaction)
@@ -122,7 +122,7 @@ type taskReport struct {
 	// Worktree is where the task's working tree is, or is to be made.
 	Worktree string              `yaml:"worktree,omitempty"`
 	TaskFile string              `yaml:"task-file,omitempty"`
-	Inputs   map[string][]string `yaml:"inputs,omitempty"`
+	Answers  map[string][]string `yaml:"answers,omitempty"`
 	Launches []taskLaunch        `yaml:"launches,omitempty"`
 	History  []historyLine       `yaml:"history,omitempty"`
 }
@@ -136,7 +136,7 @@ type taskLaunch struct {
 }
 
 type taskFiles struct {
-	inputs   map[string][]string
+	answers  map[string][]string
 	launches []taskLaunch
 	taskFile string
 }
@@ -147,24 +147,13 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 	if err != nil {
 		return taskFiles{}, err
 	}
-	out := taskFiles{taskFile: taskFile}
+	answers, err := rundir.TaskAnswers(root, id, s.Pipeline.Order())
+	if err != nil {
+		return taskFiles{}, err
+	}
+	out := taskFiles{taskFile: taskFile, answers: answers}
 	state, _ := s.Pipeline.State(task.Step)
-	if state.Final() {
-		return out, nil
-	}
-	for _, step := range state.Meta.Inputs {
-		answers, err := rundir.Answers(root, id, step)
-		if err != nil {
-			return taskFiles{}, err
-		}
-		if len(answers) > 0 {
-			if out.inputs == nil {
-				out.inputs = map[string][]string{}
-			}
-			out.inputs[step] = answers
-		}
-	}
-	if len(state.Meta.Roles) == 0 {
+	if state.Final() || len(state.Meta.Roles) == 0 {
 		return out, nil
 	}
 	addLaunch := func(name string, seated bool) error {
@@ -253,7 +242,7 @@ func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, file
 	state, _ := m.State(task.Step)
 	view := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
 		Orchestrator: s.Orchestrator, Branch: s.Branch,
-		TaskFile: files.taskFile, Inputs: files.inputs, Launches: files.launches}
+		TaskFile: files.taskFile, Answers: files.answers, Launches: files.launches}
 	if r.git && !state.Final() {
 		view.Worktree = s.TaskWorktree(r.main, id)
 	}
@@ -738,10 +727,9 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Verify the workflow can start; prints run dir and soul, exits 1 on failure",
+		Short: "Verify the workflow can start; exits 1 on failure",
 		Long: "Verify that the configured workflow can start and exit 1 if any check fails.\n" +
-			"Checks role files, step files, skills, orchestrator soul, command role binaries on PATH, tool check commands, the prices catalog, hooks for harnesses in hooks, and subscription windows in limits.\n" +
-			"Prints the run directory (run:) and, on success, the resolved orchestrator soul path (soul:).",
+			"Checks role files, step files, skills, orchestrator soul, command role binaries on PATH, tool check commands, the prices catalog, hooks for harnesses in hooks, and subscription windows in limits.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()

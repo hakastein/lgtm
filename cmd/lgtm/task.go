@@ -32,7 +32,7 @@ func taskCreateCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "create <id> [--set key=value]... [-f file]...",
 		Short: "Create a task at the workflow's initial step and print its step as YAML",
-		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles, events, branch, worktree, task-file, inputs and launches as YAML.\n" +
+		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print the task at that step as YAML.\n" +
 			"Refuses an existing ID, an empty ID, an ID that is not one path segment or begins with '-', or invalid overrides.\n" +
 			"An initial step on the task's branch is refused outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing, of another repository or on another branch.",
 		Args: cobra.ExactArgs(1),
@@ -89,11 +89,9 @@ func taskCreateCmd() *cobra.Command {
 func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Print a task's current step, roles, events, loops, limits, branch, worktree, task-file, inputs, launches and history as YAML",
-		Long: "Print task <id> at its current step as YAML: step, round, roles, events, loops, limits, branch, worktree, task-file, inputs, launches and history.\n" +
-			"A step with roles prints task-file, inputs and launches (each seated launch has brief, answer and write; a helper has neither answer nor write).\n" +
-			"An owner or orchestrator step prints task-file and inputs; a final step prints task-file alone. inputs is omitted when no listed step has answers.",
-		Args: cobra.ExactArgs(1),
+		Short: "Print a task at its current step as YAML",
+		Long:  "Print task <id> at its current step as YAML, in the form task create and task advance print.",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			db, err := openCache()
@@ -127,7 +125,7 @@ func taskShowCmd() *cobra.Command {
 func taskListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "Print the step and round of every task in the run as YAML",
+		Short: "Print every task of the run as YAML",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()

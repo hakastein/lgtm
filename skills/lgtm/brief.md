@@ -3,7 +3,8 @@ Step instructions: <the step's `file` as `lgtm` prints it, when present>
 Model: <one of the role's `models` — launch the agent on it>
 Assignment: <the role's `assignment`, and what this launch is for>
 Task: <the ID in the tracker, or the task-file path> — read it yourself, with all its comments
-Inputs: <inputs as task show prints them; the newest revision of design is the current one; plus run-wide records or logs when relevant — omit if none>
+Answers: <answers as task show prints them> — read those your role file names; the newest answer of design is the design in force
+Material: <run-wide records or logs, when relevant — omit if none>
 Commits: <base>..<head> — for roles judging a branch diff; omit otherwise
 Run directory: <path>
 Worktree: <the task's `worktree` as `lgtm` prints it, when on a branch>

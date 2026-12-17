@@ -225,6 +225,25 @@ func Answers(root, id, step string) ([]string, error) {
 	return out, nil
 }
 
+// TaskAnswers returns the existing answer files of task id for each step in steps that has answers, keyed by step,
+// oldest round first. Steps without answers are omitted; a task with no answers gives an empty map.
+func TaskAnswers(root, id string, steps []string) (map[string][]string, error) {
+	if err := Segment(id); err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, step := range steps {
+		answers, err := Answers(root, id, step)
+		if err != nil {
+			return nil, err
+		}
+		if len(answers) > 0 {
+			out[step] = answers
+		}
+	}
+	return out, nil
+}
+
 // Remove deletes tasks/<id>/ under root. It refuses an ID Segment refuses, and succeeds when the folder does not exist.
 func Remove(root, id string) error {
 	if err := Segment(id); err != nil {

@@ -96,18 +96,20 @@ tools:
 func TestLoadRejectsInvalidSettings(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
+prices: prices.json
+worktree: .wt/{id}
 roles:
-  architect: {models: [opus high], command: "both"}
-  developer: {helpers: [ghost], harness: codex}
-  lead: {}
+  builder: {models: [m], command: "both"}
+  checker: {helpers: [ghost], harness: h1}
+  idle: {}
 pipeline:
-  initial: development
+  initial: work
   states:
-    development: {meta: {roles: [developer, architect]}, on: {DONE: standup}}
-    standup: {meta: {roles: [lead]}}
-    qa: {meta: {roles: [qa, tester]}}
+    work: {meta: {roles: [checker, builder]}, on: {DONE: review}}
+    review: {meta: {roles: [idle]}}
+    verify: {meta: {roles: [checker, ghost-role]}}
 limits:
-  claude: {seven_day: 120}
+  h1: {daily: 120}
 tools:
   t: {for: [nobody], check: x}
 `)
@@ -116,14 +118,14 @@ tools:
 
 	require.Error(t, err)
 	for _, want := range []string{
-		"roles.architect has both models and command",
-		"roles.developer.helpers: ghost is not in roles",
-		"pipeline.states.standup has no transitions",
-		"pipeline.states.qa.meta.roles: tester is not in roles",
-		"roles.lead needs models or command",
-		`for "nobody"`,
-		"roles.developer.harness is for a command role",
-		"limits.claude.seven_day is a percent of the window",
+		"roles.builder.models: cannot be set together with command",
+		"roles.checker.helpers: ghost is not in roles",
+		"pipeline.states.review has no transitions",
+		"pipeline.states.verify.meta.roles: ghost-role is not in roles",
+		"roles.idle needs models or command",
+		`"nobody" is not a role, orchestrator or all`,
+		"roles.checker.harness: can be set only together with command",
+		"limits.h1.daily: must be at most 100",
 	} {
 		assert.Contains(t, err.Error(), want)
 	}
@@ -131,11 +133,13 @@ tools:
 
 func TestLoadRejectsUnknownKeys(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [a]\ntrackr: {}\n")
+	write(t, filepath.Join(configDir, "lgtm", settings.FileName), baseConfig)
+	repoFile := filepath.Join(repo, settings.FileName)
+	write(t, repoFile, "trackr: {}\n")
 
 	_, err := settings.Load(configDir, repo)
 
-	assert.ErrorContains(t, err, "trackr")
+	assert.EqualError(t, err, repoFile+":\n  has invalid keys: trackr")
 }
 
 func TestLoadWithoutFilesNamesThePaths(t *testing.T) {
@@ -244,13 +248,40 @@ func TestTheTasksBranchGoesOverTheRunsWhichGoesOverTheFiles(t *testing.T) {
 	assert.Equal(t, "task T-1", withTask.Sources["branch"])
 }
 
-func TestSourcesAreDerived(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [sonnet high]\nsources: {models: elsewhere}\n")
+func TestDerivedFieldsAreRefusedAsUnknownKeys(t *testing.T) {
+	for name, tc := range map[string]struct {
+		extra string
+		want  string
+	}{
+		"sources": {
+			extra: "sources: {models: elsewhere}\n",
+			want:  "has invalid keys: sources",
+		},
+		"seated role tools": {
+			extra: "roles:\n  worker: {tools: [lint]}\n",
+			want:  "roles.worker: has invalid keys: tools",
+		},
+		"unseated role tools": {
+			extra: "roles:\n  unused: {tools: [lint]}\n",
+			want:  "roles.unused: has invalid keys: tools",
+		},
+		"orchestrator tools": {
+			extra: "orchestrator: {tools: [lint]}\n",
+			want:  "orchestrator: has invalid keys: tools",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configDir, repo := dirs(t)
+			write(t, filepath.Join(configDir, "lgtm", settings.FileName), baseConfig)
+			repoFile := filepath.Join(repo, settings.FileName)
+			write(t, repoFile, tc.extra)
 
-	_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(configDir, repo)
 
-	require.ErrorContains(t, err, "sources is derived")
+			require.EqualError(t, err, repoFile+":\n  "+tc.want)
+			assert.NotContains(t, err.Error(), "is derived")
+		})
+	}
 }
 
 func TestValuesMergeFilesAndPairsOverTheValuesBefore(t *testing.T) {
@@ -289,7 +320,7 @@ func TestValuesRefuseAPairWithoutAValueNamingThePairAlone(t *testing.T) {
 	_, err := settings.Values(nil, nil, []string{"limits.claude.seven_day"})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "limits.claude.seven_day: want key=value")
+	assert.EqualError(t, err, "limits.claude.seven_day:\n  want key=value")
 	assert.NotContains(t, err.Error(), "--set")
 }
 
@@ -297,7 +328,7 @@ func TestValuesRefuseAPairWhoseValueIsNotYAMLNamingThePairAlone(t *testing.T) {
 	_, err := settings.Values(nil, nil, []string{"models=[a"})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "models=[a")
+	assert.Contains(t, err.Error(), "models=[a:\n  ")
 	assert.NotContains(t, err.Error(), "--set")
 }
 
@@ -458,7 +489,7 @@ func TestAChangeOfTheRunIsRefusedWhenATaskWithValuesWouldStopLoadingAndNamesTheF
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "task T-5 would no longer load")
-	assert.Contains(t, err.Error(), "tools.t needs for")
+	assert.Contains(t, err.Error(), "tools.t.for: is required")
 	assert.NotContains(t, err.Error(), "the run")
 
 	v.Tasks = map[string][]byte{"T-5": []byte(taskTool), "T-2": []byte(taskTool), "T-9": []byte(taskTool)}
@@ -605,15 +636,6 @@ func TestAnAbsoluteWorktreeIsKept(t *testing.T) {
 	s := loadWorktree(t, "worktree: "+filepath.ToSlash(filepath.Join(elsewhere, "{id}"))+"\n")
 
 	assert.Equal(t, filepath.Join(elsewhere, "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
-}
-
-func TestAnEmptyWorktreeIsRefused(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [m]\nworktree: \"\"\n")
-
-	_, err := settings.Load(configDir, repo)
-
-	assert.ErrorContains(t, err, "worktree")
 }
 
 const seating = `

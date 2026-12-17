@@ -117,7 +117,7 @@ Every gate message carries everything the owner needs to decide from that messag
 - **Acceptance** — for the interview's **Acceptance** tasks: take the newest QA answer from `answers` and its folder beside it, plus a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
-Batch gates that are ready into one message. Once the owner decides at a gate, have a subagent record the decisions in `interview.md`. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).
+Batch gates that are ready into one message. Once the owner decides at a gate, have a subagent record the decision (task, step, round, outcome, and each finding or scenario decided) in `interview.md` before launching the task's next role. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).
 
 ## End of run
 

@@ -10,7 +10,7 @@ A fix is minor only when all three hold:
 - the behaviour the task and the design describe stays as it is;
 - no test is added, changed or deleted.
 
-Texts, comments, formatting and a linter's complaint are the usual cases. A merge of the target branch or any change to a test is never minor. When in doubt, it is not minor.
+Texts, comments, formatting and a linter's complaint are the usual cases. A merge of the target branch, a test failed by the branch, or any change to a test is never minor. When in doubt, it is not minor.
 
 The owner's explicit choice of this path stands above this definition, a change to a test included.
 

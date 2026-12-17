@@ -135,7 +135,7 @@ type taskLaunch struct {
 	Write  string `yaml:"write,omitempty"`
 	// Persistent is how long the agent of this launch is kept for later launches; empty is for this one only.
 	Persistent string `yaml:"persistent,omitempty"`
-	// Continues is the path to the newest existing brief of an earlier launch for this role and model, or empty if none exists.
+	// Continues is the path to the newest existing brief among visits this launch may continue, or empty if none exists.
 	Continues string `yaml:"continues,omitempty"`
 }
 

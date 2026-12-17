@@ -81,6 +81,30 @@ func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
 	return taken
 }
 
+// Continues returns the visits whose agent of the role the current visit goes on with, the newest first: those of steps
+// that seat the role with the same persistent value, back to where the task left the step's group, or to the task's
+// start for PersistentTask.
+func (t *Task) Continues(m *machine.Machine, role string) []Visit {
+	state, _ := m.State(t.Step)
+	keep, group := state.Meta.Persistent, m.Group(t.Step)
+	if keep == "" {
+		return nil
+	}
+	var out []Visit
+	moves := t.moves()
+	for i := len(t.Visits) - 2; i >= 0; i-- {
+		if keep == machine.PersistentGroup && m.Leaves(moves[i], group) {
+			break
+		}
+		v := t.Visits[i]
+		s, _ := m.State(v.Step)
+		if s.Meta.Persistent == keep && slices.Contains(s.Meta.Roles, role) && (keep == machine.PersistentTask || m.Group(v.Step) == group) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // Last returns the move that brought the task to its step, and false for a task at its first step.
 func (t *Task) Last() (machine.Move, bool) {
 	moves := t.moves()

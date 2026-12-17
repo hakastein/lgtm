@@ -26,6 +26,15 @@ const (
 // params.max times.
 const LimitGuard = "limit"
 
+// How long the agent of a step's role is kept for the role's later launches; a step that does not say it has a new agent
+// on every launch.
+const (
+	// PersistentGroup keeps it until the task leaves the group the step is in.
+	PersistentGroup = "group"
+	// PersistentTask keeps it until the task ends.
+	PersistentTask = "task"
+)
+
 type Machine struct {
 	Initial string           `json:"initial" yaml:"initial"`
 	States  map[string]State `json:"states" yaml:"states"`
@@ -57,6 +66,9 @@ type Meta struct {
 	File string `json:"file,omitempty" yaml:"file,omitempty"`
 	// Branch: the state, or every step of a group, works on the task's branch, so it needs a git repository.
 	Branch bool `json:"branch,omitempty" yaml:"branch,omitempty"`
+	// Persistent is how long the agents of the step's roles are kept: PersistentGroup, PersistentTask, or empty for a
+	// new agent on every launch.
+	Persistent string `json:"persistent,omitempty" yaml:"persistent,omitempty"`
 }
 
 // Transitions are the candidates for one event, tried in order: the first whose guard holds is taken.
@@ -211,6 +223,31 @@ func (m *Machine) Branch(step string) bool {
 	ix := m.index()
 	for name := step; name != ""; name = ix.parent[name] {
 		if ix.all[name].Meta.Branch {
+			return true
+		}
+	}
+	return false
+}
+
+// Group returns the group the step is in, and "" at the top of the pipeline.
+func (m *Machine) Group(step string) string { return m.index().parent[step] }
+
+// Leaves reports whether the move took the task out of the group, a move that enters the group again included.
+func (m *Machine) Leaves(mv Move, group string) bool {
+	ix := m.index()
+	if p, ok := ix.path(mv); ok {
+		for _, l := range p.links {
+			if l.edge.From == group || ix.inside(group, l.edge.From) {
+				return true
+			}
+		}
+	}
+	return !ix.inside(mv.To, group)
+}
+
+func (ix index) inside(name, group string) bool {
+	for p := ix.parent[name]; p != ""; p = ix.parent[p] {
+		if p == group {
 			return true
 		}
 	}
@@ -485,6 +522,15 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 	for _, name := range slices.Sorted(maps.Keys(ix.all)) {
 		state := ix.all[name]
 		at := path(name)
+		switch p := state.Meta.Persistent; {
+		case p == "":
+		case p != PersistentGroup && p != PersistentTask:
+			add("%s.meta.persistent: %q is not %s or %s", at, p, PersistentGroup, PersistentTask)
+		case state.Final() || len(state.States) > 0 || len(state.Meta.Roles) == 0:
+			add("%s.meta.persistent is for a step with roles", at)
+		case p == PersistentGroup && ix.parent[name] == "":
+			add("%s.meta.persistent: %s is for a step inside a group", at, PersistentGroup)
+		}
 		switch {
 		case state.Final():
 			if ix.parent[name] == "" {

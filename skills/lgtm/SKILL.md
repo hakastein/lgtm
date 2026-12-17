@@ -32,7 +32,10 @@ You run `lgtm` commands and the mechanical commands of `by: orchestrator` steps,
 Every step `lgtm` prints has one performer:
 
 - **Roles (`roles` present):** Launch every listed role in parallel.
-  - Give each assignment a fresh agent. Where a role is meant for direct interactive discussion with the owner and your harness supports persistent interactive sessions or subthreads, keep one session alive for the run and wake the orchestrator only when the role reports its outcome.
+  - Give each launch a new agent, unless the launch has `persistent`. Then the agent is kept for later launches: start it in the way of your harness that can be continued and keeps the prompt cache longest, and write into the launch's brief the line `Agent:`, how to reach it again.
+  - A launch with `continues` goes to the agent of that earlier brief: send it the path of the new brief. When it cannot be continued, or the role's model has changed, a new agent gets the brief without its `Continues` line. A relaunch in the same round goes to the agent of the launch's own brief.
+  - A kept agent gets work only by a launch. End the agents of a task when the task ends.
+  - A role meant for direct discussion with the owner runs, where your harness supports it, as a session the owner talks to; you are woken only by its outcome.
   - A role with several `models` gets one separate run per model; merge their findings (the strictest verdict wins) and include disagreements in the next owner gate.
   - A role with `command` runs in the task's working tree once it exists, otherwise in the repository, with its `{...}` placeholders filled as [SETTINGS.md](../setup-lgtm/SETTINGS.md) defines them.
   - Launch roles listed under `helpers` with briefs of their own at each helper's `brief` path in `launches` (a helper has no `answer` or `write`, because it answers to its role), and tell the parent role in its brief how to reach them — unless the step's `file` says the step works without helpers; then launch none and leave `Helpers` out of the brief, whatever `lgtm` prints under `helpers`, `launches` or `held`.

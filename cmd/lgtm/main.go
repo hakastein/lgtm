@@ -133,6 +133,10 @@ type taskLaunch struct {
 	Brief  string `yaml:"brief"`
 	Answer string `yaml:"answer,omitempty"`
 	Write  string `yaml:"write,omitempty"`
+	// Persistent is how long the agent of this launch is kept for later launches; empty is for this one only.
+	Persistent string `yaml:"persistent,omitempty"`
+	// Continues is the brief of the earlier launch whose agent does this one.
+	Continues string `yaml:"continues,omitempty"`
 }
 
 type taskFiles struct {
@@ -190,6 +194,17 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 				}
 				if entry.Write, err = writeCommand(id, name, nameModel); err != nil {
 					return err
+				}
+				entry.Persistent = state.Meta.Persistent
+				for _, v := range task.Continues(&s.Pipeline, name) {
+					earlier, err := rundir.Brief(root, id, v.Step, v.Round, name, nameModel)
+					if err != nil {
+						return err
+					}
+					if _, err := os.Stat(earlier); err == nil {
+						entry.Continues = earlier
+						break
+					}
 				}
 			}
 			out.launches = append(out.launches, entry)

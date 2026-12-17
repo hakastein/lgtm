@@ -2,7 +2,7 @@
 
 A development pipeline that agents run and you control. LGTM is the configuration and visualisation of the software development life cycle: every stage is a step of a workflow in your settings, and `lgtm` prints it, enforces it and draws it.
 
-You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI and landing, launching a fresh agent for every role. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
+You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI and landing, launching an agent for every role, a new one each time unless your workflow keeps it. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
 The reference workflow in [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive), drawn by `lgtm pipeline`:
 
@@ -191,7 +191,7 @@ Once `lgtm run start` has started the run of the repository, `lgtm config set` t
 
 A local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats.
 
-A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. The reference [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive) holds a complete workflow with its roles, `worktree` and `prices`.
+A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. Setting `persistent` (`group` or `task`) on a step keeps the agent of its role across launches instead of starting a new one each time. The reference [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive) holds a complete workflow with its roles, `worktree` and `prices`.
 
 Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 

@@ -17,7 +17,7 @@ A change that touches no trust boundary gets one line under the heading: `No tru
 
 ## Check — after code
 
-For each measure of the assessment in your material: its place in the diff at `file:line`, or a `BLOCKING` finding. Separately, the threats the diff itself brought in: `BLOCKING` when open to an outsider, `MINOR` otherwise.
+For each measure of the security assessment: its place in the diff at `file:line`, or a `BLOCKING` finding. Separately, the threats the diff itself brought in: `BLOCKING` when open to an outsider, `MINOR` otherwise.
 
 ```markdown
 DONE

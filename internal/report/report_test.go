@@ -81,6 +81,7 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
+	t.Setenv("HOME", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
 		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
@@ -185,4 +186,96 @@ pipeline:
 	assert.Equal(t, 50*time.Minute.Milliseconds(), r.Tasks[0].OwnerMs, "approval entered at 10, the report is at 60")
 	require.Len(t, r.Drivers, 1)
 	assert.Equal(t, 1, r.Drivers[0].Events)
+}
+
+func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
+	main, err := repo.Main(dir)
+	require.NoError(t, err)
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("APPDATA", config)
+	t.Setenv("HOME", config)
+	priceList := filepath.Join(t.TempDir(), "prices.json")
+	require.NoError(t, os.WriteFile(priceList, []byte(`{"m": {"litellm_provider": "anthropic", "mode": "chat"}}`), 0o644))
+	cfg := fmt.Sprintf("models: [m]\nworktree: .wt/{id}\nprices: %q\nroles:\n  worker: {assignment: work}\npipeline:\n  initial: work\n  states:\n    work: {meta: {roles: [worker]}, on: {DONE: done}}\n    done: {type: final}\n", priceList)
+	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte(cfg), 0o644))
+	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	run, err := db.StartRun(main, store.Call{Time: t0, Command: "run start", Driver: "claude", Session: "orch"})
+	require.NoError(t, err)
+	s, err := settings.Load(t.TempDir(), main)
+	require.NoError(t, err)
+	task := pipeline.Start(&s.Pipeline, t0)
+	require.NoError(t, db.Change(run, store.Call{Time: t0, Command: "task create", Task: "T-1", Driver: "claude", Session: "orch"}, func(tx *store.Tx) error {
+		return tx.SaveTask("T-1", task)
+	}))
+
+	brief := func(parts ...string) string { return filepath.Join(append([]string{main, ".lgtm"}, parts...)...) }
+	projects := t.TempDir()
+	writeJournal(t, filepath.Join(projects, "orch.jsonl"),
+		prompt("orch", 0, "run the queue"),
+		spawned("orch", 1, "new"),
+		spawned("orch", 2, "old"),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-new.jsonl"),
+		prompt("orch", 1, "Follow the brief at "+brief("tasks", "T-1", "briefs", "review", "2-reviewer-task-opus high.md")+". Reply with the first line only."),
+		answer("orch", 1.5, "new-a", "m", 10, 1),
+		spawned("orch", 1.5, "child"),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-child.jsonl"),
+		prompt("orch", 1.5, "inspect the files"),
+		answer("orch", 1.8, "child-a", "m", 10, 1),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-old.jsonl"),
+		prompt("orch", 2, "Follow the brief at "+brief("briefs", "T-1-reviewer-task-opus high-3.md")+". Reply with the first line only."),
+		answer("orch", 2.5, "old-a", "m", 10, 1),
+	)
+	removed := filepath.Join(projects, "removed.jsonl")
+	writeJournal(t, removed,
+		prompt("removed", 3, "Follow the brief at "+brief("tasks", "T-7", "briefs", "design", "1-architect.md")),
+		answer("removed", 3.5, "rem-a", "m", 10, 1),
+	)
+
+	_, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": filepath.Join(projects, "orch.jsonl"), "cwd": main})), t0)
+	require.NoError(t, err)
+	_, err = usage.Hook(db.Cache, "claude", []byte(toJSON(line{"hook_event_name": "UserPromptSubmit", "session_id": "removed", "transcript_path": removed, "cwd": main})), t0)
+	require.NoError(t, err)
+	require.NoError(t, usage.Ingest(db.Cache, true))
+
+	r, err := report.Build(db.Reader, main, []string{"reviewer-task", "reviewer", "architect"}, &s.Pipeline, t0.Add(time.Hour))
+	require.NoError(t, err)
+
+	got := map[string]report.Session{}
+	for _, s := range r.Sessions {
+		got[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(s.Journal), "agent-"), ".jsonl")] = s
+	}
+	assert.Equal(t, report.Orchestrator, got["orch"].Kind)
+	for name, want := range map[string][]any{
+		"new":     {report.Role, "T-1", "reviewer-task", "opus high", 2},
+		"child":   {report.Role, "T-1", "reviewer-task", "opus high", 2},
+		"old":     {report.Role, "T-1", "reviewer-task", "opus high", 3},
+		"removed": {report.Role, "T-7", "architect", "", 1},
+	} {
+		s := got[name]
+		assert.Equal(t, want, []any{s.Kind, s.Task, s.Role, s.Model, s.Round}, name)
+	}
+	assert.Equal(t, "tasks/T-1/briefs/review/2-reviewer-task-opus high", filepath.ToSlash(got["new"].Brief))
+	assert.Empty(t, got["child"].Brief)
+	assert.Equal(t, "briefs/T-1-reviewer-task-opus high-3", filepath.ToSlash(got["old"].Brief))
+	assert.Equal(t, "tasks/T-7/briefs/design/1-architect", filepath.ToSlash(got["removed"].Brief))
+
+	byTask := map[string]int{}
+	for _, task := range r.Tasks {
+		byTask[task.ID] = task.Requests
+	}
+	assert.Equal(t, map[string]int{"T-1": 3, "T-7": 1}, byTask, "a session of a task not in the state keeps its ID and totals")
+
+	byRole := map[string]int{}
+	for _, role := range r.Roles {
+		byRole[role.Name] = role.Requests
+	}
+	assert.Equal(t, map[string]int{"reviewer-task": 3, "architect": 1}, byRole)
 }

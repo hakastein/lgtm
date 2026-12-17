@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -378,4 +379,103 @@ func TestEmptyReportsAnOmittedNullOrEmptyPipeline(t *testing.T) {
 	assert.False(t, onlyStates.Empty())
 
 	assert.False(t, parse(t, loops).Empty())
+}
+
+func problemsAbout(problems []string, words ...string) []string {
+	var out []string
+	for _, p := range problems {
+		all := true
+		for _, w := range words {
+			all = all && strings.Contains(p, w)
+		}
+		if all {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestValidateRefusesReservedStepNamesBriefsAndTaskMd(t *testing.T) {
+	for _, reserved := range []string{"briefs", "task.md"} {
+		topLevel := parse(t, `
+initial: `+reserved+`
+states:
+  `+reserved+`:
+    meta: {roles: [architect]}
+    on: {DONE: done}
+  done: {type: final}
+`)
+		assert.NotEmpty(t, problemsAbout(topLevel.Validate(anyRole), reserved), "top-level %s", reserved)
+
+		inGroup := parse(t, `
+initial: plan
+states:
+  plan:
+    initial: `+reserved+`
+    states:
+      `+reserved+`:
+        meta: {roles: [architect]}
+        on: {DONE: ok}
+      ok: {type: final}
+    on: {ok: done}
+  done: {type: final}
+`)
+		assert.NotEmpty(t, problemsAbout(inGroup.Validate(anyRole), reserved), "in-group %s", reserved)
+	}
+}
+
+func TestValidateRefusesAStepNameThatCannotBeAFolderName(t *testing.T) {
+	for _, bad := range []string{"..", ".", "-h", "a/b", `a\b`, "a`b", `a"b`, "a\nb"} {
+		topLevel := &machine.Machine{
+			Initial: bad,
+			States: map[string]machine.State{
+				bad:    {Meta: machine.Meta{Roles: []string{"architect"}}, On: map[string]machine.Transitions{"DONE": {{Target: "done"}}}},
+				"done": {Type: "final"},
+			},
+		}
+		assert.NotEmpty(t, topLevel.Validate(anyRole), "top-level step %q", bad)
+
+		inGroup := &machine.Machine{
+			Initial: "plan",
+			States: map[string]machine.State{
+				"plan": {
+					Initial: bad,
+					States: map[string]machine.State{
+						bad:  {Meta: machine.Meta{Roles: []string{"architect"}}, On: map[string]machine.Transitions{"DONE": {{Target: "ok"}}}},
+						"ok": {Type: "final"},
+					},
+					On: map[string]machine.Transitions{"ok": {{Target: "done"}}},
+				},
+				"done": {Type: "final"},
+			},
+		}
+		assert.NotEmpty(t, inGroup.Validate(anyRole), "grouped step %q", bad)
+	}
+}
+
+func TestValidateRefusesARoleListedTwiceInAStep(t *testing.T) {
+	topLevel := parse(t, `
+initial: review
+states:
+  review:
+    meta: {roles: [a, a]}
+    on: {DONE: done}
+  done: {type: final}
+`)
+	assert.Contains(t, topLevel.Validate(anyRole), "pipeline.states.review.meta.roles: a is listed twice")
+
+	inGroup := parse(t, `
+initial: verify
+states:
+  verify:
+    initial: check
+    states:
+      check:
+        meta: {roles: [a, b, a]}
+        on: {PASS: ok}
+      ok: {type: final}
+    on: {ok: done}
+  done: {type: final}
+`)
+	assert.Contains(t, inGroup.Validate(anyRole), "pipeline.states.verify.states.check.meta.roles: a is listed twice")
 }

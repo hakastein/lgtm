@@ -26,6 +26,7 @@ import (
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/report"
+	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
@@ -42,13 +43,14 @@ func main() {
 
 Typical orchestrator flow:
   1. lgtm run start              start (or resume) the repository's run and get its directory
-  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits; prints run dir and soul
+  2. lgtm check                  verify roles, skills, tools, prices, hooks and limits
   3. lgtm task create <id>       enter a task at the workflow's initial step
   4. lgtm task advance <id> <ev> advance a task by the event its step ended with
   5. lgtm task show / task list  inspect one task or all tasks at any time (e.g. after compaction)
 
 Read commands (check, config, limits, pipeline, report, task list, task show) never change run state.
-State-changing commands (run start, task create/advance/delete, config set/unset) require an active run and exit 1 on refusal.
+State-changing commands (run start, task create/advance/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
+task write writes a role's answer and attachments to the run directory without changing run state or recording a call; hook records harness events.
 Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -118,8 +120,109 @@ type taskReport struct {
 	Held    map[string]string        `yaml:"held,omitempty"`
 	Branch  string                   `yaml:"branch,omitempty"`
 	// Worktree is where the task's working tree is, or is to be made.
-	Worktree string        `yaml:"worktree,omitempty"`
-	History  []historyLine `yaml:"history,omitempty"`
+	Worktree string              `yaml:"worktree,omitempty"`
+	TaskFile string              `yaml:"task-file,omitempty"`
+	Answers  map[string][]string `yaml:"answers,omitempty"`
+	Launches []taskLaunch        `yaml:"launches,omitempty"`
+	History  []historyLine       `yaml:"history,omitempty"`
+}
+
+type taskLaunch struct {
+	Role   string `yaml:"role"`
+	Model  string `yaml:"model,omitempty"`
+	Brief  string `yaml:"brief"`
+	Answer string `yaml:"answer,omitempty"`
+	Write  string `yaml:"write,omitempty"`
+}
+
+type taskFiles struct {
+	answers  map[string][]string
+	launches []taskLaunch
+	taskFile string
+}
+
+func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) (taskFiles, error) {
+	root := rundir.Root(main)
+	taskFile, err := rundir.TaskFile(root, id)
+	if err != nil {
+		return taskFiles{}, err
+	}
+	var steps []string
+	for _, name := range s.Pipeline.Order() {
+		if st, _ := s.Pipeline.State(name); !st.Final() {
+			steps = append(steps, name)
+		}
+	}
+	answers, err := rundir.TaskAnswers(root, id, steps)
+	if err != nil {
+		return taskFiles{}, err
+	}
+	out := taskFiles{taskFile: taskFile, answers: answers}
+	state, _ := s.Pipeline.State(task.Step)
+	if state.Final() || len(state.Meta.Roles) == 0 {
+		return out, nil
+	}
+	addLaunch := func(name string, seated bool) error {
+		role := s.Roles[name]
+		models := role.Models
+		if len(models) == 0 {
+			models = []string{""}
+		}
+		for _, model := range models {
+			var nameModel string
+			var err error
+			if seated {
+				nameModel, err = s.Seat(task.Step, name, model)
+			} else {
+				nameModel, err = role.NameModel(model)
+			}
+			if err != nil {
+				return err
+			}
+			brief, err := rundir.Brief(root, id, task.Step, task.Round, name, nameModel)
+			if err != nil {
+				return err
+			}
+			entry := taskLaunch{Role: name, Model: model, Brief: brief}
+			if seated {
+				if entry.Answer, err = rundir.Answer(root, id, task.Step, task.Round, name, nameModel); err != nil {
+					return err
+				}
+				if entry.Write, err = writeCommand(id, name, nameModel); err != nil {
+					return err
+				}
+			}
+			out.launches = append(out.launches, entry)
+		}
+		return nil
+	}
+	for _, name := range state.Meta.Roles {
+		if err := addLaunch(name, true); err != nil {
+			return taskFiles{}, err
+		}
+	}
+	for _, name := range s.StepHelpers(task.Step) {
+		if err := addLaunch(name, false); err != nil {
+			return taskFiles{}, err
+		}
+	}
+	return out, nil
+}
+
+func writeCommand(id, role, nameModel string) (string, error) {
+	args := []string{"lgtm", "task", "write", id, role}
+	if nameModel != "" {
+		args = append(args, "--model", nameModel)
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		q, err := syntax.Quote(arg, syntax.LangPOSIX)
+		if err != nil {
+			return "", err
+		}
+		quoted[i] = q
+	}
+	return strings.Join(quoted, " "), nil
 }
 
 type historyLine pipeline.Visit
@@ -139,12 +242,13 @@ func (h historyLine) MarshalYAML() (any, error) {
 	return &n, nil
 }
 
-func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, readings []usage.Reading) error {
+func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, files taskFiles, readings []usage.Reading) error {
 	s := r.settings
 	m := &s.Pipeline
 	state, _ := m.State(task.Step)
 	view := taskReport{Task: id, Step: task.Step, Round: task.Round, By: state.Meta.By, Events: m.Events(task.Step),
-		Orchestrator: s.Orchestrator, Branch: s.Branch}
+		Orchestrator: s.Orchestrator, Branch: s.Branch,
+		TaskFile: files.taskFile, Answers: files.answers, Launches: files.launches}
 	if r.git && !state.Final() {
 		view.Worktree = s.TaskWorktree(r.main, id)
 	}
@@ -177,16 +281,10 @@ func (r *run) printTask(cmd *cobra.Command, id string, task *pipeline.Task, read
 			view.Roles[name] = withRoleFile(s, r.main, name)
 		}
 	}
-	for queue := slices.Clone(state.Meta.Roles); len(queue) > 0; queue = queue[1:] {
-		for _, name := range s.Roles[queue[0]].Helpers {
-			if _, ok := view.Helpers[name]; ok {
-				continue
-			}
-			if view.Helpers == nil {
-				view.Helpers = map[string]settings.Role{}
-			}
+	if helpers := s.StepHelpers(task.Step); len(helpers) > 0 {
+		view.Helpers = make(map[string]settings.Role, len(helpers))
+		for _, name := range helpers {
 			view.Helpers[name] = withRoleFile(s, r.main, name)
-			queue = append(queue, name)
 		}
 	}
 	orchestrator, _ := usage.Caller()
@@ -635,10 +733,9 @@ func reportCmd() *cobra.Command {
 func checkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Verify the workflow can start; prints run dir and soul, exits 1 on failure",
+		Short: "Verify the workflow can start; exits 1 on failure",
 		Long: "Verify that the configured workflow can start and exit 1 if any check fails.\n" +
-			"Checks role files, step files, skills, orchestrator soul, command role binaries on PATH, tool check commands, the prices catalog, hooks for harnesses in hooks, and subscription windows in limits.\n" +
-			"Prints the run directory (run:) and, on success, the resolved orchestrator soul path (soul:).",
+			"Checks role files, step files, skills, orchestrator soul, command role binaries on PATH, tool check commands, the prices catalog, hooks for harnesses in hooks, and subscription windows in limits.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()

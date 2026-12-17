@@ -10,7 +10,7 @@ Start by reading the repository's agent instructions, its design records, `doctr
 
 The repository's rules and the rules of your skills, each as a checkable rule with a good and a bad example at `file:line`. Update it after every owner decision.
 
-## Design — `designs/<ID>.md`
+## Design
 
 Find the cause the task grew from: the knowledge or capability the system lacks. The right solution gives the system that knowledge.
 
@@ -19,7 +19,7 @@ Find the cause the task grew from: the knowledge or capability the system lacks.
 - A mechanism in the repository that already solves a neighbouring problem is the pattern and the extension point when it holds the change without special cases; when it does not, replacing that mechanism is the work. Name its file.
 - The task sets the size of the solution. When one condition or one argument in an existing place closes it without special cases, that is the solution.
 
-Fill [design.md](design.md). `Cause`, `Solution` and `QA scenarios` are always present; leave out any other section with nothing to say. After the owner decides, update the design.
+Fill [design.md](design.md) as the answer after the first line. `Cause`, `Solution` and `QA scenarios` are always present; leave out any other section with nothing to say. A decision that changes the design comes back as a new round of `design`; read the answers and the owner's decision that sent it back, then write the whole design again.
 
 ## Queue audit — `audit.md`
 
@@ -31,10 +31,12 @@ Every point of the design, every module boundary and every doctrine rule: its pl
 
 ## Answer
 
+For a design, write `DONE` on the first line followed by the filled-in [design.md](design.md) (which has its own `Questions for the owner`). For other assignments:
+
 ```markdown
 DONE
-<the conclusion in one sentence; for a diff check: Verdict: PASS | NEEDS_FIX>
-<path to the full text, or findings: [BLOCKING|MINOR] file:line — the point>
+<for a diff check: Verdict: PASS | NEEDS_FIX; otherwise the conclusion in one sentence>
+<findings: [BLOCKING|MINOR] file:line — the point>
 Questions for the owner:
 - …
 ```

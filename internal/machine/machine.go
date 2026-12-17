@@ -13,6 +13,8 @@ import (
 	"gonum.org/v1/gonum/graph"
 	"gonum.org/v1/gonum/graph/simple"
 	"gonum.org/v1/gonum/graph/topo"
+
+	"github.com/hakastein/lgtm/internal/rundir"
 )
 
 // Who does the work of a state that has no roles.
@@ -477,7 +479,10 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 		add("pipeline.initial: %q is not a state at the top of pipeline.states", m.Initial)
 	}
 	path := func(name string) string {
-		at := display(name)
+		at := name
+		if ix.exit(name) {
+			at = display(name)
+		}
 		for p := ix.parent[name]; p != ""; p = ix.parent[p] {
 			at = p + ".states." + at
 		}
@@ -520,6 +525,9 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 				}
 			}
 		default:
+			if err := rundir.Step(name); err != nil {
+				add("%s: %v", at, err)
+			}
 			if state.Type != "" {
 				add("%s.type: %q is not a type; a state is final or has no type", at, state.Type)
 			}
@@ -532,7 +540,15 @@ func (m *Machine) Validate(roles func(string) bool) []string {
 			case len(state.Meta.Roles) == 0 && state.Meta.By != Owner && state.Meta.By != Orchestrator:
 				add("%s.meta needs roles, or by: owner or orchestrator", at)
 			}
+			seenRoles := map[string]int{}
 			for _, role := range state.Meta.Roles {
+				seenRoles[role]++
+				if seenRoles[role] == 2 {
+					add("%s.meta.roles: %s is listed twice", at, role)
+				}
+				if seenRoles[role] > 1 {
+					continue
+				}
 				if !roles(role) {
 					add("%s.meta.roles: %s is not in roles", at, role)
 				}

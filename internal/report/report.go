@@ -2,14 +2,13 @@ package report
 
 import (
 	"maps"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/pipeline"
+	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/store"
 )
 
@@ -196,9 +195,9 @@ func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, no
 				out.Unrecorded = append(out.Unrecorded, key)
 			}
 		}
-		if brief := briefOf(s.Prompt); brief != "" {
-			out.Kind, out.Brief = Role, brief
-			out.Task, out.Role, out.Model, out.Round = parseBrief(brief, ids, roles)
+		if launch, ok := rundir.ParseBrief(s.Prompt, ids, roles); ok {
+			out.Kind, out.Brief = Role, launch.Brief
+			out.Task, out.Role, out.Model, out.Round = launch.Task, launch.Role, launch.Model, launch.Round
 		} else if s.Parent == "" && callers[s.Driver+"\x00"+s.ID] {
 			out.Kind = Orchestrator
 		}
@@ -383,45 +382,6 @@ func tally(s *Session, requests []request, prompts []time.Time) {
 			s.WaitMs += prompts[n+1].Sub(end).Milliseconds()
 		}
 	}
-}
-
-var briefPath = regexp.MustCompile(`\.lgtm[/\\]briefs[/\\]([^/\\\n"'` + "`" + `]+?)\.md`)
-
-func briefOf(prompt string) string {
-	if m := briefPath.FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-// <task>-<role>[-<model>]-<round>: task ids and role names hold dashes, so the known names split it.
-func parseBrief(name string, tasks, roles []string) (task, role, model string, round int) {
-	rest := name
-	if i := strings.LastIndex(rest, "-"); i > 0 {
-		if n, err := strconv.Atoi(rest[i+1:]); err == nil {
-			round, rest = n, rest[:i]
-		}
-	}
-	task = longestPrefix(rest, tasks)
-	if task == "" {
-		task, _, _ = strings.Cut(rest, "-")
-	}
-	rest = strings.TrimPrefix(strings.TrimPrefix(rest, task), "-")
-	role = longestPrefix(rest, roles)
-	if role == "" {
-		return task, rest, "", round
-	}
-	return task, role, strings.TrimPrefix(strings.TrimPrefix(rest, role), "-"), round
-}
-
-func longestPrefix(s string, names []string) string {
-	best := ""
-	for _, n := range names {
-		if (s == n || strings.HasPrefix(s, n+"-")) && len(n) > len(best) {
-			best = n
-		}
-	}
-	return best
 }
 
 func orchestrators(db *store.Reader, run int64) (map[string]bool, error) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hakastein/lgtm/internal/machine"
+	"github.com/hakastein/lgtm/internal/rundir"
 )
 
 // Task is where one task stands.
@@ -133,10 +134,13 @@ func Start(m *machine.Machine, now time.Time) *Task {
 	return task
 }
 
-// CheckID refuses what cannot be a task ID. The empty ID is the run's own, so it names no task.
+// CheckID refuses what cannot be a task ID: empty (the run's own ID) or a name rundir.Segment refuses.
 func CheckID(id string) error {
 	if id == "" {
 		return errors.New("the task ID is empty")
+	}
+	if err := rundir.Segment(id); err != nil {
+		return fmt.Errorf("task ID %w", err)
 	}
 	return nil
 }

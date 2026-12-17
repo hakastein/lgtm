@@ -33,7 +33,7 @@ Every step `lgtm` prints has one performer:
 
 - **Roles (`roles` present):** Launch every listed role in parallel.
   - Give each launch a new agent, unless the launch has `persistent`. Then the agent is kept for later launches: start it in the way of your harness that can be continued and keeps the prompt cache longest, and write into the launch's brief the line `Agent:`, how to reach it again.
-  - A launch with `continues` goes to the agent of that earlier brief: send it the path of the new brief. When it cannot be continued, or the role's model has changed, a new agent gets the brief without its `Continues` line. For a launch with `persistent`, a relaunch in the same round goes to the agent of the launch's own brief.
+  - A launch with `continues` goes to the agent of that earlier brief: send it the path of the new brief and, once continued, write the same `Agent:` line into the new brief. When it cannot be continued, or the role's model has changed, a new agent gets the brief without its `Continues` line. For a launch with `persistent`, a relaunch in the same round goes to the agent of the launch's own brief.
   - A kept agent gets work only by a launch. End the agents of a task when the task ends.
   - A role meant for direct discussion with the owner runs, where your harness supports it, as a session the owner talks to; you are woken only by its outcome.
   - A role with several `models` gets one separate run per model; merge their findings (the strictest verdict wins) and include disagreements in the next owner gate.

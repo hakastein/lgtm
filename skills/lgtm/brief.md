@@ -21,4 +21,4 @@ Do the whole assignment yourself or through your helpers.
 Answer: write it with `<the launch's write>`, its files with `--attach`. First line `DONE` or `CANNOT: <reason>`, the rest as the role file says. Run it in the worktree when the brief names one, otherwise in the repository. Reply in the chat with the first line only, or with the whole answer when `write` fails.
 Answer (for helpers, which have no `write`): first line `DONE` or `CANNOT: <reason>`, the rest as the role file says.
 
-Agent: <for a launch with `persistent`, added after the start: how the orchestrator reaches this agent again>
+Agent: <for a launch with `persistent` or a continued agent, added after starting or continuing it: how the orchestrator reaches this agent again>

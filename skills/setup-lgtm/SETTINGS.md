@@ -16,47 +16,7 @@
 
 The settings are one set of keys, filled from these layers in order: the three files, the run values, and the task values. Before merging, `lgtm` checks each layer strictly against the settings' type by itself, so an unknown key or wrong value is refused even where a later layer replaces it. Keys are case-sensitive. Layers merge in order: maps merge key by key, a list or a value replaces the one before it whole, and `null` removes the key. The pipeline is the exception: the last layer that sets `pipeline` gives it whole, so a repository's pipeline does not build on the personal one. The repository's file lies over the personal file, so a key it sets, such as a role's `skills` or `helpers`, `worktree` or `prices`, is changed for one person in the local file. When none of the three files exists, `lgtm` refuses with `no settings: none of <paths> exists; invoke the setup-lgtm skill to write one`. When the merged settings hold no pipeline, or a later layer hides it with `pipeline: null`, `lgtm` refuses with `no pipeline in the settings; invoke the setup-lgtm skill to write one`.
 
-The reference `lgtm.yaml` sits next to this file in an installed skill, and in LGTM's own repository in its root. A local file over the reference sets what belongs to one person or one machine:
-
-```yaml
-skill-dirs: [~/.claude/skills, .claude/skills]
-models: [sonnet high]
-prices: ~/prices/litellm.json
-hooks: [claude, codex]
-worktree: ../worktrees/{id}
-
-limits:
-  claude: {five_hour: 90, seven_day: 95}
-  codex: {seven_day: 90}
-
-orchestrator:
-  skills: [leading-our-runs]
-  soul: ~/.config/lgtm/SOUL.md
-
-roles:
-  architect:
-    models: [opus high]
-  developer:
-    skills: [our-code-style]
-    helpers: [writer, check-runner]
-  check-runner:
-    file: ~/.config/lgtm/roles/running-checks.md
-    models: [haiku]
-    description: runs the tests and the linters and reports only what failed
-  security-check:
-    models: [opus high, sonnet high]
-    description: two runs find more than one
-  reviewer-task:
-    command: codex exec "Follow the brief at {brief}"
-    harness: codex
-    description: a second model family judges the code
-
-tools:
-  gh:
-    for: [all]
-    purpose: the task tracker and pull requests
-    check: gh auth status
-```
+The reference `lgtm.yaml` sits next to this file in an installed skill, and in LGTM's own repository in its root.
 
 The run values and the task values are kept in the database. `lgtm config set` stores run values, or task values with `--task <ID>`; `lgtm task create <ID>` takes a task's first values with `--set` and `-f`, and creates no task when they do not load. Values are given as `-f <file>` settings files and `<key>=<value>` pairs with a dotted key path and a YAML value, both repeatable. `-f` files apply first, then the pairs, each in the order given: a `-f` file merges into the stored values with its `pipeline` whole, while a pair sets its key whole and replaces whatever the stored values held under it. A pair under `pipeline` such as `pipeline.initial=…` is refused because the pipeline is set whole by `pipeline=…` or `-f`.
 

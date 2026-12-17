@@ -65,7 +65,7 @@ The message holds what the owner decides or did not know; a downside goes in whe
 
 Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds it. The repository's file is in git and runs on every machine that checks the repository out. It holds the pipeline, the definition of every role it seats and of their helpers, `worktree`, `prices`, and tools the repository's build and tests run. A pipeline that seats a role whose file or skills are the owner's goes to the local file whole, with that role.
 
-Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository (including the directory that holds LGTM's own skills), the soul, the `SOUL.md` of the `lgtm` skill included, the owner's skills, command roles that run the owner's programs, and tools only the owner's way of working calls.
+Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository (including the directory that holds LGTM's own skills), the soul, the `SOUL.md` of the `lgtm` skill included, the owner's skills (on a role the repository's file defines, in the local file), command roles that run the owner's programs, and tools only the owner's way of working calls.
 
 Outside a git repository, the repository's file is `lgtm.yaml` in the run's directory of [SETTINGS.md](SETTINGS.md). A changed entry stays in its file when the rule above keeps it there. Create any new role, skill or soul files the owner accepted in step 4.
 

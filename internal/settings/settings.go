@@ -185,9 +185,12 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
-// Load reads the settings of repo with the personal settings under configDir: the existing files of Paths, and
-// layers, in that order. If any layer or the merged settings are invalid, it returns the problems grouped by source
-// and no settings; Sources records the last layer that set each key.
+// Load reads the settings of repo with the personal settings under configDir: the existing
+// files of Paths, and layers in that order. Each layer is decoded strictly against Settings by itself with
+// case-sensitive keys before anything is merged; if any layer fails, Load returns every layer's problems grouped by
+// source and merges nothing. Layers merge in order: maps key by key, lists and values whole, null removes the key,
+// and pipeline replaces the one before it whole. Load then removes nulls, decodes and validates the merged settings,
+// and records in Sources the last layer of each surviving flat key.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	var all []Layer
 	for _, path := range Paths(configDir, repo) {

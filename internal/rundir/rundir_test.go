@@ -300,6 +300,33 @@ func TestAnswersRefuseAnIDOrStepThatIsNotOneSegment(t *testing.T) {
 	}
 }
 
+func TestTaskAnswersListsExistingStepsOldestRoundFirstAndOmitsEmptySteps(t *testing.T) {
+	root := runDir(t)
+	design10, err := rundir.Write(root, "T-1", "design", 10, "architect", "", []byte("DONE\n"), nil)
+	require.NoError(t, err)
+	design2, err := rundir.Write(root, "T-1", "design", 2, "architect", "", []byte("DONE\n"), nil)
+	require.NoError(t, err)
+	design1, err := rundir.Write(root, "T-1", "design", 1, "architect", "", []byte("DONE\n"), nil)
+	require.NoError(t, err)
+	review1, err := rundir.Write(root, "T-1", "review", 1, "reviewer", "", []byte("PASS\n"), nil)
+	require.NoError(t, err)
+
+	got, err := rundir.TaskAnswers(root, "T-1", []string{"design", "approval", "review", "done"})
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{
+		"design": {design1, design2, design10},
+		"review": {review1},
+	}, got)
+}
+
+func TestTaskAnswersOfATaskWithNoAnswersIsEmpty(t *testing.T) {
+	got, err := rundir.TaskAnswers(runDir(t), "T-1", []string{"design", "approval", "review", "done"})
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 func TestRemoveDeletesTheTasksFolderAndNothingElse(t *testing.T) {
 	root := runDir(t)
 	touch(t, filepath.Join(root, "interview.md"))

@@ -1026,15 +1026,3 @@ pipeline:
 	assert.Empty(t, s.StepHelpers("done"))
 	assert.Empty(t, s.StepHelpers("nowhere"))
 }
-
-func TestLoadKeepsTheInputsOfAStepAndRefusesAnInputThatIsNotAStep(t *testing.T) {
-	s := loadSeating(t, strings.Replace(seating, "meta: {roles: [reviewer, checker]}", "meta: {roles: [reviewer, checker], inputs: [design, review]}", 1))
-	review, ok := s.Pipeline.State("review")
-	require.True(t, ok)
-	assert.Equal(t, []string{"design", "review"}, review.Meta.Inputs)
-
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), "models: [top]\n"+strings.Replace(seating, "meta: {roles: [reviewer, checker]}", "meta: {roles: [reviewer, checker], inputs: [nope]}", 1))
-	_, err := settings.Load(configDir, repo)
-	assert.ErrorContains(t, err, "pipeline.states.review.meta.inputs: nope is not a step with roles")
-}

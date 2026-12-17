@@ -61,15 +61,37 @@ func TestPersistentConstantsAndMetaDecoding(t *testing.T) {
 
 	top, ok := m.State("top")
 	require.True(t, ok)
-	assert.Equal(t, machine.PersistentTask, top.Meta.Persistent)
+	require.NotNil(t, top.Meta.Persistent)
+	assert.Equal(t, machine.PersistentTask, *top.Meta.Persistent)
 
 	makeStep, ok := m.State("make")
 	require.True(t, ok)
-	assert.Equal(t, machine.PersistentGroup, makeStep.Meta.Persistent)
+	require.NotNil(t, makeStep.Meta.Persistent)
+	assert.Equal(t, machine.PersistentGroup, *makeStep.Meta.Persistent)
 
 	ask, ok := m.State("ask")
 	require.True(t, ok)
-	assert.Empty(t, ask.Meta.Persistent)
+	assert.Nil(t, ask.Meta.Persistent)
+
+	explicit := parse(t, `
+initial: a
+states:
+  a:
+    meta: {roles: [maker], persistent: null}
+    on: {DONE: b}
+  b:
+    meta: {roles: [maker], persistent: ""}
+    on: {DONE: done}
+  done: {type: final}
+`)
+	stepNull, ok := explicit.State("a")
+	require.True(t, ok)
+	assert.Nil(t, stepNull.Meta.Persistent)
+
+	stepEmpty, ok := explicit.State("b")
+	require.True(t, ok)
+	require.NotNil(t, stepEmpty.Meta.Persistent)
+	assert.Equal(t, "", *stepEmpty.Meta.Persistent)
 }
 
 func TestGroupReturnsInnermostGroupOrEmptyAtTop(t *testing.T) {
@@ -90,30 +112,30 @@ func TestLeavesReportsGroupExitAndReentry(t *testing.T) {
 	m := parse(t, nestedGroups)
 
 	t.Run("staying within a group does not leave it", func(t *testing.T) {
-		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "inner"))
-		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "MORE", To: "polish"}, "inner"))
-		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "outer"))
-		assert.False(t, m.Leaves(machine.Move{From: "ask", Event: "REDO", To: "make"}, "outer"))
+		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "inner", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "MORE", To: "polish"}, "inner", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "outer", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "ask", Event: "REDO", To: "make"}, "outer", nil))
 	})
 
 	t.Run("entering and leaving an inner group does not leave the outer group", func(t *testing.T) {
-		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "DONE", To: "polish"}, "outer"))
-		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "inner"))
+		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "DONE", To: "polish"}, "outer", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "inner", nil))
 	})
 
 	t.Run("leaving a group to an outside state leaves it", func(t *testing.T) {
-		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "inner"))
+		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "inner", nil))
 	})
 
 	t.Run("a transition of a group back into itself leaves the group", func(t *testing.T) {
-		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "AGAIN", To: "make"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "AGAIN", To: "make"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "inner"))
-		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "inner"))
+		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "AGAIN", To: "make"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "AGAIN", To: "make"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "inner", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "inner", nil))
 	})
 
 	t.Run("a transition of an enclosing group back into an inner group leaves the inner group too", func(t *testing.T) {
@@ -140,15 +162,56 @@ states:
   end: {type: final}
 `)
 		mv := machine.Move{From: "mid", Event: "AGAIN", To: "polish"}
-		assert.True(t, reenterInner.Leaves(mv, "outer"))
-		assert.True(t, reenterInner.Leaves(mv, "inner"))
+		assert.True(t, reenterInner.Leaves(mv, "outer", nil))
+		assert.True(t, reenterInner.Leaves(mv, "inner", nil))
 	})
 
 	t.Run("a move not in the machine counts by the step it entered", func(t *testing.T) {
-		assert.False(t, m.Leaves(machine.Move{From: "removed", Event: "FORCE", To: "make"}, "outer"))
-		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "polish"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "top"}, "outer"))
-		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "removed"}, "outer"))
+		assert.False(t, m.Leaves(machine.Move{From: "removed", Event: "FORCE", To: "make"}, "outer", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "polish"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "top"}, "outer", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "removed"}, "outer", nil))
+	})
+
+	t.Run("repeated move uses taken counts to tell inner loop from group reentry", func(t *testing.T) {
+		ambiguous := parse(t, `
+initial: g
+states:
+  g:
+    initial: work
+    states:
+      work:
+        meta: {roles: [maker], persistent: group}
+        on:
+          RETRY:
+            - {target: work, guard: {type: limit, params: {max: 1}}}
+            - reset
+      reset: {type: final}
+    on:
+      reset:
+        - {target: g, guard: {type: limit, params: {max: 1}}}
+        - done
+  done: {type: final}
+`)
+		require.Empty(t, ambiguous.Validate(anyRole))
+
+		mv := machine.Move{From: "work", Event: "RETRY", To: "work"}
+		direct := machine.Edge{From: "work", Event: "RETRY", To: "work"}
+		spent := map[machine.Edge]int{direct: 1}
+
+		assert.False(t, ambiguous.Leaves(mv, "g", map[machine.Edge]int{}))
+		assert.True(t, ambiguous.Leaves(mv, "g", spent))
+
+		edges, ok := ambiguous.Edges(mv, map[machine.Edge]int{})
+		require.True(t, ok)
+		assert.Equal(t, []machine.Edge{direct}, edges)
+
+		edges, ok = ambiguous.Edges(mv, spent)
+		require.True(t, ok)
+		assert.Equal(t, []machine.Edge{
+			{From: "work", Event: "RETRY", To: "reset"},
+			{From: "g", Event: "reset", To: "g"},
+		}, edges)
 	})
 }
 
@@ -170,6 +233,9 @@ states:
     states:
       badval:
         meta: {roles: [maker], persistent: always}
+        on: {DONE: emptyval}
+      emptyval:
+        meta: {roles: [maker], persistent: ""}
         on: {DONE: owner_step}
       owner_step:
         meta: {by: owner, persistent: task}
@@ -187,9 +253,19 @@ states:
           inner_exit: {type: final, meta: {persistent: group}}
         on: {inner_exit: grp_exit}
       grp_exit: {type: final, meta: {roles: [maker], persistent: task}}
-    on: {grp_exit: end}
+    on: {grp_exit: empty_grp}
+  empty_grp:
+    initial: empty_inner
+    meta: {persistent: ""}
+    states:
+      empty_inner:
+        meta: {roles: [maker]}
+        on: {DONE: empty_out}
+      empty_out: {type: final}
+    on: {empty_out: end}
   end: {type: final, meta: {persistent: task}}
   end_with_roles: {type: final, meta: {roles: [maker], persistent: task}}
+  end_empty: {type: final, meta: {persistent: ""}}
 `)
 
 	problems := m.Validate(anyRole)
@@ -197,13 +273,16 @@ states:
 		"pipeline.states.top",
 		"pipeline.states.grp",
 		"pipeline.states.grp.states.badval",
+		"pipeline.states.grp.states.emptyval",
 		"pipeline.states.grp.states.owner_step",
 		"pipeline.states.grp.states.orch_step",
 		"pipeline.states.grp.states.nested_grp",
 		"pipeline.states.grp.states.nested_grp.states.inner_exit",
 		"pipeline.states.grp.states.grp_exit",
+		"pipeline.states.empty_grp",
 		"pipeline.states.end",
 		"pipeline.states.end_with_roles",
+		"pipeline.states.end_empty",
 	} {
 		var matched []string
 		for _, p := range problems {
@@ -215,4 +294,5 @@ states:
 		assert.NotEmpty(t, matched, "expected persistent refusal at %s; got: %v", statePath, problems)
 	}
 	assert.Empty(t, problemsAbout(problems, "pipeline.states.grp.states.nested_grp.states.inner_step", "persistent"))
+	assert.Empty(t, problemsAbout(problems, "pipeline.states.empty_grp.states.empty_inner", "persistent"))
 }

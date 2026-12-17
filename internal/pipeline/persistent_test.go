@@ -380,3 +380,110 @@ func TestContinuesHandlesRemovedStepsAndMovesAfterPipelineChange(t *testing.T) {
 		assert.Empty(t, task.Continues(m, "maker"))
 	})
 }
+
+func TestContinuesAndTakenDistinguishInnerLoopFromGroupReentry(t *testing.T) {
+	m := loadMachine(t, `models: [m]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  maker: {assignment: make}
+pipeline:
+  initial: g
+  states:
+    g:
+      initial: work
+      states:
+        work:
+          meta: {roles: [maker], persistent: group}
+          on:
+            RETRY:
+              - {target: work, guard: {type: limit, params: {max: 1}}}
+              - reset
+        reset: {type: final}
+      on:
+        reset:
+          - {target: g, guard: {type: limit, params: {max: 1}}}
+          - done
+    done: {type: final}
+`)
+	st := pipeline.NewState(nil)
+	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
+
+	task := walk(t, st, m, "RETRY")
+	assert.Equal(t, "work", task.Step)
+	assert.Equal(t, []string{"work/1"}, visitRefs(task.Continues(m, "maker")))
+
+	task = walk(t, st, m, "RETRY")
+	assert.Equal(t, "work", task.Step)
+	assert.Empty(t, task.Continues(m, "maker"))
+
+	task = walk(t, st, m, "RETRY")
+	assert.Equal(t, "done", task.Step)
+}
+
+func TestContinuesReturnsEmptyWhenRoleIsNotSeatedAtCurrentStep(t *testing.T) {
+	t.Run("previously seated persistent task role acting as helper at another persistent task step", func(t *testing.T) {
+		m := loadMachine(t, `models: [m]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  scribe: {assignment: write}
+  lead: {assignment: review, helpers: [scribe]}
+pipeline:
+  initial: draft
+  states:
+    draft:
+      meta: {roles: [scribe], persistent: task}
+      on: {DONE: triage}
+    triage:
+      meta: {roles: [lead], persistent: task}
+      on:
+        BACK:
+          - {target: draft, guard: {type: limit, params: {max: 2}}}
+          - done
+        PASS: done
+    done: {type: final}
+`)
+		st := pipeline.NewState(nil)
+		st.Tasks["T-1"] = pipeline.Start(m, st.Now())
+
+		task := walk(t, st, m, "DONE")
+		assert.Equal(t, "triage", task.Step)
+		assert.Empty(t, task.Continues(m, "scribe"))
+
+		task = walk(t, st, m, "BACK")
+		assert.Equal(t, "draft", task.Step)
+		assert.Equal(t, []string{"draft/1"}, visitRefs(task.Continues(m, "scribe")))
+	})
+
+	t.Run("previously seated persistent group role queried at sibling step where it is not seated", func(t *testing.T) {
+		m := loadMachine(t, `models: [m]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  maker: {assignment: make}
+  judge: {assignment: judge, helpers: [maker]}
+pipeline:
+  initial: g
+  states:
+    g:
+      initial: build
+      states:
+        build:
+          meta: {roles: [maker], persistent: group}
+          on: {DONE: check}
+        check:
+          meta: {roles: [judge], persistent: group}
+          on: {PASS: ok}
+        ok: {type: final}
+      on: {ok: done}
+    done: {type: final}
+`)
+		st := pipeline.NewState(nil)
+		st.Tasks["T-1"] = pipeline.Start(m, st.Now())
+
+		task := walk(t, st, m, "DONE")
+		assert.Equal(t, "check", task.Step)
+		assert.Empty(t, task.Continues(m, "maker"))
+	})
+}

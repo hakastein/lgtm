@@ -112,30 +112,30 @@ func TestLeavesReportsGroupExitAndReentry(t *testing.T) {
 	m := parse(t, nestedGroups)
 
 	t.Run("staying within a group does not leave it", func(t *testing.T) {
-		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "inner", nil))
-		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "MORE", To: "polish"}, "inner", nil))
-		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "outer", nil))
-		assert.False(t, m.Leaves(machine.Move{From: "ask", Event: "REDO", To: "make"}, "outer", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "inner"))
+		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "MORE", To: "polish"}, "inner"))
+		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "DONE", To: "gate"}, "outer"))
+		assert.False(t, m.Leaves(machine.Move{From: "ask", Event: "REDO", To: "make"}, "outer"))
 	})
 
 	t.Run("entering and leaving an inner group does not leave the outer group", func(t *testing.T) {
-		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "DONE", To: "polish"}, "outer", nil))
-		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "inner", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "DONE", To: "polish"}, "outer"))
+		assert.False(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "gate", Event: "BACK", To: "ask"}, "inner"))
 	})
 
 	t.Run("leaving a group to an outside state leaves it", func(t *testing.T) {
-		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "inner", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "OK", To: "end"}, "inner"))
 	})
 
 	t.Run("a transition of a group back into itself leaves the group", func(t *testing.T) {
-		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "AGAIN", To: "make"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "AGAIN", To: "make"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "inner", nil))
-		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "inner", nil))
+		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "AGAIN", To: "make"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "ask", Event: "AGAIN", To: "make"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "inner"))
+		assert.False(t, m.Leaves(machine.Move{From: "polish", Event: "LOOP", To: "polish"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "polish", Event: "RESET", To: "make"}, "inner"))
 	})
 
 	t.Run("a transition of an enclosing group back into an inner group leaves the inner group too", func(t *testing.T) {
@@ -162,18 +162,18 @@ states:
   end: {type: final}
 `)
 		mv := machine.Move{From: "mid", Event: "AGAIN", To: "polish"}
-		assert.True(t, reenterInner.Leaves(mv, "outer", nil))
-		assert.True(t, reenterInner.Leaves(mv, "inner", nil))
+		assert.True(t, reenterInner.Leaves(mv, "outer"))
+		assert.True(t, reenterInner.Leaves(mv, "inner"))
 	})
 
 	t.Run("a move not in the machine counts by the step it entered", func(t *testing.T) {
-		assert.False(t, m.Leaves(machine.Move{From: "removed", Event: "FORCE", To: "make"}, "outer", nil))
-		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "polish"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "top"}, "outer", nil))
-		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "removed"}, "outer", nil))
+		assert.False(t, m.Leaves(machine.Move{From: "removed", Event: "FORCE", To: "make"}, "outer"))
+		assert.False(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "polish"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "top"}, "outer"))
+		assert.True(t, m.Leaves(machine.Move{From: "make", Event: "FORCE", To: "removed"}, "outer"))
 	})
 
-	t.Run("repeated move uses taken counts to tell inner loop from group reentry", func(t *testing.T) {
+	t.Run("ambiguous move with in-group and group-exit paths conservatively leaves while Edges returns first path", func(t *testing.T) {
 		ambiguous := parse(t, `
 initial: g
 states:
@@ -196,22 +196,11 @@ states:
 		require.Empty(t, ambiguous.Validate(anyRole))
 
 		mv := machine.Move{From: "work", Event: "RETRY", To: "work"}
-		direct := machine.Edge{From: "work", Event: "RETRY", To: "work"}
-		spent := map[machine.Edge]int{direct: 1}
+		assert.True(t, ambiguous.Leaves(mv, "g"))
 
-		assert.False(t, ambiguous.Leaves(mv, "g", map[machine.Edge]int{}))
-		assert.True(t, ambiguous.Leaves(mv, "g", spent))
-
-		edges, ok := ambiguous.Edges(mv, map[machine.Edge]int{})
+		edges, ok := ambiguous.Edges(mv)
 		require.True(t, ok)
-		assert.Equal(t, []machine.Edge{direct}, edges)
-
-		edges, ok = ambiguous.Edges(mv, spent)
-		require.True(t, ok)
-		assert.Equal(t, []machine.Edge{
-			{From: "work", Event: "RETRY", To: "reset"},
-			{From: "g", Event: "reset", To: "g"},
-		}, edges)
+		assert.Equal(t, []machine.Edge{{From: "work", Event: "RETRY", To: "work"}}, edges)
 	})
 }
 

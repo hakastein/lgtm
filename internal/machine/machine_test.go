@@ -342,7 +342,7 @@ func TestAWayOutOfAGroupTakesTheGroupsTransitionWithItsLimit(t *testing.T) {
 	out := machine.Edge{From: "development", Event: "DESIGN_DOES_NOT_FIT", To: "redesign"}
 	redesign := machine.Edge{From: "dev", Event: "redesign", To: "plan"}
 
-	edges, ok := m.Edges(machine.Move{From: "development", Event: "DESIGN_DOES_NOT_FIT", To: "design"}, nil)
+	edges, ok := m.Edges(machine.Move{From: "development", Event: "DESIGN_DOES_NOT_FIT", To: "design"})
 	require.True(t, ok)
 	assert.Equal(t, []machine.Edge{out, redesign}, edges)
 

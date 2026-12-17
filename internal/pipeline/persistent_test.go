@@ -235,7 +235,7 @@ pipeline:
       states:
         fresh_step:
           meta: {roles: [architect]}
-          on: {DONE: group_step}
+          on: {DONE: group_step, TO_TRIAGE: triage}
         group_step:
           meta: {roles: [architect], persistent: group}
           on: {DONE: triage}
@@ -243,6 +243,9 @@ pipeline:
           meta: {roles: [architect], persistent: task}
           on:
             PASS: ok
+            BACK_GROUP:
+              - {target: group_step, guard: {type: limit, params: {max: 5}}}
+              - ok
             LOOP_BUILD: again
             REDESIGN: redesign
         again: {type: final}
@@ -263,36 +266,49 @@ func TestContinuesAcrossGroupsForTaskAndSkipsMismatchedSteps(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		events []string
+		step   string
 		want   []string
 	}{
 		{
 			name:   "second round of task-persistent step continues the first",
 			events: []string{"DONE", "CHANGES"},
+			step:   "design",
 			want:   []string{"design/1"},
 		},
 		{
 			name:   "step without persistent returns nothing even when role had persistent visits",
 			events: []string{"DONE", "PASS"},
+			step:   "fresh_step",
 			want:   []string{},
 		},
 		{
-			name:   "group-persistent step does not continue task-persistent visits of the same role",
-			events: []string{"DONE", "PASS", "DONE"},
+			name:   "group-persistent step does not continue task-persistent visits of the same role in the same group",
+			events: []string{"DONE", "PASS", "TO_TRIAGE", "BACK_GROUP"},
+			step:   "group_step",
 			want:   []string{},
+		},
+		{
+			name:   "group-persistent step skips an intervening task-persistent visit in the same group and continues its earlier group visit",
+			events: []string{"DONE", "PASS", "DONE", "DONE", "BACK_GROUP"},
+			step:   "group_step",
+			want:   []string{"group_step/1"},
 		},
 		{
 			name:   "task-persistent step in another group continues earlier task visits and skips fresh and group steps",
 			events: []string{"DONE", "CHANGES", "DONE", "PASS", "DONE", "DONE"},
+			step:   "triage",
 			want:   []string{"design/2", "design/1"},
 		},
 		{
 			name:   "task-persistent step continues across a group self-transition",
 			events: []string{"DONE", "PASS", "DONE", "DONE", "LOOP_BUILD", "DONE", "DONE"},
+			step:   "triage",
 			want:   []string{"triage/1", "design/1"},
 		},
 		{
 			name:   "returning to the first group continues the task-persistent step from the second group newest first",
 			events: []string{"DONE", "CHANGES", "DONE", "PASS", "DONE", "DONE", "REDESIGN"},
+			step:   "design",
 			want:   []string{"triage/1", "design/2", "design/1"},
 		},
 	} {
@@ -302,6 +318,7 @@ func TestContinuesAcrossGroupsForTaskAndSkipsMismatchedSteps(t *testing.T) {
 			st.Tasks["T-1"] = pipeline.Start(m, st.Now())
 			task := walk(t, st, m, tc.events...)
 
+			require.Equal(t, tc.step, task.Step)
 			assert.Equal(t, tc.want, visitRefs(task.Continues(m, "architect")))
 		})
 	}
@@ -381,7 +398,7 @@ func TestContinuesHandlesRemovedStepsAndMovesAfterPipelineChange(t *testing.T) {
 	})
 }
 
-func TestContinuesAndTakenDistinguishInnerLoopFromGroupReentry(t *testing.T) {
+func TestContinuesConservativelyResetsOnAmbiguousMoveAndPreservesTaken(t *testing.T) {
 	m := loadMachine(t, `models: [m]
 worktree: .wt/{id}
 prices: prices.json
@@ -408,17 +425,22 @@ pipeline:
 `)
 	st := pipeline.NewState(nil)
 	st.Tasks["T-1"] = pipeline.Start(m, st.Now())
+	direct := machine.Edge{From: "work", Event: "RETRY", To: "work"}
 
 	task := walk(t, st, m, "RETRY")
 	assert.Equal(t, "work", task.Step)
-	assert.Equal(t, []string{"work/1"}, visitRefs(task.Continues(m, "maker")))
+	assert.Empty(t, task.Continues(m, "maker"))
+	assert.Equal(t, map[machine.Edge]int{direct: 1}, task.Taken(m))
 
 	task = walk(t, st, m, "RETRY")
 	assert.Equal(t, "work", task.Step)
 	assert.Empty(t, task.Continues(m, "maker"))
+	assert.Equal(t, map[machine.Edge]int{direct: 2}, task.Taken(m))
 
 	task = walk(t, st, m, "RETRY")
-	assert.Equal(t, "done", task.Step)
+	assert.Equal(t, "work", task.Step)
+	assert.Empty(t, task.Continues(m, "maker"))
+	assert.Equal(t, map[machine.Edge]int{direct: 3}, task.Taken(m))
 }
 
 func TestContinuesReturnsEmptyWhenRoleIsNotSeatedAtCurrentStep(t *testing.T) {

@@ -6,7 +6,7 @@ LGTM is the configuration and visualisation of the software development life cyc
 
 - What must hold on every run — the order of steps, merging, checks — is code in `lgtm`. What takes judgment is a skill.
 - The binary holds no settings: a pipeline, a role and a value live in `lgtm.yaml`, the reference. Settings name things and say where they go; instructions for an agent are a skill, never prose in a key.
-- Skills hold nothing of one owner: models, harnesses, trackers, tools and languages of an owner appear only in the settings blocks of `README.md`. An owner's choice is a settings key or the owner's own skill.
+- Skills hold nothing of one owner: models, harnesses, trackers, tools and languages of an owner appear only in the settings block of `README.md`. An owner's choice is a settings key or the owner's own skill.
 
 ## Changing things together
 

@@ -189,36 +189,7 @@ Three files, each a patch over the one before it:
 
 Once `lgtm run start` has started the run of the repository, `lgtm config set` takes the same settings on the command line, `limits.claude.seven_day=80` or `-f fast-lane.yaml`, and keeps them as run values; `lgtm task create <id> --set …` keeps them as the task's values. `lgtm config unset <key>` removes a stored key again.
 
-A local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats:
-
-```yaml
-skill-dirs: [~/.claude/skills, .claude/skills]
-models: [sonnet high]
-
-orchestrator:
-  skills: [leading-our-runs]            # how you want a run led, as a skill of yours
-  soul: ~/.config/lgtm/SOUL.md          # how the orchestrator speaks with you
-
-roles:
-  architect:
-    models: [opus high]
-  security-check:
-    models: [opus high, sonnet high]    # one run on each
-  reviewer-task:
-    command: codex exec "Follow the brief at {brief}"   # a role can be a command
-    harness: codex                      # whose subscription it spends
-  reviewer-comments:                    # a role of your own
-    file: docs/agents/reviewing-comments.md
-
-limits:
-  claude: {five_hour: 90, seven_day: 95}  # percent of a window at which its roles stop
-
-tools:
-  gh:
-    for: [all]                          # mandatory for every agent role
-    purpose: the task tracker and pull requests
-    check: gh auth status
-```
+A local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats.
 
 A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. The reference [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive) holds a complete workflow with its roles, `worktree` and `prices`.
 

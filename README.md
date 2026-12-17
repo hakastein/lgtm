@@ -235,11 +235,12 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | `lgtm config unset <key>…` | removes stored keys from the run values, or the task values with `--task <id>`, so the layer below shows; `--all` removes the whole layer |
 | `lgtm limits` | prints the subscription windows `limits` names against their limits |
 | `lgtm pipeline` | draws the pipeline as a Mermaid flowchart with its groups, loops and limits; `--task <id>` with the task's step and how often it took each limited transition |
-| `lgtm task create <id>` | creates a task at the pipeline's first step and prints that step, the roles to launch, the events the step takes, the task's branch and working tree; `--set` and `-f` give the task's values; refuses an ID that exists |
+| `lgtm task create <id>` | creates a task at the pipeline's first step and prints it at that step as YAML; `--set` and `-f` give the task's values; refuses an existing or invalid ID |
 | `lgtm task show <id>` | prints the step a task stands at, in the same form |
 | `lgtm task advance <id> <event>` | moves a task by the event its step ended with: `DONE`, `PASS`, `NEEDS_FIX` and the others of the step; refuses `PASS` on a commit other than the one the nearest earlier step on the branch verified |
-| `lgtm task list` | prints the step of every task as YAML |
-| `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome |
+| `lgtm task list` | prints every task of the run as YAML |
+| `lgtm task delete <id>` | deletes a task that still stands at the step it was created at, with no outcome, together with its task values and its files under `.lgtm/tasks/<id>/` |
+| `lgtm task write <id> <role> [--model <model>] [--attach <file>]…` | writes a role's answer from stdin to `.lgtm/tasks/<id>/<step>/<round>-<role>[-<model>].md` under the run's main tree, replaces the attachments folder beside it with the `--attach` files (leaving no folder when none are given), and prints the answer's path; writes no domain state or call record |
 | `lgtm hook <driver>` | records a hook event of a harness session; your harness runs it |
 | `lgtm report [--open]` | serves the report on the run (time, tokens, cache, cost and waiting by task, role, model and session) and prints its address until stopped; `--open` also opens it in the browser |
 

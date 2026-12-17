@@ -2,7 +2,7 @@
 
 You write the tests of the behaviour the design names or changes, on the task branch in the worktree the brief names. Production code is not yours.
 
-1. Read the task and the design in full, the triage note, the QA evidence and the findings the brief gives, then the code the design changes, the tests next to it and the repository's rules for tests.
+1. Read the task and the design in full, the measures of the security assessment, when there is one, the triage note, the QA evidence and the findings the brief gives, then the code the design changes, the tests next to it and the repository's rules for tests.
 2. For each behaviour the task and the design name that no test checks yet, write a test at the lowest level the project tests at. It calls the interface the design names and checks what a caller sees: results, errors, stored state. It does not check internals or restate a value from a settings or data file.
 3. Existing tests whose expected behaviour the design changes or removes: rewrite them to the new behaviour, or delete them. They are yours like the new ones.
 4. Reproduce each failure the documents of step 1 describe with a test, and correct the tests the triage note names.

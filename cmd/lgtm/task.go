@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
+	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
 )
@@ -15,11 +19,11 @@ import (
 func taskCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "task",
-		Short: "Create, inspect, list, advance, or delete tasks in the run",
+		Short: "Create, inspect, list, advance, delete tasks, or write a role's answer",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	c.AddCommand(taskCreateCmd(), taskShowCmd(), taskListCmd(), taskAdvanceCmd(), taskDeleteCmd())
+	c.AddCommand(taskCreateCmd(), taskShowCmd(), taskListCmd(), taskAdvanceCmd(), taskDeleteCmd(), taskWriteCmd())
 	return c
 }
 
@@ -28,9 +32,9 @@ func taskCreateCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "create <id> [--set key=value]... [-f file]...",
 		Short: "Create a task at the workflow's initial step and print its step as YAML",
-		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print its step, roles, events, branch and worktree as YAML.\n" +
+		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print the task at that step as YAML.\n" +
 			"-f files apply first in argument order and merge; each --set pair then sets its key whole. The pipeline is set whole with --set pipeline=... or -f; --set pipeline.<key>=... is refused.\n" +
-			"Refuses an existing ID or invalid overrides.\n" +
+			"Refuses an existing ID, an empty ID, an ID that is not one path segment or begins with '-', or invalid overrides.\n" +
 			"An initial step on the task's branch is refused outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing, of another repository or on another branch.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -64,6 +68,10 @@ func taskCreateCmd() *cobra.Command {
 			if err := w.needWorktree(id, task); err != nil {
 				return err
 			}
+			files, err := buildTaskFiles(w.main, id, task, w.settings)
+			if err != nil {
+				return err
+			}
 			if err := w.apply("task create", id, func(tx *store.Tx) error { return tx.CreateTask(id, task, doc) }); err != nil {
 				return err
 			}
@@ -71,7 +79,7 @@ func taskCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return w.printTask(cmd, id, task, readings)
+			return w.printTask(cmd, id, task, files, readings)
 		},
 	}
 	c.Flags().StringArrayVarP(&v.files, "values", "f", nil, "a settings file whose settings are task values; repeat to merge several in order")
@@ -82,7 +90,8 @@ func taskCreateCmd() *cobra.Command {
 func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Print a task's current step, roles, events, loops, limits, branch, worktree and history as YAML",
+		Short: "Print a task at its current step as YAML",
+		Long:  "Print task <id> at its current step as YAML, in the form task create and task advance print.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -101,11 +110,15 @@ func taskShowCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
+			files, err := buildTaskFiles(r.main, id, r.task, r.settings)
+			if err != nil {
+				return err
+			}
 			readings, err := usage.Readings(r.db, r.settings)
 			if err != nil {
 				return err
 			}
-			return r.printTask(cmd, id, r.task, readings)
+			return r.printTask(cmd, id, r.task, files, readings)
 		},
 	}
 }
@@ -113,7 +126,7 @@ func taskShowCmd() *cobra.Command {
 func taskListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "Print the step and round of every task in the run as YAML",
+		Short: "Print every task of the run as YAML",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
@@ -175,6 +188,10 @@ func taskAdvanceCmd() *cobra.Command {
 			if err := w.needWorktree(id, task); err != nil {
 				return err
 			}
+			files, err := buildTaskFiles(w.main, id, task, w.settings)
+			if err != nil {
+				return err
+			}
 			if err := w.apply("task advance "+event, id, func(tx *store.Tx) error { return tx.SaveTask(id, task) }); err != nil {
 				return err
 			}
@@ -185,7 +202,7 @@ func taskAdvanceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return w.printTask(cmd, id, task, readings)
+			return w.printTask(cmd, id, task, files, readings)
 		},
 	}
 }
@@ -193,9 +210,10 @@ func taskAdvanceCmd() *cobra.Command {
 func taskDeleteCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Delete an untouched task (still at its initial step) and its task values",
-		Long: "Delete task <id> and its task values when it has not left the step it was created at.\n" +
-			"A task with history ends through the events of its workflow. Does not load settings, so a task with broken task values can still be deleted.",
+		Short: "Delete an untouched task (still at its initial step), its task values and its task folder",
+		Long: "Delete task <id>, its task values and its folder .lgtm/tasks/<id>/ when it has not left the step it was created at.\n" +
+			"Removes the task's folder before the database rows commit; if the removal fails, the task stays and the command can be repeated, and files already removed stay removed.\n" +
+			"A task with history ends through the events of its workflow. It loads no settings, so a task whose values no longer load can still be deleted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -214,7 +232,64 @@ func taskDeleteCmd() *cobra.Command {
 			if !w.task.Untouched() {
 				return fmt.Errorf("task %s has left the step it was created at: it ends by the events of its workflow", id)
 			}
-			return w.apply("task delete", id, func(tx *store.Tx) error { return tx.DeleteTask(id) })
+			return w.apply("task delete", id, func(tx *store.Tx) error {
+				if err := tx.DeleteTask(id); err != nil {
+					return err
+				}
+				return rundir.Remove(rundir.Root(w.main), id)
+			})
 		},
 	}
+}
+
+func taskWriteCmd() *cobra.Command {
+	var model string
+	var attach []string
+	c := &cobra.Command{
+		Use:   "write <id> <role> [--model <model>] [--attach <file>]...",
+		Short: "Write a role's answer from stdin to the run directory",
+		Long: "Write a role's answer from stdin to .lgtm/tasks/<id>/<step>/<round>-<role>[-<model>].md under the run's main tree and print its path.\n" +
+			"It overwrites the answer within the current round and replaces the attachments folder beside the answer with the --attach files (leaving no folder when none are given).\n" +
+			"It loads settings from the run's main tree and writes no domain state or call record.\n" +
+			"Before writing anything, it refuses an unknown task, a role not seated at the current step, a missing or invalid --model, empty stdin, unreadable or invalid attachments, or duplicate attachment names.",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, role := args[0], args[1]
+			db, err := openCache()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			r, err := readRun(db.Reader)
+			if err != nil {
+				return err
+			}
+			if err := r.find(id); err != nil {
+				return err
+			}
+			if err := r.load(); err != nil {
+				return err
+			}
+			nameModel, err := r.settings.Seat(r.task.Step, role, model)
+			if err != nil {
+				return err
+			}
+			body, err := io.ReadAll(cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+			if len(bytes.TrimSpace(body)) == 0 {
+				return errors.New("answer on stdin is empty")
+			}
+			answerPath, err := rundir.Write(rundir.Root(r.main), id, r.task.Step, r.task.Round, role, nameModel, body, attach)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), answerPath)
+			return err
+		},
+	}
+	c.Flags().StringVar(&model, "model", "", "the role's model (required when the role lists two or more models)")
+	c.Flags().StringArrayVar(&attach, "attach", nil, "file to copy into the attachments folder beside the answer; repeat for more")
+	return c
 }

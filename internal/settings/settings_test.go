@@ -1002,6 +1002,8 @@ func TestLoadRefusesALaunchNameThatReadsAsAnotherRole(t *testing.T) {
 	configDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [top]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   reviewer: {models: [opus, sonnet]}
   reviewer-opus: {models: [sonnet]}
@@ -1034,6 +1036,8 @@ pipeline:
 	configDir, repo = dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 models: [top]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   worker: {models: [sonnet], helpers: [a]}
   a: {models: [b-c, d]}
@@ -1060,6 +1064,8 @@ func TestLoadRefusesAModelListedTwiceInARoleOrInheritedFromTopLevel(t *testing.T
 			name: "seated role",
 			doc: `
 models: [top]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   reviewer: {models: [opus, opus]}
 pipeline:
@@ -1074,6 +1080,8 @@ pipeline:
 			name: "inherited top-level models",
 			doc: `
 models: [opus, opus]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   reviewer: {}
 pipeline:
@@ -1088,6 +1096,8 @@ pipeline:
 			name: "helper",
 			doc: `
 models: [top]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   reviewer: {models: [sonnet], helpers: [scribe]}
   scribe: {models: [opus, opus]}
@@ -1121,6 +1131,8 @@ func TestLoadRefusesALaunchNameEndingInMd(t *testing.T) {
 			name: "multi-model ending in .md",
 			doc: `
 models: [top]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   reviewer: {models: [opus, opus.md]}
 pipeline:
@@ -1135,6 +1147,8 @@ pipeline:
 			name: "role ending in .md",
 			doc: `
 models: [top]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   notes.md: {models: [opus]}
 pipeline:

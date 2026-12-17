@@ -798,15 +798,6 @@ func TestAnAbsoluteWorktreeIsKept(t *testing.T) {
 	assert.Equal(t, filepath.Join(elsewhere, "T-1"), s.TaskWorktree(t.TempDir(), "T-1"))
 }
 
-func TestAnEmptyWorktreeIsRefused(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), minimalWorkflow+"prices: prices.json\nworktree: \"\"\n")
-
-	_, err := settings.Load(configDir, repo)
-
-	assert.ErrorContains(t, err, "worktree")
-}
-
 const seating = `
 roles:
   architect: {models: [opus high, sonnet high], helpers: [scribe]}

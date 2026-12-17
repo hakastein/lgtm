@@ -33,6 +33,7 @@ func taskCreateCmd() *cobra.Command {
 		Use:   "create <id> [--set key=value]... [-f file]...",
 		Short: "Create a task at the workflow's initial step and print its step as YAML",
 		Long: "Create a new task <id> at the workflow's initial step, optionally with task-level overrides (--set / -f), and print the task at that step as YAML.\n" +
+			"-f files apply first in argument order and merge; each --set pair then sets its key whole. The pipeline is set whole with --set pipeline=... or -f; --set pipeline.<key>=... is refused.\n" +
 			"Refuses an existing ID, an empty ID, an ID that is not one path segment or begins with '-', or invalid overrides.\n" +
 			"An initial step on the task's branch is refused outside git, with no branch pinned (--set branch=<name>), or with the working tree at worktree missing, of another repository or on another branch.",
 		Args: cobra.ExactArgs(1),

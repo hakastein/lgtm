@@ -1,10 +1,10 @@
 package machine_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
@@ -12,15 +12,33 @@ import (
 	"github.com/hakastein/lgtm/internal/machine"
 )
 
+func decodeMachine(doc string) (*machine.Machine, error) {
+	var raw any
+	if err := yaml.Unmarshal([]byte(doc), &raw); err != nil {
+		return nil, err
+	}
+	var m machine.Machine
+	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		Result:      &m,
+		TagName:     "json",
+		ErrorUnused: true,
+		MatchName:   func(key, field string) bool { return key == field },
+		DecodeHook:  machine.TransitionForms,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := dec.Decode(raw); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
 func parse(t *testing.T, doc string) *machine.Machine {
 	t.Helper()
-	var raw any
-	require.NoError(t, yaml.Unmarshal([]byte(doc), &raw))
-	data, err := json.Marshal(raw)
+	m, err := decodeMachine(doc)
 	require.NoError(t, err)
-	var m machine.Machine
-	require.NoError(t, json.Unmarshal(data, &m))
-	return &m
+	return m
 }
 
 func anyRole(string) bool { return true }
@@ -52,14 +70,78 @@ states:
 `
 
 func TestATransitionIsATargetAnObjectOrAList(t *testing.T) {
-	m := parse(t, loops)
+	m := parse(t, `
+initial: work
+states:
+  work:
+    meta: {roles: [worker]}
+    on:
+      DONE: check
+      RETRY: {target: work, guard: {type: limit, params: {max: 1}}}
+  check:
+    meta: {roles: [checker]}
+    on:
+      PASS: {target: done}
+      FAIL:
+        - {target: work, guard: {type: limit, params: {max: 2}}}
+        - gate
+  gate:
+    meta: {by: owner}
+    on: {PASS: done}
+  done: {type: final}
+`)
 
-	assert.Equal(t, machine.Transitions{{Target: "review"}}, m.States["development"].On["DONE"])
+	assert.Equal(t, machine.Transitions{{Target: "check"}}, m.States["work"].On["DONE"])
 	assert.Equal(t, machine.Transitions{
-		{Target: "development", Guard: &machine.Guard{Type: "limit", Params: machine.Params{Max: 2}}},
+		{Target: "work", Guard: &machine.Guard{Type: "limit", Params: machine.Params{Max: 1}}},
+	}, m.States["work"].On["RETRY"])
+	assert.Equal(t, machine.Transitions{{Target: "done"}}, m.States["check"].On["PASS"])
+	assert.Equal(t, machine.Transitions{
+		{Target: "work", Guard: &machine.Guard{Type: "limit", Params: machine.Params{Max: 2}}},
 		{Target: "gate"},
-	}, m.States["review"].On["NEEDS_FIX"])
-	assert.Empty(t, m.Validate(anyRole))
+	}, m.States["check"].On["FAIL"])
+}
+
+func TestAWrongTransitionNamesItsPath(t *testing.T) {
+	for name, tc := range map[string]struct {
+		on   string
+		want []string
+	}{
+		"non-transition value": {
+			on:   "PASS: 42",
+			want: []string{"states[check].on[PASS][0]"},
+		},
+		"unknown field in object": {
+			on:   "PASS: {targt: done}",
+			want: []string{"states[check].on[PASS][0]", "has invalid keys: targt"},
+		},
+		"wrong type inside list item": {
+			on:   "FAIL: [{target: work, guard: {type: limit, params: {max: two}}}, gate]",
+			want: []string{"states[check].on[FAIL][0].guard.params.max"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := decodeMachine(`
+initial: work
+states:
+  work:
+    meta: {roles: [worker]}
+    on: {DONE: check}
+  check:
+    meta: {roles: [checker]}
+    on:
+      ` + tc.on + `
+  gate:
+    meta: {by: owner}
+    on: {PASS: done}
+  done: {type: final}
+`)
+			require.Error(t, err)
+			for _, sub := range tc.want {
+				assert.Contains(t, err.Error(), sub)
+			}
+		})
+	}
 }
 
 func TestALimitedTransitionGivesWayOnceItsLimitRunsOut(t *testing.T) {
@@ -350,12 +432,14 @@ func TestEmptyReportsAnOmittedNullOrEmptyPipeline(t *testing.T) {
 		t.Helper()
 		var raw any
 		require.NoError(t, yaml.Unmarshal([]byte(doc), &raw))
-		data, err := json.Marshal(raw)
-		require.NoError(t, err)
 		var wrap struct {
 			Pipeline machine.Machine `json:"pipeline"`
 		}
-		require.NoError(t, json.Unmarshal(data, &wrap))
+		dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+			Result: &wrap, TagName: "json", ErrorUnused: true, DecodeHook: machine.TransitionForms,
+		})
+		require.NoError(t, err)
+		require.NoError(t, dec.Decode(raw))
 		return wrap.Pipeline
 	}
 

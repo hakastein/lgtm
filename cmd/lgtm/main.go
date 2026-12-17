@@ -147,7 +147,13 @@ func buildTaskFiles(main, id string, task *pipeline.Task, s *settings.Settings) 
 	if err != nil {
 		return taskFiles{}, err
 	}
-	answers, err := rundir.TaskAnswers(root, id, s.Pipeline.Order())
+	var steps []string
+	for _, name := range s.Pipeline.Order() {
+		if st, _ := s.Pipeline.State(name); !st.Final() {
+			steps = append(steps, name)
+		}
+	}
+	answers, err := rundir.TaskAnswers(root, id, steps)
 	if err != nil {
 		return taskFiles{}, err
 	}

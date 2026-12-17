@@ -12,6 +12,8 @@ A fix is minor only when all three hold:
 
 Texts, comments, formatting and a linter's complaint are the usual cases. A merge of the target branch or any change to a test is never minor. When in doubt, it is not minor.
 
+The owner's explicit choice of this path stands above this definition, a change to a test included.
+
 ## Choosing (for the orchestrator)
 
 Where you conduct the step yourself, conduct it as before (such as pushing the branch and reading the checks), then choose. A check failure caused outside the branch is re-run rather than an event; a remark on pull request text alone changes no commit and is edited in place.
@@ -22,16 +24,14 @@ Several remarks or failures go together by the largest of them — one event lea
 - `REDESIGN` (where the step takes it) — at least one changes what the approved design says;
 - otherwise, the step's event for a full fix.
 
-The owner's explicit choice overrides the definition.
-
-In the brief for the minor-fix step, quote the remark or the failure as it was given. The step at which the fix is made works without helpers.
+In the brief for the minor-fix step, quote the remark or the failure, and the owner's choice of the path when there is one, as given. The step at which the fix is made works without helpers.
 
 ## Making it (for the developer)
 
 This section replaces everything in your role file above `## Answer`; keep the answer shape from `## Answer`.
 
-1. Read only the remark or the failure in the brief, the lines it names and what refers to them.
+1. Read only the remark or the failure the brief quotes, the lines it names and what refers to them; do not read the task, its comments or the design, even though the brief names them.
 2. Change only what that requires, by yourself; hand no helper any work, even if the brief names one.
 3. Run the brief's checks and commit by the repository's convention; do not push.
 
-Answer `CANNOT` as soon as a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it), and name which condition failed.
+Answer `CANNOT` as soon as a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it) and the brief quotes no owner's choice of this path for it; name which condition failed.

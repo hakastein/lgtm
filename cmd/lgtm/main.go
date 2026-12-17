@@ -812,8 +812,10 @@ func checkCmd() *cobra.Command {
 				return fmt.Errorf("the pipeline cannot start: %d checks failed", len(failures))
 			}
 			fmt.Fprintf(out, "ok    %d roles, their files, skills and commands\n", len(s.Roles))
-			if soul, ok := s.File(root, s.Orchestrator.Soul); ok {
-				fmt.Fprintf(out, "ok    soul: %s\n", soul)
+			if s.Orchestrator.Soul != "" {
+				if soul, ok := s.File(root, s.Orchestrator.Soul); ok {
+					fmt.Fprintf(out, "ok    soul: %s\n", soul)
+				}
 			}
 			return nil
 		},

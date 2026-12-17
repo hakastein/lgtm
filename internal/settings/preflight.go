@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// pipelineSkill is the skill whose directory holds the built-in role files.
+// pipelineSkill is the skill in whose directory File looks up a bare file name of a role, a step or the soul.
 const pipelineSkill = "lgtm"
 
 // Preflight lists the requirements of the pipeline that are not met: role files,

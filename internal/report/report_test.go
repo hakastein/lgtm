@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -84,7 +85,19 @@ func TestTheReportAddsUpSessionsByTaskRoleAndOrchestrator(t *testing.T) {
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
 		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "lgtm.yaml"), []byte("models: [m]\nprices: "+priceList+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "lgtm.yaml"), []byte(`models: [m]
+worktree: .wt/{id}
+prices: `+strconv.Quote(priceList)+`
+roles:
+  worker: {assignment: work}
+pipeline:
+  initial: draft
+  states:
+    draft: {meta: {roles: [worker]}, on: {DONE: check}}
+    check: {meta: {roles: [worker]}, on: {DONE: approval}}
+    approval: {meta: {by: owner}, on: {APPROVED: done}}
+    done: {type: final}
+`), 0o644))
 	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
 	require.NoError(t, err)
 	defer db.Close()
@@ -186,7 +199,7 @@ func TestTheReportReadsTheTaskRoleModelAndRoundFromTheBriefOfBothForms(t *testin
 	t.Setenv("HOME", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"m": {"litellm_provider": "anthropic", "mode": "chat"}}`), 0o644))
-	cfg := fmt.Sprintf("models: [m]\nprices: %q\nroles:\n  worker: {assignment: work}\npipeline:\n  initial: work\n  states:\n    work: {meta: {roles: [worker]}, on: {DONE: done}}\n    done: {type: final}\n", priceList)
+	cfg := fmt.Sprintf("models: [m]\nworktree: .wt/{id}\nprices: %q\nroles:\n  worker: {assignment: work}\npipeline:\n  initial: work\n  states:\n    work: {meta: {roles: [worker]}, on: {DONE: done}}\n    done: {type: final}\n", priceList)
 	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte(cfg), 0o644))
 	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
 	require.NoError(t, err)

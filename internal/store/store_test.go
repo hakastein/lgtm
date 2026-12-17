@@ -21,15 +21,6 @@ import (
 	"github.com/hakastein/lgtm/internal/store"
 )
 
-func builtin(t *testing.T) *machine.Machine {
-	t.Helper()
-	repo := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte("models: [m]\n"), 0o644))
-	s, err := settings.Load(t.TempDir(), repo)
-	require.NoError(t, err)
-	return &s.Pipeline
-}
-
 func open(t *testing.T) *store.DB {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
@@ -100,7 +91,7 @@ func dump(t *testing.T, conn *sql.DB) map[string][]string {
 func TestTheStateSurvivesAReload(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
-	m := builtin(t)
+	m := ownPipeline(t)
 	require.NoError(t, db.Change(run, callAt("task create", "T-1"), func(tx *store.Tx) error {
 		return tx.CreateTask("T-1", pipeline.Start(m, time.Now()), nil)
 	}))
@@ -114,7 +105,7 @@ func TestTheStateSurvivesAReload(t *testing.T) {
 
 	require.NoError(t, err)
 	got := reloaded.Tasks["T-1"]
-	assert.Equal(t, "design-review", got.Step)
+	assert.Equal(t, "check", got.Step)
 	require.Len(t, got.Visits, 2)
 	assert.Equal(t, "DONE", got.Visits[0].Outcome)
 	assert.WithinDuration(t, task.Visits[1].Entered, got.Visits[1].Entered, time.Millisecond)
@@ -293,9 +284,29 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome) VALU
 	assert.Equal(t, []string{"design DONE", "design-review DONE", "approval APPROVED", "development DONE",
 		"review NEEDS_FIX", "development DONE", "review NEEDS_FIX", "review-gate "}, outcomes)
 	assert.Equal(t, 2, task.Visits[6].Round)
-	next, err := st.Advance("T-1", "NEEDS_FIX", builtin(t), nil)
+	next, err := st.Advance("T-1", "NEEDS_FIX", migratedPipeline(t), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "development", next.Step)
+}
+
+func migratedPipeline(t *testing.T) *machine.Machine {
+	t.Helper()
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+worktree: .wt/{id}
+prices: prices.json
+roles:
+  worker: {assignment: develop}
+pipeline:
+  initial: review-gate
+  states:
+    review-gate: {meta: {by: owner}, on: {NEEDS_FIX: development, PASS: done}}
+    development: {meta: {roles: [worker]}, on: {DONE: done}}
+    done: {type: final}
+`), 0o644))
+	s, err := settings.Load(t.TempDir(), repo)
+	require.NoError(t, err)
+	return &s.Pipeline
 }
 
 // aDatabaseAtMigration4 holds what an LGTM that knew four migrations left: the run /repo with run values and the
@@ -375,6 +386,8 @@ func ownPipeline(t *testing.T) *machine.Machine {
 	t.Helper()
 	repo := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repo, settings.FileName), []byte(`models: [m]
+worktree: .wt/{id}
+prices: prices.json
 roles:
   worker: {assignment: write}
   checker: {assignment: check}

@@ -1,10 +1,8 @@
-// Package settings loads the lgtm settings of a repository: the built-in
-// defaults, the personal file, the repository's file and the local file, merged
-// in that order.
+// Package settings loads the lgtm settings of a repository: the personal file,
+// the repository's file and the local file, merged in that order.
 package settings
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,9 +30,6 @@ const (
 	pipelineKey = "pipeline"
 )
 
-//go:embed defaults.yaml
-var defaults []byte
-
 type Settings struct {
 	// SkillDirs are the directories the harness reads skills from.
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
@@ -57,8 +52,8 @@ type Settings struct {
 	// Worktree is the path of a task's working tree, with {id} for the task ID; a relative path is taken from the
 	// run's directory.
 	Worktree string `json:"worktree" yaml:"worktree" validate:"required"`
-	// Sources maps each setting that does not come from the built-in defaults, by its dotted path, to the layer
-	// that set it last: a settings file, "run" or "task <ID>". Load derives it; no layer sets it.
+	// Sources maps each setting, by its dotted path, to the layer that set it last: a settings file, "run" or
+	// "task <ID>". Load derives it; no layer sets it.
 	Sources map[string]string `json:"-" yaml:"sources,omitempty"`
 }
 
@@ -190,14 +185,14 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
-// Load reads the settings of repo with the personal settings under configDir: the built-in defaults, the existing
+// Load reads the settings of repo with the personal settings under configDir: the existing
 // files of Paths, and layers in that order. Each layer is decoded strictly against Settings by itself with
 // case-sensitive keys before anything is merged; if any layer fails, Load returns every layer's problems grouped by
 // source and merges nothing. Layers merge in order: maps key by key, lists and values whole, null removes the key,
 // and pipeline replaces the one before it whole. Load then removes nulls, decodes and validates the merged settings,
-// and records in Sources the last non-built-in layer of each surviving flat key.
+// and records in Sources the last layer of each surviving flat key.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
-	all := []Layer{{Source: "built-in", Doc: defaults}}
+	var all []Layer
 	for _, path := range Paths(configDir, repo) {
 		doc, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -208,7 +203,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		}
 		all = append(all, Layer{Source: path, Doc: doc})
 	}
-	if len(all) == 1 {
+	if len(all) == 0 {
 		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
 	}
 	all = append(all, layers...)
@@ -233,10 +228,8 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if err := overlay(merged, layer); err != nil {
 			return nil, err
 		}
-		if i > 0 {
-			for _, key := range layer.Keys() {
-				sources[key] = all[i].Source
-			}
+		for _, key := range layer.Keys() {
+			sources[key] = all[i].Source
 		}
 	}
 
@@ -391,6 +384,9 @@ func parseValues(base []byte) (*koanf.Koanf, error) {
 }
 
 func (s *Settings) validate() error {
+	if s.Pipeline.Empty() {
+		return errors.New("no pipeline in the settings; invoke the setup-lgtm skill to write one")
+	}
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 

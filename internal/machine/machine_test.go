@@ -427,6 +427,44 @@ func TestGroupsShareTheNamesOfTheirWaysOut(t *testing.T) {
 	assert.Equal(t, "dropped", next)
 }
 
+func TestEmptyReportsAnOmittedNullOrEmptyPipeline(t *testing.T) {
+	decode := func(t *testing.T, doc string) machine.Machine {
+		t.Helper()
+		var raw any
+		require.NoError(t, yaml.Unmarshal([]byte(doc), &raw))
+		var wrap struct {
+			Pipeline machine.Machine `json:"pipeline"`
+		}
+		dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+			Result: &wrap, TagName: "json", ErrorUnused: true, DecodeHook: machine.TransitionForms,
+		})
+		require.NoError(t, err)
+		require.NoError(t, dec.Decode(raw))
+		return wrap.Pipeline
+	}
+
+	assert.True(t, (&machine.Machine{}).Empty())
+	for name, doc := range map[string]string{
+		"omitted": "{}",
+		"null":    "pipeline: null",
+		"empty":   "pipeline: {}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := decode(t, doc)
+			assert.True(t, m.Empty())
+		})
+	}
+
+	onlyInitial := decode(t, "pipeline: {initial: work}")
+	assert.False(t, onlyInitial.Empty())
+	assert.Equal(t, []string{"pipeline.states is empty"}, onlyInitial.Validate(anyRole))
+
+	onlyStates := decode(t, "pipeline: {states: {done: {type: final}}}")
+	assert.False(t, onlyStates.Empty())
+
+	assert.False(t, parse(t, loops).Empty())
+}
+
 func problemsAbout(problems []string, words ...string) []string {
 	var out []string
 	for _, p := range problems {

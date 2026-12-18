@@ -33,8 +33,6 @@ When the code does not do what a text has to say, stop and report `CANNOT` with 
 
 ## Answer
 
-When seated as a step role, write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command. When acting as a helper, reply directly to the role you help.
-
 ```markdown
 Wrote: <file — what it tells, and to whom>
 Verified: <the commands from the texts that you ran, and the checks>

@@ -18,7 +18,7 @@ Pick the strictest matching outcome from the brief's `Outcomes` list: the owner-
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome using the brief's `lgtm task report` command. Write one numbered entry per finding, keeping QA's number (and the answer file name when the round has more than one QA answer):
+Write one numbered entry per finding, keeping QA's number (and the answer file name when the round has more than one QA answer):
 
 ```markdown
 1. <finding> — DEFECT: <what it breaks: the line of the task or the scenario>; <the cause it shares with others; the behaviour a test must show>

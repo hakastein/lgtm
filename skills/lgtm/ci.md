@@ -10,7 +10,7 @@ You push the task branch, manage its pull request, check for target-branch confl
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command (attaching failing logs with `--attach` when helpful).
+Attach failing logs with `--attach` when helpful.
 
 ```markdown
 PR: <URL or none>

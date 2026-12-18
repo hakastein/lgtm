@@ -32,7 +32,7 @@ You only orchestrate: you run `lgtm` commands, write briefs and `task-file` at t
 
 Every step `lgtm` prints has a `kind`:
 
-- **Agent (`kind: agent`):** Launch every entry in `launches` in parallel.
+- **Agent (`kind: agent`):** Launch every `pending` entry in `launches` that has no `held` field in parallel; skip entries that are already `reported` or `held`.
   - Inject the launch's `soul` file into the agent's system prompt where your harness supports it, and include it in the brief.
   - Write a brief from [brief.md](brief.md) at the launch's `brief` path, carrying its `read`, `say`, `skills`, `attach`, `outcomes` (each with its meaning), and `report` command.
   - Give each launch a fresh agent unless `keep` is true or `continues` is set. When `keep` is true, start the agent in a way your harness can continue with prompt caching, and record `Agent:` in the brief. When `continues` is set, send the new brief path to the agent recorded in that earlier brief and copy its `Agent:` line to the new brief; if that session cannot be continued, start a fresh agent without `Continues:`.
@@ -41,9 +41,9 @@ Every step `lgtm` prints has a `kind`:
   - Multiple models on a slot appear as separate entries in `launches`, each with its own `brief`, `answer`, and `report` command (`--model <model>`). Launch all of them in parallel.
   - When `command` is set, run the command in `worktree` if it exists, otherwise in the repository (`lgtm` already fills `{brief}`). If the command does not call `lgtm task report` itself, write its output to a file and report it using the launch's `report` command.
   - Launch each entry under `helpers` at its own `brief` path (helpers have no `report` command because they reply to their parent role), and tell the parent role in its brief how to reach them.
-  - Once every launch shows `status: reported`, call `lgtm task advance <id>` with **no event**. `lgtm` evaluates the workflow's transition conditions and guards and prints the next step.
+  - When any launch reports `CANNOT`, follow **Reports, relaunches, and `CANNOT`** below instead of advancing (`CANNOT` also has `status: reported` and `task advance` refuses it). Once every launch shows `status: reported` with a non-`CANNOT` outcome, call `lgtm task advance <id>` with **no event**. `lgtm` evaluates the workflow's transition conditions and guards and prints the next step.
 - **Owner (`kind: owner`):** Bring a **Decision** gate to the owner using the printed `read`, `say`, `attach`, and `outcomes` (each with its meaning). When `ran-out` is present, include across-round history so the owner can decide. Advance with `lgtm task advance <id> <event>` (and `--workflow <name>` when `<event>` is `rerouted`). When the owner answers with remarks instead of an outcome name and several paths back exist, propose the matching outcome with its scope and downstream path (`lgtm workflow draw --task <id>`) and wait for confirmation; when their answer already selects the path, state it and advance.
-- **Code steps:** Run automatically inside `lgtm task create` and `lgtm task advance`, which print `workflow-file`, `workflow-digest`, `sdk-version`, and `code-steps` (each command, output, and exit code). On failure, the task stays before the code step: report the failure to the owner or resolve the environment issue, then re-run `lgtm task advance <id>`.
+- **Code steps:** Run automatically inside `lgtm task create` and `lgtm task advance`, which print `workflow-file`, `workflow-digest`, `sdk-version`, and `code-steps` (each command, output, and exit code). On failure, task state stays unchanged (an initial code step leaves the task uncreated; a later code step keeps the task on the preceding step), while external side effects from commands that already ran remain. Report the failure to the owner or resolve the environment issue, then retry the command that failed — `lgtm task create ...` for an initial code step, `lgtm task advance <id> <event>` after an owner step, or `lgtm task advance <id>` after an agent step — noting that retrying re-runs commands from the start of that code step.
 - **Exit (`kind: exit`):** End kept agents for the task.
   - When `reroute` is printed (`step: rerouted`), create a new task on `reroute.workflow` via `lgtm task create` with `--reason` explaining the reroute, and pass `reroute.answers` and `reroute.task-file` in `Material` for the new task's briefs.
   - For every other exit, move the task to the end-of-run report with its exit outcome and any owner reason.
@@ -63,7 +63,7 @@ Every step `lgtm` prints has a `kind`:
 
 ### Worktrees and diffs
 
-- Use the `worktree` path `lgtm` prints when present.
+- Pass the `worktree` path `lgtm` prints in the brief when present; a role runs commands in `Worktree` only when that directory exists, and otherwise in the repository.
 - For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: merge-base of target branch and `HEAD` to `HEAD`; later rounds: previous reviewed commit to `HEAD`, resetting to merge-base if the target branch was merged since).
 - When the target branch moves, let the workflow's git/CI steps detect and route conflicts; do not merge or edit branches yourself.
 
@@ -115,7 +115,7 @@ Every gate message carries everything the owner needs to decide from that messag
   Recommendation: <the option and why>
   ```
 
-- **Acceptance** — for the interview's **Acceptance** tasks: take the newest QA answer from `answers` and its attachments folder, plus a way for the owner to inspect the result directly.
+- **Acceptance** — for the interview's **Acceptance** tasks: take the verification or final-step answers and attachment folders produced by the active workflow from `answers`, plus a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
 Batch ready gates into one message. Once the owner decides at a gate, have a subagent record the decision (task, step, round, outcome, and each finding or scenario decided) in `interview.md` before advancing and launching the next role. While a gate waits on the owner, advance other tasks in the queue.

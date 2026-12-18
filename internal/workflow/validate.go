@@ -242,9 +242,18 @@ func exitLocalName(st StateSpec) string {
 	return strings.TrimPrefix(st.Name, st.Parent+"/")
 }
 
+type locatedError struct {
+	place string
+	msg   string
+}
+
+func (e *locatedError) Error() string {
+	return fmt.Sprintf("%s: %s", e.place, e.msg)
+}
+
 func withPlace(place, msg string) error {
 	if place != "" {
-		return fmt.Errorf("%s: %s", place, msg)
+		return &locatedError{place: place, msg: msg}
 	}
 	return fmt.Errorf("%s", msg)
 }

@@ -13,7 +13,7 @@ The brief's helpers do the parts of the work their role files cover; the result 
 
 ## Merging the target branch
 
-When your assignment is to resolve conflicts with the target branch, or the orchestrator tells you during development that the target branch moved and conflicts (when this launch's assignment is only conflict resolution, this section replaces steps 1–5 above — skip earlier review or triage answers in `Answers`, because tests and development follow):
+When your assignment is to resolve conflicts with the target branch, or the orchestrator tells you during development that the target branch moved and conflicts (when this launch's assignment is only conflict resolution, this section replaces steps 1–5 above — skip earlier review or triage answers in `Attachments`, because tests and development follow):
 
 1. Check whether merging the current target branch still produces a conflict. If it does not, leave the target unmerged and note `Merged: none` and why in your answer — stop here only when this launch's assignment is conflict resolution alone; otherwise continue steps 1–5.
 2. Merge the target branch and resolve every conflict so the intent of both sides holds — this task's design, answers and owner gate decisions in `Material` on one side, and the target's commits on the other.
@@ -23,8 +23,6 @@ When your assignment is to resolve conflicts with the target branch, or the orch
 When the design does not fit the code — including when a fix requires a per-input special case or duplicate validation, or a test contradicts the design or cannot pass without a special case for it — report the design-mismatch outcome from the brief's `Outcomes` list (or `CANNOT` with `--reason` if no such outcome is declared), naming what does not fit at `file:line`. Report `CANNOT` with `--reason` after two failures at the same place.
 
 ## Answer
-
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
 
 ```markdown
 Did: <what changed, by file; or nothing — the tests pass already, and why>

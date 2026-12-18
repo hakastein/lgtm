@@ -13,8 +13,6 @@ Read the task, the design and the code the design touches.
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
-
 ```markdown
 - Excess: <part of the solution> — <why no requirement needs it>
 - Boundary: <weakness> — <what bypasses it or multiplies changes>

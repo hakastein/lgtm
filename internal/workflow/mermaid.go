@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -38,11 +37,12 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 		children[st.Parent] = append(children[st.Parent], name)
 	}
 
-	// Build edges grouped by parent machine box.
-	inside := map[string][]string{}
+	type mermaidEdge struct {
+		line      string
+		unlimited bool
+	}
+	inside := map[string][]mermaidEdge{}
 	var limitedComments []string
-	var unlimitedLinkIndices []int
-	edgeCount := 1 // index 0 is the start arrow
 
 	for _, from := range order {
 		st := g.States[from]
@@ -64,24 +64,20 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 			toSt := g.States[t.To]
 			back := toSt.Kind != KindExit && rank[t.To] <= rank[from]
 
-			isUnlimitedEdge := t.LimitMax == 0 && unlimitedNodes[from] && isTargetInUnlimited(g, from, t.To, unlimitedEdgeSet)
+			isUnlimited := isUnlimitedEdge(g, from, t, unlimitedEdgeSet)
 
 			var line string
 			switch {
-			case (t.LimitMax > 0 || isUnlimitedEdge) && back:
+			case (t.LimitMax > 0 || isUnlimited) && back:
 				line = fmt.Sprintf("%s <-.-|%q| %s", toID, label, fromID)
-			case t.LimitMax > 0 || isUnlimitedEdge:
+			case t.LimitMax > 0 || isUnlimited:
 				line = fmt.Sprintf("%s -.->|%q| %s", fromID, label, toID)
 			case back:
 				line = fmt.Sprintf("%s <---|%q| %s", toID, label, fromID)
 			default:
 				line = fmt.Sprintf("%s -->|%q| %s", fromID, label, toID)
 			}
-			inside[box] = append(inside[box], line)
-			if isUnlimitedEdge {
-				unlimitedLinkIndices = append(unlimitedLinkIndices, edgeCount)
-			}
-			edgeCount++
+			inside[box] = append(inside[box], mermaidEdge{line: line, unlimited: isUnlimited})
 		}
 	}
 
@@ -91,16 +87,18 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 	startTarget := g.TopInitial
 	if startTarget == "" || id[startTarget] == "" {
 		startTarget = g.StartState
-		// Walk up to top-level parent if any.
 		for st := g.States[startTarget]; st.Parent != ""; st = g.States[st.Parent] {
 			startTarget = st.Parent
 		}
 	}
+	edgeCount := 0
 	if id[startTarget] != "" {
 		fmt.Fprintf(&b, "  start(( )) ==> %s\n", id[startTarget])
+		edgeCount = 1
 	}
 
 	var owners, codes, finals []string
+	var unlimitedLinkIndices []int
 	var draw func(box, indent string)
 	draw = func(box, indent string) {
 		for _, name := range children[box] {
@@ -135,8 +133,12 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 				fmt.Fprintf(&b, "%s%s[\"%s<br/><small>%s</small>\"]\n", indent, id[name], name, strings.Join(agents, ", "))
 			}
 		}
-		for _, line := range inside[box] {
-			fmt.Fprintf(&b, "%s%s\n", indent, line)
+		for _, e := range inside[box] {
+			fmt.Fprintf(&b, "%s%s\n", indent, e.line)
+			if e.unlimited {
+				unlimitedLinkIndices = append(unlimitedLinkIndices, edgeCount)
+			}
+			edgeCount++
 		}
 	}
 	draw("", "  ")
@@ -191,19 +193,103 @@ func transitionLabel(t TransitionSpec) string {
 	return "cond"
 }
 
-func isTargetInUnlimited(g *Graph, from, to string, unlimitedEdgeSet map[string]bool) bool {
-	if unlimitedEdgeSet[from+"\x00"+to] {
-		return true
+func isUnlimitedEdge(g *Graph, from string, t TransitionSpec, unlimitedEdgeSet map[string]bool) bool {
+	if t.LimitMax > 0 || len(unlimitedEdgeSet) == 0 {
+		return false
 	}
-	// Resolve machine entry target.
-	cur := to
-	for st, ok := g.States[cur]; ok && st.Kind == KindMachine; st, ok = g.States[cur] {
-		cur = st.Initial
+	srcSt, ok := g.States[from]
+	if !ok {
+		return false
 	}
-	if unlimitedEdgeSet[from+"\x00"+cur] {
-		return true
+	var srcLeaves []string
+	switch srcSt.Kind {
+	case KindAgent, KindCode:
+		srcLeaves = []string{from}
+	case KindMachine:
+		srcLeaves = sourceLeavesForExit(g, from+"/"+t.Outcome)
+	default:
+		return false
 	}
-	return slices.ContainsFunc(g.leafTargets(from, true), func(t string) bool {
-		return t == cur && unlimitedEdgeSet[from+"\x00"+t]
-	})
+	dstLeaves := targetLeavesForEdge(g, t.To)
+	for _, u := range srcLeaves {
+		for _, v := range dstLeaves {
+			if unlimitedEdgeSet[u+"\x00"+v] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sourceLeavesForExit(g *Graph, exitKey string) []string {
+	var out []string
+	seenLeaf := map[string]bool{}
+	seenExit := map[string]bool{exitKey: true}
+	queue := []string{exitKey}
+	for len(queue) > 0 {
+		target := queue[0]
+		queue = queue[1:]
+		for from, list := range g.Transitions {
+			src, ok := g.States[from]
+			if !ok {
+				continue
+			}
+			for _, tr := range list {
+				if tr.LimitMax > 0 || tr.To != target {
+					continue
+				}
+				switch src.Kind {
+				case KindAgent, KindCode:
+					if !seenLeaf[from] {
+						seenLeaf[from] = true
+						out = append(out, from)
+					}
+				case KindMachine:
+					nestedExit := from + "/" + tr.Outcome
+					if !seenExit[nestedExit] {
+						seenExit[nestedExit] = true
+						queue = append(queue, nestedExit)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func targetLeavesForEdge(g *Graph, to string) []string {
+	var out []string
+	seen := map[string]bool{}
+	var follow func(target string, depth int)
+	follow = func(target string, depth int) {
+		if depth > 64 {
+			return
+		}
+		st, ok := g.States[target]
+		if !ok {
+			return
+		}
+		switch st.Kind {
+		case KindMachine:
+			follow(st.Initial, depth+1)
+		case KindExit:
+			if st.Parent == "" {
+				return
+			}
+			local := exitLocalName(st)
+			for _, pt := range g.Transitions[st.Parent] {
+				if pt.Outcome != local || pt.LimitMax > 0 {
+					continue
+				}
+				follow(pt.To, depth+1)
+			}
+		case KindAgent, KindCode:
+			if !seen[target] {
+				seen[target] = true
+				out = append(out, target)
+			}
+		}
+	}
+	follow(to, 0)
+	return out
 }

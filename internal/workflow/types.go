@@ -98,7 +98,6 @@ type Graph struct {
 	HasWorktree bool                        `json:"hasWorktree,omitempty" yaml:"has-worktree,omitempty"`
 }
 
-// State returns the StateSpec for name.
 func (g *Graph) State(name string) (StateSpec, bool) {
 	if g == nil {
 		return StateSpec{}, false
@@ -129,6 +128,7 @@ func (g *Graph) InMachine(step, machine string) bool {
 type Snapshot struct {
 	Name        string
 	EntryFile   string
+	EntryKey    string
 	Description string
 	SDKVersion  int
 	Digest      string
@@ -136,7 +136,6 @@ type Snapshot struct {
 	Graph       Graph
 }
 
-// Discovered is a workflow found on disk by Discover.
 type Discovered struct {
 	Name        string `yaml:"name"`
 	Source      string `yaml:"source"`
@@ -153,18 +152,20 @@ type BriefItem struct {
 
 // Brief is the evaluated instruction block for an assignment, owner step, or helper.
 type Brief struct {
-	Kind            string      `json:"kind" yaml:"kind"`
-	Slot            string      `json:"slot,omitempty" yaml:"slot,omitempty"`
-	Role            string      `json:"role,omitempty" yaml:"role,omitempty"`
-	Soul            string      `json:"soul,omitempty" yaml:"soul,omitempty"`
-	Command         string      `json:"command,omitempty" yaml:"command,omitempty"`
-	Keep            bool        `json:"keep,omitempty" yaml:"keep,omitempty"`
-	ContinueRole    string      `json:"continueRole,omitempty" yaml:"continue-role,omitempty"`
-	ContinueInGroup bool        `json:"continueInGroup,omitempty" yaml:"continue-in-group,omitempty"`
-	ContinuesPath   string      `json:"continuesPath,omitempty" yaml:"continues-path,omitempty"`
-	Interactive     bool        `json:"interactive,omitempty" yaml:"interactive,omitempty"`
-	Items           []BriefItem `json:"items,omitempty" yaml:"items,omitempty"`
-	Helpers         []Brief     `json:"helpers,omitempty" yaml:"helpers,omitempty"`
+	Kind            string        `json:"kind" yaml:"kind"`
+	Slot            string        `json:"slot,omitempty" yaml:"slot,omitempty"`
+	Role            string        `json:"role,omitempty" yaml:"role,omitempty"`
+	Soul            string        `json:"soul,omitempty" yaml:"soul,omitempty"`
+	Command         string        `json:"command,omitempty" yaml:"command,omitempty"`
+	Keep            bool          `json:"keep,omitempty" yaml:"keep,omitempty"`
+	ContinueRole    string        `json:"continueRole,omitempty" yaml:"continue-role,omitempty"`
+	ContinueInGroup bool          `json:"continueInGroup,omitempty" yaml:"continue-in-group,omitempty"`
+	ContinuesPath   string        `json:"continuesPath,omitempty" yaml:"continues-path,omitempty"`
+	Interactive     bool          `json:"interactive,omitempty" yaml:"interactive,omitempty"`
+	DynamicSkipped  bool          `json:"dynamicSkipped,omitempty" yaml:"-"`
+	Outcomes        []OutcomeSpec `json:"outcomes,omitempty" yaml:"outcomes,omitempty"`
+	Items           []BriefItem   `json:"items,omitempty" yaml:"items,omitempty"`
+	Helpers         []Brief       `json:"helpers,omitempty" yaml:"helpers,omitempty"`
 }
 
 // Edge is one concrete transition taken during Evaluate.
@@ -246,7 +247,6 @@ type CommandLog struct {
 	ExitCode int      `json:"exitCode" yaml:"exit-code"`
 }
 
-// CodeResult is the result of executing a State.code step.
 type CodeResult struct {
 	Outcome  string            `json:"outcome"`
 	Reroute  string            `json:"reroute,omitempty"`

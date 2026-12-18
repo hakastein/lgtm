@@ -16,13 +16,17 @@ start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks �
 
 ## 1. Start
 
-Run `lgtm config` and `lgtm workflow list`:
+Run `lgtm config` and `lgtm workflow list`, and check which settings files and workflow files exist on disk at the paths in [SETTINGS.md](SETTINGS.md):
 
-- `lgtm config` refuses with `no settings`: this is the first setup.
-- `lgtm config` prints the settings: `sources` names the files found, and `lgtm workflow list` names the discovered workflows and their sources (`repo` or `personal`).
+- `lgtm config` refuses with `no settings` when none of the three YAML settings files exists; workflow discovery runs independently, so still check `lgtm workflow list` and the files on disk.
+- `lgtm config` prints merged settings and `sources`; `sources` lists only layers that hold winning keys (an overridden file does not appear there), so check the settings files on disk directly as well.
 - `lgtm config` or `lgtm workflow list` refuses with a problem: read the existing files of [SETTINGS.md](SETTINGS.md) to see what is there, and keep the refusal.
 
-Only personal files exist: this is a new repository, with the personal files as its starting point. Repository files exist (`lgtm.yaml`, `lgtm.local.yaml`, or `lgtm/workflows/*.js`): this is a change, the files found are its starting point, and any refusal from `lgtm config` or `lgtm workflow list` is what the change fixes first.
+Classify the setup from the files found on disk:
+
+- **First setup:** neither personal nor repository settings or workflow files exist.
+- **New repository:** only personal settings or workflow files exist, and no repository files exist (`lgtm.yaml`, `lgtm.local.yaml`, or `lgtm/workflows/*.js`), with the personal files as the starting point.
+- **Change:** any repository file exists (`lgtm.yaml`, `lgtm.local.yaml`, or `lgtm/workflows/*.js`), even when `lgtm config` reports `no settings`; the files found are the starting point, and any refusal from `lgtm config` or `lgtm workflow list` is what the change fixes first.
 
 ## 2. Announce
 
@@ -71,7 +75,7 @@ The message holds what the owner decides or did not know; a downside goes in whe
 Write the JavaScript workflows and YAML settings to the locations in [SETTINGS.md](SETTINGS.md):
 
 - **Workflows:** copy `workflows/lgtm.d.ts` and write the accepted workflow modules (such as `roles.js` and `task.js`) into `<repo>/lgtm/workflows/` (committed in git for team workflows) or `<configDir>/lgtm/workflows/` (for personal workflows shared across repositories). Repository workflows win on a name clash.
-- **Repository YAML (`<repo>/lgtm.yaml`, in git):** portable repository settings such as `prices` and `soul` (when using a repository or `lgtm` skill soul). Never write `allowed-programs` here; `lgtm` refuses it in `<repo>/lgtm.yaml`.
+- **Repository YAML (`<repo>/lgtm.yaml`, in git):** portable repository settings such as `prices` and `soul` (when using a repository or `lgtm` skill soul). Never write `allowed-programs` here; `lgtm` refuses it in `<repo>/lgtm.yaml` and in a git-tracked `<repo>/lgtm.local.yaml`.
 - **Personal (`<configDir>/lgtm/lgtm.yaml`) or local (`<repo>/lgtm.local.yaml`, out of git) YAML:** machine- and owner-specific settings — `skill-dirs` (including the directory holding LGTM's own skills), `models`, `harnesses`, `soul` (for a personal soul), `hooks`, `limits`, and `allowed-programs`.
 
 Outside a git repository, `<repo>` is the run directory of [SETTINGS.md](SETTINGS.md). Create any new role, step, skill, or soul files the owner accepted in step 4.

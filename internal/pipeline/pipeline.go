@@ -253,9 +253,9 @@ func (t *Task) Answers(step string) []string {
 	return out
 }
 
-// LastBrief finds the newest kept (Keep == true), non-superseded, reported brief path for role and model.
-// When inGroup is true, it stops upon encountering any visit outside the current step's parent group or any edge
-// that leaves or self-transitions that group.
+// LastBrief finds the newest kept (Keep == true), non-superseded, reported brief path for role and model
+// (when model is empty, matches any model). When inGroup is true, it stops upon encountering any visit outside
+// the current step's parent group or any edge that leaves or self-transitions that group.
 func (t *Task) LastBrief(role, model string, inGroup bool, g *workflow.Graph) string {
 	group := ""
 	if g != nil {
@@ -298,7 +298,7 @@ func (t *Task) LastBrief(role, model string, inGroup bool, g *workflow.Graph) st
 			if r.Role != "" && r.Role != role {
 				continue
 			}
-			if r.Model != model {
+			if model != "" && r.Model != model {
 				continue
 			}
 			if best == nil || r.Seq > best.Seq {

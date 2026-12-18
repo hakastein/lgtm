@@ -249,11 +249,16 @@ func Build(ctx context.Context, fsys fs.FS, entry string) (*Snapshot, error) {
 		return nil, err
 	}
 	if err := out.Graph.ValidateGraph(); err != nil {
+		var loc *locatedError
+		if errors.As(err, &loc) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%s: %w", cleanEntry, err)
 	}
 	return &Snapshot{
 		Name:        strings.TrimSuffix(path.Base(cleanEntry), ".js"),
 		EntryFile:   cleanEntry,
+		EntryKey:    cleanEntry,
 		Description: out.Description,
 		SDKVersion:  SDKVersion,
 		Digest:      computeDigest(recorded),
@@ -396,9 +401,13 @@ func Discover(configDir, repoDir string) ([]Discovered, error) {
 func (s *Snapshot) moduleFS() (fs.FS, string) {
 	m := make(fstest.MapFS, len(s.Modules))
 	for k, v := range s.Modules {
-		m[path.Clean(k)] = &fstest.MapFile{Data: []byte(v)}
+		m[path.Clean(strings.ReplaceAll(k, `\`, "/"))] = &fstest.MapFile{Data: []byte(v)}
 	}
-	entry := path.Clean(s.EntryFile)
+	raw := s.EntryKey
+	if raw == "" {
+		raw = s.EntryFile
+	}
+	entry := path.Clean(strings.ReplaceAll(raw, `\`, "/"))
 	if _, ok := m[entry]; !ok {
 		if base := path.Base(entry); m[base] != nil {
 			entry = base

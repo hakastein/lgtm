@@ -20,7 +20,7 @@ Outcomes (pick exactly one when reporting; `CANNOT` with `--reason` is always al
 - ...
 
 Do the whole assignment yourself or through your helpers.
-Report: write your answer to a markdown file and run `<the launch's report>` with your chosen outcome and `--file <path>` (add `--attach <file>` for evidence files, `--reason <text>` for `CANNOT`, or `--workflow <name>` for `rerouted`). Run it in `Worktree` when present, otherwise in the repository. Reply in chat with your reported outcome and answer path only.
+Report: write your answer to a markdown file and run `<the launch's report>` with your chosen outcome and `--file <path>` (add `--attach <file>` for evidence files, `--reason <text>` for `CANNOT`, or `--workflow <name>` for `rerouted`). Run it in `Worktree` when present and the directory exists, otherwise in the repository. Reply in chat with your reported outcome and answer path only.
 Report (for helpers, which have no `report` command): reply directly to the parent role with the answer shape its role file specifies, or `CANNOT: <reason>` when blocked.
 
 Agent: <for a launch with `keep: true` or a continued agent, added after starting or continuing it: how the orchestrator reaches this agent again>

@@ -1,7 +1,5 @@
 # Security
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
-
 ## Assessment — before code
 
 Read the task, the design and the code the change touches. Find what the change opens up: input from outside, checks of identity and permissions, secrets, data leaving the system, irreversible actions, new dependencies.

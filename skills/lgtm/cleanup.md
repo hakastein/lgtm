@@ -8,8 +8,6 @@ You clean up the task's working tree and branch after the task reaches its outco
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
-
 ```markdown
 Worktree: <removed path | switched checkout to <target> | untouched and why>
 Branches: <deleted local/remote refs | kept refs and why>

@@ -20,7 +20,7 @@ Check for a conflict with the target branch before waiting on or re-running chec
 
 When several remarks, failures or conflicts occur together, choose the outcome from the brief's `Outcomes` list by the first rule that holds:
 
-- design change — at least one remark changes what the approved design says;
+- design change (at `landing`, where a redesign outcome is declared) — at least one remark changes what the approved design says;
 - conflict — the branch conflicts with the target branch;
 - minor fix — all items satisfy **Minor**;
 - full fix — everything else.
@@ -34,6 +34,6 @@ This section replaces everything in your role file above `## Answer`; keep the a
 1. Read only the remark or the failure the brief quotes, the lines it names and what refers to them; skip the task, its comments and the design.
 2. Change only what that requires, by yourself, without helpers.
 3. Run the brief's checks and commit by the repository's convention; leave pushing to CI.
-4. Report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
+4. Pick the matching outcome from the brief's `Outcomes` list and follow the brief's `Report` instructions.
 
 When a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it) and the brief quotes no owner override for it, undo your uncommitted changes and report the full-fix outcome from the brief's `Outcomes` list (or `CANNOT` with `--reason` if none is declared), naming which condition failed.

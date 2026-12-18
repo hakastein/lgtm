@@ -131,6 +131,12 @@ type taggedLayer struct {
 // case-sensitive keys before anything is merged; if any layer fails, Load returns every layer's problems grouped by
 // source and merges nothing. allowed-programs is accepted only in personal and local files.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
+	return LoadWithLocalTrust(configDir, repo, true, layers...)
+}
+
+// LoadWithLocalTrust behaves like Load, except when trustLocal is false the local file (lgtm.local.yaml)
+// is not trusted to set allowed-programs (e.g. when tracked by git).
+func LoadWithLocalTrust(configDir, repo string, trustLocal bool, layers ...Layer) (*Settings, error) {
 	paths := Paths(configDir, repo)
 	var all []taggedLayer
 	for i, path := range paths {
@@ -141,8 +147,8 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Personal (index 0) and local (index 2) files are trusted for allowed-programs; repo (index 1) is not.
-		all = append(all, taggedLayer{Layer: Layer{Source: path, Doc: doc}, allowPrograms: i == 0 || i == 2})
+		allow := i == 0 || (i == 2 && trustLocal)
+		all = append(all, taggedLayer{Layer: Layer{Source: path, Doc: doc}, allowPrograms: allow})
 	}
 	if len(all) == 0 {
 		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(paths, ", "))

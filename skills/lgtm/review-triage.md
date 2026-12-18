@@ -12,8 +12,6 @@ Classify the root cause to pick the matching outcome from the brief's `Outcomes`
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
-
 ```markdown
 <single root cause and design departure for a production fix, the tests to fix and behaviour to cover for a test fix, or the redesign case for the owner>
 ```

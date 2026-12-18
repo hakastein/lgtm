@@ -8,6 +8,8 @@ ALTER TABLE tasks ADD COLUMN start_state TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN sdk_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN reroute_workflow TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN has_worktree INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN entry_key TEXT NOT NULL DEFAULT '';
 
 ALTER TABLE visits ADD COLUMN worktree TEXT NOT NULL DEFAULT '';
 
@@ -68,6 +70,26 @@ CREATE TABLE task_transitions (
   has_predicate INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (run, task, from_state, idx),
   FOREIGN KEY (run, task, from_state) REFERENCES task_states(run, task, name) ON DELETE CASCADE
+);
+
+CREATE TABLE task_checks (
+  run     INTEGER NOT NULL,
+  task    TEXT NOT NULL,
+  seq     INTEGER NOT NULL,
+  name    TEXT NOT NULL,
+  program TEXT NOT NULL,
+  PRIMARY KEY (run, task, seq),
+  FOREIGN KEY (run, task) REFERENCES tasks(run, id) ON DELETE CASCADE
+);
+
+CREATE TABLE task_check_args (
+  run       INTEGER NOT NULL,
+  task      TEXT NOT NULL,
+  check_seq INTEGER NOT NULL,
+  arg_seq   INTEGER NOT NULL,
+  arg       TEXT NOT NULL,
+  PRIMARY KEY (run, task, check_seq, arg_seq),
+  FOREIGN KEY (run, task, check_seq) REFERENCES task_checks(run, task, seq) ON DELETE CASCADE
 );
 
 CREATE TABLE task_data (

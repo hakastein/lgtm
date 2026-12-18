@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -164,6 +165,9 @@ func taskCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if _, exists := w.state.Tasks[id]; exists {
+				return fmt.Errorf("task %s exists", id)
+			}
 			configDir, err := os.UserConfigDir()
 			if err != nil {
 				return err
@@ -215,13 +219,22 @@ func taskCreateCmd() *cobra.Command {
 			}
 			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
+				if len(codeLogs) > 0 {
+					printCodeFailure(cmd, task, codeLogs, err)
+				}
 				return err
 			}
 			view, err := buildTaskView(id, w.main, task, snap, w.settings, readings, codeLogs)
 			if err != nil {
+				if len(codeLogs) > 0 {
+					printCodeFailure(cmd, task, codeLogs, err)
+				}
 				return err
 			}
 			if err := w.apply("task create", id, func(tx *store.Tx) error { return tx.CreateTask(id, task, snap, doc) }); err != nil {
+				if len(codeLogs) > 0 {
+					printCodeFailure(cmd, task, codeLogs, err)
+				}
 				return err
 			}
 			return encodeYAML(cmd.OutOrStdout(), view)
@@ -426,78 +439,13 @@ func taskReportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			effectiveModel, nameModel, err := validateModelArg(liveModels, model)
+			effectiveModel, _, err := validateModelArg(liveModels, model)
 			if err != nil {
 				return fmt.Errorf("slot %s: %w", slot, err)
 			}
 
-			matched := pipeline.MatchLaunchReports(v.Reports, slot, liveModels)
-			var lane *pipeline.MatchedLaunch
-			for i := range matched {
-				if matched[i].Model == effectiveModel {
-					lane = &matched[i]
-					break
-				}
-			}
-			if lane == nil && len(matched) == 1 {
-				lane = &matched[0]
-			}
-			if lane != nil && lane.Report != nil && lane.Report.Outcome != "" {
-				return fmt.Errorf("slot %q already reported %q; run lgtm task relaunch %s %s first", slot, lane.Report.Outcome, id, slot)
-			}
-
 			root := rundir.Root(w.main)
 			now := time.Now()
-			var answerPath string
-			var attempt int
-
-			if lane != nil && lane.Report != nil && lane.Report.Outcome == "" {
-				// Update the matched open row (persisted at task relaunch), writing to its exact stored AnswerPath.
-				attempt = lane.Report.Attempt
-				if lane.Report.AnswerPath != "" {
-					answerPath, err = writeExactAnswer(lane.Report.AnswerPath, body, attach)
-				} else {
-					answerPath, err = rundir.Write(root, id, v.Step, v.Round, attempt, slot, nameModel, body, attach)
-				}
-				if err != nil {
-					return err
-				}
-				for i := range v.Reports {
-					if v.Reports[i].Slot == slot && v.Reports[i].Seq == lane.Report.Seq {
-						v.Reports[i].AnswerPath = answerPath
-						v.Reports[i].Outcome = outcome
-						v.Reports[i].Reason = reason
-						v.Reports[i].RerouteWorkflow = wfName
-						v.Reports[i].ReportedAt = now
-						break
-					}
-				}
-			} else {
-				attempt = 1
-				nextSeq := maxReportSeq(v.Reports, slot) + 1
-				briefPath, err := rundir.Brief(root, id, v.Step, v.Round, attempt, slot, nameModel)
-				if err != nil {
-					return err
-				}
-				answerPath, err = rundir.Write(root, id, v.Step, v.Round, attempt, slot, nameModel, body, attach)
-				if err != nil {
-					return err
-				}
-				v.Reports = append(v.Reports, pipeline.LaunchReport{
-					Seq:             nextSeq,
-					Slot:            slot,
-					Attempt:         attempt,
-					Role:            assign.Role,
-					Model:           effectiveModel,
-					BriefPath:       briefPath,
-					AnswerPath:      answerPath,
-					Outcome:         outcome,
-					Reason:          reason,
-					RerouteWorkflow: wfName,
-					ReportedAt:      now,
-				})
-			}
-
 			driver, session := usage.Caller()
 			call := store.Call{
 				Time:    now,
@@ -507,7 +455,68 @@ func taskReportCmd() *cobra.Command {
 				Session: session,
 				Actor:   store.ActorAgent,
 			}
-			if err := w.database.Change(w.id, call, func(tx *store.Tx) error { return tx.SaveTask(id, w.task) }); err != nil {
+
+			var answerPath string
+			var attempt int
+			if err := w.database.Change(w.id, call, func(tx *store.Tx) error {
+				visitSeq, fresh, err := tx.CurrentVisit(id)
+				if err != nil {
+					return err
+				}
+				if fresh == nil || fresh.Step != v.Step || fresh.Round != v.Round {
+					return fmt.Errorf("task %s is no longer at step %q round %d", id, v.Step, v.Round)
+				}
+				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, findAssignmentBrief(fresh.Briefs, slot), w.settings)
+				if err != nil {
+					return err
+				}
+				lane, err := selectSlotLane(lanes, effectiveModel)
+				if err != nil {
+					return fmt.Errorf("slot %s: %w", slot, err)
+				}
+				if lane.Report != nil && lane.Report.Outcome != "" {
+					return fmt.Errorf("slot %q already reported %q; run lgtm task relaunch %s %s first", slot, lane.Report.Outcome, id, slot)
+				}
+
+				attempt = lane.Attempt
+				if lane.Report != nil && lane.Report.Outcome == "" {
+					if lane.Report.AnswerPath != "" {
+						answerPath, err = rundir.WriteAt(root, lane.Report.AnswerPath, body, attach)
+					} else {
+						answerPath, err = rundir.Write(root, id, fresh.Step, fresh.Round, attempt, slot, lane.NameModel, body, attach)
+					}
+					if err != nil {
+						return err
+					}
+					updated := *lane.Report
+					updated.Model = effectiveModel
+					updated.AnswerPath = answerPath
+					updated.Outcome = outcome
+					updated.Reason = reason
+					updated.RerouteWorkflow = wfName
+					updated.ReportedAt = now
+					return tx.UpsertLaunchReport(id, visitSeq, updated)
+				}
+
+				nextSeq := maxReportSeq(fresh.Reports, slot) + 1
+				answerPath, err = rundir.Write(root, id, fresh.Step, fresh.Round, attempt, slot, lane.NameModel, body, attach)
+				if err != nil {
+					return err
+				}
+				return tx.UpsertLaunchReport(id, visitSeq, pipeline.LaunchReport{
+					Seq:             nextSeq,
+					Slot:            slot,
+					Attempt:         attempt,
+					Role:            assign.Role,
+					Model:           effectiveModel,
+					BriefPath:       lane.BriefPath,
+					AnswerPath:      answerPath,
+					Outcome:         outcome,
+					Reason:          reason,
+					RerouteWorkflow: wfName,
+					ReportedAt:      now,
+				})
+			}); err != nil {
 				return err
 			}
 			return encodeYAML(cmd.OutOrStdout(), map[string]any{
@@ -584,55 +593,82 @@ func taskRelaunchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			effectiveModel, nameModel, err := validateModelArg(liveModels, model)
+			effectiveModel, _, err := validateModelArg(liveModels, model)
 			if err != nil {
 				return fmt.Errorf("slot %s: %w", slot, err)
 			}
 
-			matched := pipeline.MatchLaunchReports(v.Reports, slot, liveModels)
-			for _, m := range matched {
-				if m.Model != effectiveModel || m.Report == nil {
-					continue
+			root := rundir.Root(w.main)
+			var freshVisit *pipeline.Visit
+			if err := w.apply("task relaunch", id, func(tx *store.Tx) error {
+				visitSeq, fresh, err := tx.CurrentVisit(id)
+				if err != nil {
+					return err
 				}
-				for i := range v.Reports {
-					if v.Reports[i].Slot == slot && v.Reports[i].Seq == m.Report.Seq {
-						v.Reports[i].Superseded = true
+				if fresh == nil || fresh.Step != v.Step || fresh.Round != v.Round {
+					return fmt.Errorf("task %s is no longer at step %q round %d", id, v.Step, v.Round)
+				}
+				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, findAssignmentBrief(fresh.Briefs, slot), w.settings)
+				if err != nil {
+					return err
+				}
+				lane, err := selectSlotLane(lanes, effectiveModel)
+				if err != nil {
+					return fmt.Errorf("slot %s: %w", slot, err)
+				}
+				supersededAttempt := 0
+				if lane.Report != nil {
+					supersededAttempt = lane.Report.Attempt
+					sup := *lane.Report
+					sup.Superseded = true
+					if err := tx.UpsertLaunchReport(id, visitSeq, sup); err != nil {
+						return err
+					}
+					for i := range fresh.Reports {
+						if fresh.Reports[i].Slot == slot && fresh.Reports[i].Seq == sup.Seq {
+							fresh.Reports[i].Superseded = true
+						}
 					}
 				}
-			}
-
-			nextSeq := maxReportSeq(v.Reports, slot) + 1
-			nextAttempt := nextAttemptForLane(v.Reports, slot, nameModel)
-			root := rundir.Root(w.main)
-			briefPath, err := rundir.Brief(root, id, v.Step, v.Round, nextAttempt, slot, nameModel)
-			if err != nil {
+				nextSeq := maxReportSeq(fresh.Reports, slot) + 1
+				nextAttempt := nextAttemptForRelaunch(fresh.Reports, slot, lane.NameModel, supersededAttempt)
+				briefPath, err := rundir.Brief(root, id, fresh.Step, fresh.Round, nextAttempt, slot, lane.NameModel)
+				if err != nil {
+					return err
+				}
+				answerPath, err := rundir.Answer(root, id, fresh.Step, fresh.Round, nextAttempt, slot, lane.NameModel)
+				if err != nil {
+					return err
+				}
+				newRow := pipeline.LaunchReport{
+					Seq:        nextSeq,
+					Slot:       slot,
+					Attempt:    nextAttempt,
+					Role:       assign.Role,
+					Model:      effectiveModel,
+					BriefPath:  briefPath,
+					AnswerPath: answerPath,
+					Outcome:    "",
+					Superseded: false,
+				}
+				if err := tx.UpsertLaunchReport(id, visitSeq, newRow); err != nil {
+					return err
+				}
+				fresh.Reports = append(fresh.Reports, newRow)
+				freshVisit = fresh
+				return nil
+			}); err != nil {
 				return err
 			}
-			answerPath, err := rundir.Answer(root, id, v.Step, v.Round, nextAttempt, slot, nameModel)
-			if err != nil {
-				return err
+			if freshVisit != nil && len(w.task.Visits) > 0 {
+				w.task.Visits[len(w.task.Visits)-1] = *freshVisit
 			}
-			v.Reports = append(v.Reports, pipeline.LaunchReport{
-				Seq:        nextSeq,
-				Slot:       slot,
-				Attempt:    nextAttempt,
-				Role:       assign.Role,
-				Model:      effectiveModel,
-				BriefPath:  briefPath,
-				AnswerPath: answerPath,
-				Outcome:    "",
-				Superseded: false,
-			})
-
 			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
 				return err
 			}
 			launches, err := resolveStepLaunches(id, w.main, w.task, snap, w.settings, readings)
 			if err != nil {
-				return err
-			}
-			if err := w.apply("task relaunch", id, func(tx *store.Tx) error { return tx.SaveTask(id, w.task) }); err != nil {
 				return err
 			}
 			for _, l := range launches {
@@ -706,38 +742,36 @@ func taskAdvanceCmd() *cobra.Command {
 				matchedSeqs := map[string]map[int]bool{}
 				rerouteTarget := ""
 				for _, a := range st.Assignments {
-					isCommand := briefIsCommand(v.Briefs, a.Slot)
-					liveModels, err := liveModelsForSlot(w.task.Workflow, v.Step, a.Slot, a.Role, isCommand, w.settings)
+					lanes, _, err := resolveSlotLanes(id, w.main, w.task, v, a, findAssignmentBrief(v.Briefs, a.Slot), w.settings)
 					if err != nil {
 						return err
 					}
-					matched := pipeline.MatchLaunchReports(v.Reports, a.Slot, liveModels)
 					matchedSeqs[a.Slot] = map[int]bool{}
-					for _, m := range matched {
-						if m.Report == nil || m.Report.Outcome == "" {
+					for _, lane := range lanes {
+						if lane.Report == nil || lane.Report.Outcome == "" {
 							label := a.Slot
-							if m.Model != "" {
-								label += " (" + m.Model + ")"
+							if lane.Model != "" {
+								label += " (" + lane.Model + ")"
 							}
 							return fmt.Errorf("cannot advance task %s: %s at step %q has not reported yet", id, label, v.Step)
 						}
-						if m.Report.Outcome == "CANNOT" {
-							return fmt.Errorf("cannot advance task %s: %s reported CANNOT: %s", id, a.Slot, m.Report.Reason)
+						if lane.Report.Outcome == "CANNOT" {
+							return fmt.Errorf("cannot advance task %s: %s reported CANNOT: %s", id, a.Slot, lane.Report.Reason)
 						}
-						matchedSeqs[a.Slot][m.Report.Seq] = true
-						if m.Report.RerouteWorkflow != "" {
-							if rerouteTarget != "" && rerouteTarget != m.Report.RerouteWorkflow {
-								return fmt.Errorf("cannot advance task %s: conflicting reroute targets %q and %q", id, rerouteTarget, m.Report.RerouteWorkflow)
+						matchedSeqs[a.Slot][lane.Report.Seq] = true
+						if lane.Report.RerouteWorkflow != "" {
+							if rerouteTarget != "" && rerouteTarget != lane.Report.RerouteWorkflow {
+								return fmt.Errorf("cannot advance task %s: conflicting reroute targets %q and %q", id, rerouteTarget, lane.Report.RerouteWorkflow)
 							}
-							rerouteTarget = m.Report.RerouteWorkflow
+							rerouteTarget = lane.Report.RerouteWorkflow
 						}
 						outcomes = append(outcomes, workflow.LaunchOutcome{
 							Slot:    a.Slot,
 							Role:    a.Role,
-							Model:   m.Report.Model,
-							Outcome: m.Report.Outcome,
-							Answer:  m.Report.AnswerPath,
-							Reroute: m.Report.RerouteWorkflow,
+							Model:   lane.Report.Model,
+							Outcome: lane.Report.Outcome,
+							Answer:  lane.Report.AnswerPath,
+							Reroute: lane.Report.RerouteWorkflow,
 						})
 					}
 				}
@@ -798,15 +832,8 @@ func taskAdvanceCmd() *cobra.Command {
 			}
 
 			if ev.Next == workflow.ReroutedOutcome {
-				if ev.Reroute == "" {
-					return fmt.Errorf("task %s: rerouted exit reached without a target workflow", id)
-				}
-				configDir, err := os.UserConfigDir()
-				if err != nil {
+				if err := validateRerouteTarget(id, w.main, ev.Reroute); err != nil {
 					return err
-				}
-				if _, err := findWorkflow(configDir, w.main, []string{ev.Reroute}); err != nil {
-					return fmt.Errorf("reroute target: %w", err)
 				}
 				w.task.RerouteWorkflow = ev.Reroute
 			}
@@ -824,13 +851,22 @@ func taskAdvanceCmd() *cobra.Command {
 
 			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
+				if len(codeLogs) > 0 {
+					printCodeFailure(cmd, w.task, codeLogs, err)
+				}
 				return err
 			}
 			view, err := buildTaskView(id, w.main, w.task, snap, w.settings, readings, codeLogs)
 			if err != nil {
+				if len(codeLogs) > 0 {
+					printCodeFailure(cmd, w.task, codeLogs, err)
+				}
 				return err
 			}
 			if err := w.apply("task advance", id, func(tx *store.Tx) error { return tx.SaveTask(id, w.task) }); err != nil {
+				if len(codeLogs) > 0 {
+					printCodeFailure(cmd, w.task, codeLogs, err)
+				}
 				return err
 			}
 			if err := usage.Ingest(w.database.Cache, true); err != nil {
@@ -927,7 +963,10 @@ func enterAndRunCode(ctx context.Context, id, main string, task *pipeline.Task, 
 			if err != nil {
 				return logs, err
 			}
-			if ev.Reroute != "" {
+			if ev.Next == workflow.ReroutedOutcome {
+				if err := validateRerouteTarget(id, main, ev.Reroute); err != nil {
+					return logs, err
+				}
 				task.RerouteWorkflow = ev.Reroute
 			}
 			task.Visits = append(task.Visits, pipeline.Visit{
@@ -1115,18 +1154,12 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 		view.History = append(view.History, historyLine(v))
 	}
 	taken := task.Taken(&snap.Graph)
+	view.RanOut = ranOutTransitions(task, &snap.Graph, taken)
 	for _, from := range slices.Sorted(maps.Keys(snap.Graph.Transitions)) {
 		for _, tr := range snap.Graph.Transitions[from] {
 			k := workflow.TransitionKey{From: from, Idx: tr.Idx}
 			if tr.LimitMax > 0 && taken[k] > 0 {
-				label := tr.Label
-				if label == "" {
-					label = tr.Outcome
-				}
-				if label == "" {
-					label = "cond"
-				}
-				view.Loops = append(view.Loops, fmt.Sprintf("%s --%s--> %s: %d of %d", from, label, tr.To, taken[k], tr.LimitMax))
+				view.Loops = append(view.Loops, fmt.Sprintf("%s --%s--> %s: %d of %d", from, formatTransitionLabel(tr), tr.To, taken[k], tr.LimitMax))
 			}
 		}
 	}
@@ -1199,12 +1232,21 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 	var launches []taskLaunchView
 	var keys []rundir.LaunchKey
 
+	assignBySlot := map[string]workflow.AssignmentSpec{}
+	for _, a := range st.Assignments {
+		assignBySlot[a.Slot] = a
+	}
+
 	for _, b := range v.Briefs {
 		if b.Kind != "assignment" {
 			continue
 		}
+		assign, ok := assignBySlot[b.Slot]
+		if !ok {
+			assign = workflow.AssignmentSpec{Slot: b.Slot, Role: b.Role}
+		}
 		isCommand := b.Command != ""
-		liveModels, err := liveModelsForSlot(task.Workflow, v.Step, b.Slot, b.Role, isCommand, s)
+		lanes, _, err := resolveSlotLanes(id, main, task, v, assign, &b, s)
 		if err != nil {
 			return nil, err
 		}
@@ -1212,120 +1254,95 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 		if isCommand {
 			harness = s.ResolveHarness(task.Workflow, v.Step, b.Slot, b.Role)
 		}
-		matched := pipeline.MatchLaunchReports(v.Reports, b.Slot, liveModels)
 		read, say, skills, attach := splitBriefItems(b.Items, s, main)
 		soulPath := ""
 		if b.Soul != "" {
 			soulPath, _ = s.File(main, b.Soul)
 		}
 
-		// Build helpers once for this assignment (also collecting their LaunchKeys).
-		var helperViews []taskHelperView
-		for _, hb := range helpersByParent[b.Seq] {
-			hCmd := hb.Command != ""
-			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hCmd, s)
-			if err != nil {
-				return nil, err
-			}
-			hHarness := orchestrator
-			if hCmd {
-				hHarness = s.ResolveHarness(task.Workflow, v.Step, hb.Slot, hb.Role)
-			}
-			hRead, hSay, hSkills, hAttach := splitBriefItems(hb.Items, s, main)
-			hSoul := ""
-			if hb.Soul != "" {
-				hSoul, _ = s.File(main, hb.Soul)
-			}
-			hLoop := hModels
-			if len(hLoop) == 0 {
-				hLoop = []string{""}
-			}
-			for _, hm := range hLoop {
-				hNameModel := ""
-				if len(hModels) >= 2 {
-					hNameModel = hm
-				}
-				keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hNameModel})
-				hBrief, err := rundir.Brief(root, id, v.Step, v.Round, 1, hb.Slot, hNameModel)
-				if err != nil {
-					return nil, err
-				}
-				hCmdText := hb.Command
-				if hCmdText != "" {
-					hCmdText = strings.ReplaceAll(hCmdText, "{brief}", hBrief)
-				}
-				helperViews = append(helperViews, taskHelperView{
-					Slot:    hb.Slot,
-					Role:    hb.Role,
-					Model:   hm,
-					Command: hCmdText,
-					Harness: hHarness,
-					Soul:    hSoul,
-					Read:    hRead,
-					Say:     hSay,
-					Skills:  hSkills,
-					Attach:  hAttach,
-					Brief:   hBrief,
-					Held:    usage.Held(readings, hHarness),
-				})
-			}
-		}
+		for _, lane := range lanes {
+			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: lane.NameModel})
 
-		for _, m := range matched {
-			nameModel := ""
-			if len(liveModels) >= 2 {
-				nameModel = m.Model
-			}
-			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: nameModel})
-
-			attempt := 1
-			var briefPath, answerPath, status, outStr, reasonStr string
-			if m.Report != nil {
-				attempt = m.Report.Attempt
-				briefPath = m.Report.BriefPath
-				answerPath = m.Report.AnswerPath
-				if m.Report.Outcome != "" {
-					status = "reported"
-					outStr = m.Report.Outcome
-					reasonStr = m.Report.Reason
-				} else {
-					status = "pending"
-				}
+			var status, outStr, reasonStr string
+			if lane.Report != nil && lane.Report.Outcome != "" {
+				status = "reported"
+				outStr = lane.Report.Outcome
+				reasonStr = lane.Report.Reason
 			} else {
 				status = "pending"
 			}
-			if briefPath == "" {
-				briefPath, err = rundir.Brief(root, id, v.Step, v.Round, attempt, b.Slot, nameModel)
+
+			var helperViews []taskHelperView
+			for _, hb := range helpersByParent[b.Seq] {
+				hCmd := hb.Command != ""
+				hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hCmd, s)
 				if err != nil {
 					return nil, err
 				}
-			}
-			if answerPath == "" {
-				answerPath, err = rundir.Answer(root, id, v.Step, v.Round, attempt, b.Slot, nameModel)
-				if err != nil {
-					return nil, err
+				hHarness := orchestrator
+				if hCmd {
+					hHarness = s.ResolveHarness(task.Workflow, v.Step, hb.Slot, hb.Role)
+				}
+				hRead, hSay, hSkills, hAttach := splitBriefItems(hb.Items, s, main)
+				hSoul := ""
+				if hb.Soul != "" {
+					hSoul, _ = s.File(main, hb.Soul)
+				}
+				hLoop := hModels
+				if len(hLoop) == 0 {
+					hLoop = []string{""}
+				}
+				for _, hm := range hLoop {
+					hNameModel := ""
+					if len(hModels) >= 2 {
+						hNameModel = hm
+					}
+					helperKeyModel := combineHelperModel(lane.NameModel, hNameModel)
+					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: helperKeyModel})
+					hBrief, err := rundir.Brief(root, id, v.Step, v.Round, lane.Attempt, hb.Slot, helperKeyModel)
+					if err != nil {
+						return nil, err
+					}
+					hCmdText := hb.Command
+					if hCmdText != "" {
+						hCmdText = strings.ReplaceAll(hCmdText, "{brief}", hBrief)
+					}
+					helperViews = append(helperViews, taskHelperView{
+						Slot:    hb.Slot,
+						Role:    hb.Role,
+						Model:   hm,
+						Command: hCmdText,
+						Harness: hHarness,
+						Soul:    hSoul,
+						Read:    hRead,
+						Say:     hSay,
+						Skills:  hSkills,
+						Attach:  hAttach,
+						Brief:   hBrief,
+						Held:    usage.Held(readings, hHarness),
+					})
 				}
 			}
-			reportCmd, err := reportCommand(id, b.Slot, nameModel)
+
+			reportCmd, err := reportCommand(id, b.Slot, lane.NameModel)
 			if err != nil {
 				return nil, err
 			}
 			cmdText := b.Command
 			if cmdText != "" {
-				cmdText = strings.ReplaceAll(cmdText, "{brief}", briefPath)
+				cmdText = strings.ReplaceAll(cmdText, "{brief}", lane.BriefPath)
 			}
 			continues := ""
 			if b.ContinueRole != "" {
-				continues = task.LastBrief(b.ContinueRole, m.Model, b.ContinueInGroup, &snap.Graph)
-			}
-			if continues == "" && b.ContinuesPath != "" {
+				continues = task.LastBrief(b.ContinueRole, lane.Model, b.ContinueInGroup, &snap.Graph)
+			} else if b.ContinuesPath != "" {
 				continues = b.ContinuesPath
 			}
 
 			launches = append(launches, taskLaunchView{
 				Slot:        b.Slot,
 				Role:        b.Role,
-				Model:       m.Model,
+				Model:       lane.Model,
 				Command:     cmdText,
 				Harness:     harness,
 				Soul:        soulPath,
@@ -1337,10 +1354,10 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 				Continues:   continues,
 				Interactive: b.Interactive,
 				Outcomes:    outcomesBySlot[b.Slot],
-				Brief:       briefPath,
-				Answer:      answerPath,
+				Brief:       lane.BriefPath,
+				Answer:      lane.AnswerPath,
 				Report:      reportCmd,
-				Attempt:     attempt,
+				Attempt:     lane.Attempt,
 				Status:      status,
 				Outcome:     outStr,
 				Reason:      reasonStr,
@@ -1354,6 +1371,153 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 		return nil, err
 	}
 	return launches, nil
+}
+
+type resolvedLane struct {
+	Slot       string
+	Role       string
+	Model      string
+	NameModel  string
+	Attempt    int
+	BriefPath  string
+	AnswerPath string
+	Report     *pipeline.LaunchReport
+}
+
+func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, assign workflow.AssignmentSpec, brief *pipeline.VisitBrief, s *settings.Settings) ([]resolvedLane, []string, error) {
+	isCommand := brief != nil && brief.Command != ""
+	liveModels, err := liveModelsForSlot(task.Workflow, v.Step, assign.Slot, assign.Role, isCommand, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	matched := pipeline.MatchLaunchReports(v.Reports, assign.Slot, liveModels)
+	root := rundir.Root(main)
+	out := make([]resolvedLane, 0, len(matched))
+	for _, m := range matched {
+		nameModel := ""
+		if len(liveModels) >= 2 {
+			nameModel = m.Model
+		}
+		var attempt int
+		var briefPath, answerPath string
+		if m.Report != nil {
+			attempt = m.Report.Attempt
+			briefPath = m.Report.BriefPath
+			answerPath = m.Report.AnswerPath
+		} else {
+			attempt = maxAttemptForStem(v.Reports, assign.Slot, nameModel) + 1
+		}
+		if briefPath == "" {
+			briefPath, err = rundir.Brief(root, id, v.Step, v.Round, attempt, assign.Slot, nameModel)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		if answerPath == "" {
+			answerPath, err = rundir.Answer(root, id, v.Step, v.Round, attempt, assign.Slot, nameModel)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		out = append(out, resolvedLane{
+			Slot:       assign.Slot,
+			Role:       assign.Role,
+			Model:      m.Model,
+			NameModel:  nameModel,
+			Attempt:    attempt,
+			BriefPath:  briefPath,
+			AnswerPath: answerPath,
+			Report:     m.Report,
+		})
+	}
+	return out, liveModels, nil
+}
+
+func selectSlotLane(lanes []resolvedLane, effectiveModel string) (resolvedLane, error) {
+	for _, l := range lanes {
+		if l.Model == effectiveModel {
+			return l, nil
+		}
+	}
+	if len(lanes) == 1 {
+		return lanes[0], nil
+	}
+	return resolvedLane{}, fmt.Errorf("model %q is not an active launch", effectiveModel)
+}
+
+func findAssignmentBrief(briefs []pipeline.VisitBrief, slot string) *pipeline.VisitBrief {
+	for i := range briefs {
+		if briefs[i].Kind == "assignment" && briefs[i].Slot == slot {
+			return &briefs[i]
+		}
+	}
+	return nil
+}
+
+func combineHelperModel(parentNameModel, helperNameModel string) string {
+	switch {
+	case parentNameModel == "":
+		return helperNameModel
+	case helperNameModel == "":
+		return parentNameModel
+	default:
+		return parentNameModel + "-" + helperNameModel
+	}
+}
+
+func validateRerouteTarget(id, main, target string) error {
+	if strings.TrimSpace(target) == "" {
+		return fmt.Errorf("task %s: rerouted exit reached without a target workflow", id)
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	if _, err := findWorkflow(configDir, main, []string{target}); err != nil {
+		return fmt.Errorf("reroute target: %w", err)
+	}
+	return nil
+}
+
+func formatTransitionLabel(tr workflow.TransitionSpec) string {
+	if tr.Label != "" {
+		return tr.Label
+	}
+	if tr.Outcome != "" {
+		return tr.Outcome
+	}
+	return "cond"
+}
+
+func ranOutTransitions(task *pipeline.Task, g *workflow.Graph, taken map[workflow.TransitionKey]int) []string {
+	hist := task.History()
+	if len(hist) == 0 {
+		return nil
+	}
+	prev := hist[len(hist)-1]
+	seen := map[workflow.TransitionKey]bool{}
+	var out []string
+	for _, e := range prev.Edges {
+		list := g.Transitions[e.From]
+		if e.TransitionIdx < 0 || e.TransitionIdx >= len(list) {
+			continue
+		}
+		chosen := list[e.TransitionIdx]
+		for _, tr := range list {
+			if tr.Idx >= e.TransitionIdx || tr.LimitMax <= 0 {
+				continue
+			}
+			if chosen.Outcome != "" && tr.Outcome != "" && tr.Outcome != chosen.Outcome {
+				continue
+			}
+			k := workflow.TransitionKey{From: e.From, Idx: tr.Idx}
+			if taken[k] >= tr.LimitMax && !seen[k] {
+				seen[k] = true
+				out = append(out, fmt.Sprintf("%s --%s--> %s: %d of %d", e.From, formatTransitionLabel(tr), tr.To, taken[k], tr.LimitMax))
+			}
+		}
+	}
+	return out
 }
 
 func splitBriefItems(items []pipeline.BriefItem, s *settings.Settings, main string) (read, say, skills, attach []string) {
@@ -1425,72 +1589,45 @@ func maxReportSeq(reports []pipeline.LaunchReport, slot string) int {
 	return maxSeq
 }
 
-func nextAttemptForLane(reports []pipeline.LaunchReport, slot, nameModel string) int {
-	suffix := "-" + slot + ".md"
-	if nameModel != "" {
-		suffix = "-" + slot + "-" + nameModel + ".md"
-	}
+func maxAttemptForStem(reports []pipeline.LaunchReport, slot, nameModel string) int {
 	maxAttempt := 0
 	for _, r := range reports {
 		if r.Slot != slot {
 			continue
 		}
-		norm := strings.ReplaceAll(r.BriefPath, `\`, "/")
-		if norm == "" || strings.HasSuffix(norm, suffix) {
-			if r.Attempt > maxAttempt {
-				maxAttempt = r.Attempt
-			}
+		if stemMatches(r, slot, nameModel) && r.Attempt > maxAttempt {
+			maxAttempt = r.Attempt
 		}
+	}
+	return maxAttempt
+}
+
+func nextAttemptForRelaunch(reports []pipeline.LaunchReport, slot, nameModel string, supersededAttempt int) int {
+	maxAttempt := 1
+	if n := maxAttemptForStem(reports, slot, nameModel); n > maxAttempt {
+		maxAttempt = n
+	}
+	if supersededAttempt > maxAttempt {
+		maxAttempt = supersededAttempt
 	}
 	return maxAttempt + 1
 }
 
-func writeExactAnswer(answerPath string, body []byte, attachments []string) (string, error) {
-	type fileData struct {
-		name string
-		data []byte
+func stemMatches(r pipeline.LaunchReport, slot, nameModel string) bool {
+	want := slot + ".md"
+	if nameModel != "" {
+		want = slot + "-" + nameModel + ".md"
 	}
-	seen := make(map[string]bool, len(attachments))
-	files := make([]fileData, 0, len(attachments))
-	for _, src := range attachments {
-		if src == "" {
-			return "", errors.New("attachment path is empty")
-		}
-		base := filepath.Base(src)
-		if err := rundir.Segment(base); err != nil {
-			return "", fmt.Errorf("attachment %s: %w", src, err)
-		}
-		if seen[base] {
-			return "", fmt.Errorf("duplicate attachment name %q", base)
-		}
-		seen[base] = true
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return "", fmt.Errorf("attachment %s: %w", src, err)
-		}
-		files = append(files, fileData{name: base, data: data})
+	p := r.BriefPath
+	if p == "" {
+		p = r.AnswerPath
 	}
-	attachDir := strings.TrimSuffix(answerPath, ".md")
-	if err := os.MkdirAll(filepath.Dir(answerPath), 0o755); err != nil {
-		return "", err
+	if p == "" {
+		return (nameModel == "" && r.Model == "") || r.Model == nameModel
 	}
-	if err := os.WriteFile(answerPath, body, 0o644); err != nil {
-		return "", err
-	}
-	if err := os.RemoveAll(attachDir); err != nil {
-		return "", err
-	}
-	if len(files) > 0 {
-		if err := os.MkdirAll(attachDir, 0o755); err != nil {
-			return "", err
-		}
-		for _, f := range files {
-			if err := os.WriteFile(filepath.Join(attachDir, f.name), f.data, 0o644); err != nil {
-				return "", err
-			}
-		}
-	}
-	return answerPath, nil
+	base := path.Base(strings.ReplaceAll(p, `\`, "/"))
+	_, rest, ok := strings.Cut(base, "-")
+	return ok && rest == want
 }
 
 func reportCommand(id, slot, nameModel string) (string, error) {

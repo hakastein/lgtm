@@ -113,15 +113,13 @@ func workflowShowCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			type view struct {
-				Workflow    string                               `yaml:"workflow"`
-				Description string                               `yaml:"description,omitempty"`
-				Step        string                               `yaml:"step,omitempty"`
-				Round       int                                  `yaml:"round,omitempty"`
-				Graph       workflow.Graph                       `yaml:"graph"`
-				Taken       map[string]int                       `yaml:"taken,omitempty"`
-				Unlimited   [][]string                           `yaml:"unlimited,omitempty"`
-				Checks      []workflow.CheckSpec                 `yaml:"checks,omitempty"`
-				Transitions map[string][]workflow.TransitionSpec `yaml:"-"`
+				Workflow    string         `yaml:"workflow"`
+				Description string         `yaml:"description,omitempty"`
+				Step        string         `yaml:"step,omitempty"`
+				Round       int            `yaml:"round,omitempty"`
+				Graph       workflow.Graph `yaml:"graph"`
+				Taken       map[string]int `yaml:"taken,omitempty"`
+				Unlimited   [][]string     `yaml:"unlimited,omitempty"`
 			}
 			if cmd.Flags().Changed("task") {
 				if len(args) > 0 {
@@ -184,9 +182,9 @@ func workflowShowCmd() *cobra.Command {
 func workflowWalkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "walk <name> [step-outcome]...",
-		Short: "Walk a workflow by given outcomes without agents or executing code steps",
-		Long: "Walk workflow <name> in memory by supplying step outcomes (OUTCOME, slot=OUTCOME,slot=OUTCOME, OUTCOME,OUTCOME, or OUTCOME:targetWorkflow).\n" +
-			"Prints each step's briefs, fired transitions, and the commands code steps would run without executing them.",
+		Short: "Walk a workflow by given outcomes without agents (code steps run with stubbed sh)",
+		Long: "Walk workflow <name> in memory by supplying step outcomes (OUTCOME, slot=OUTCOME,slot=OUTCOME, OUTCOME,OUTCOME, or OUTCOME:targetWorkflow; pass step=OUTCOME to override a code step).\n" +
+			"Runs code-step JavaScript with stubbed sh (empty output, exit 0) and prints each step's briefs, declared outcomes, fired transitions, and recorded commands.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			snap, err := buildDiscoveredWorkflow(cmd.Context(), args[:1])

@@ -16,7 +16,6 @@ const {
 exports.description = "Full SDLC task workflow: design, design review, TDD tests, development, review, QA, CI, landing, and cleanup";
 
 exports.workflow = () => {
-  // Phase 1: Plan
   const plan = new StateMachine("plan");
   plan.addState(
     "design",
@@ -76,7 +75,6 @@ exports.workflow = () => {
   plan.addTransition("approval", REROUTED, REROUTED);
   plan.addTransition("prepare", "approved", "DONE");
 
-  // Phase 2: Build
   const build = new StateMachine("build");
   build.addState(
     "tests",
@@ -87,7 +85,7 @@ exports.workflow = () => {
           b.attach(task.lastAnswer("review-triage"));
           b.attach(task.lastAnswer("qa-triage"));
         })
-        .addOutcome("DONE", "failing tests written and committed")
+        .addOutcome("DONE", "tests written and committed, or existing coverage confirmed with no new test needed")
         .addOutcome("DESIGN_DOES_NOT_FIT", "design contradicts the codebase or cannot be tested as written")
     )
   );
@@ -192,15 +190,14 @@ exports.workflow = () => {
   build.addTransition("review-gate", "abandoned", "ABANDONED");
   build.addTransition("review-gate", REROUTED, REROUTED);
 
-  // Phase 3: Verify (QA)
   const verify = new StateMachine("verify");
   verify.addState(
     "qa",
     new State(
       qa
         .task((b, task) => b.attach(task.lastAnswer("design")))
-        .addOutcome("PASS", "all QA scenarios passed")
-        .addOutcome("FAIL", "QA found defects")
+        .addOutcome("PASS", "all QA scenarios passed with no findings")
+        .addOutcome("FAIL", "a QA scenario failed or QA recorded findings for triage")
     )
   );
   verify.addState(
@@ -241,7 +238,6 @@ exports.workflow = () => {
   verify.addTransition("qa-gate", "redesign", "REDESIGN");
   verify.addTransition("qa-gate", "abandoned", "ABANDONED");
 
-  // Phase 4: Release (CI + Landing)
   const release = new StateMachine("release");
   release.addState(
     "ci",
@@ -276,7 +272,7 @@ exports.workflow = () => {
           b.read("minor-fix.md");
           b.attach(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "minor fix applied and pushed")
+        .addOutcome("DONE", "minor fix applied and committed locally")
         .addOutcome("NEEDS_FIX", "fix exceeds minor scope and needs full build cycle")
     )
   );
@@ -288,7 +284,7 @@ exports.workflow = () => {
           b.clearHelpers();
           b.say("Resolve merge conflicts with the target branch.");
         })
-        .addOutcome("DONE", "conflicts resolved and committed")
+        .addOutcome("DONE", "conflicts resolved and committed, or target already merges cleanly")
     )
   );
   release.addExit("landed");
@@ -314,7 +310,6 @@ exports.workflow = () => {
   release.addTransition("minor-fix", "failed", "NEEDS_FIX");
   release.addTransition("resolve-conflicts", "resolved", "DONE");
 
-  // Top-level state machine
   const sm = new StateMachine("task");
   sm.setWorktree(".lgtm/worktrees/{id}");
   sm.addState("plan", plan);

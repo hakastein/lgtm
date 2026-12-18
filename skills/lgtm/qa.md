@@ -16,8 +16,6 @@ The code stays as the developer left it, with the working tree clean and `HEAD` 
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command (passing each evidence file with `--attach`).
-
 ```markdown
 - <scenario> — PASS | FAIL: <attachment name>
 Findings:

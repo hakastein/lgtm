@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+
+	"github.com/hakastein/lgtm/internal/rundir"
 )
 
 // WalkInput is one step's caller-supplied outcome specification for Walk.
@@ -19,15 +22,16 @@ type WalkInput struct {
 
 // WalkStep is one visited step in a WalkResult.
 type WalkStep struct {
-	Step        string       `yaml:"step"`
-	Kind        StateKind    `yaml:"kind"`
-	Round       int          `yaml:"round"`
-	Briefs      []Brief      `yaml:"briefs,omitempty"`
-	Commands    []CommandLog `yaml:"commands,omitempty"`
-	DryRunError string       `yaml:"dry-run-error,omitempty"`
-	Outcome     string       `yaml:"outcome,omitempty"`
-	Edges       []Edge       `yaml:"edges,omitempty"`
-	Next        string       `yaml:"next,omitempty"`
+	Step        string        `yaml:"step"`
+	Kind        StateKind     `yaml:"kind"`
+	Round       int           `yaml:"round"`
+	Briefs      []Brief       `yaml:"briefs,omitempty"`
+	Outcomes    []OutcomeSpec `yaml:"outcomes,omitempty"`
+	Commands    []CommandLog  `yaml:"commands,omitempty"`
+	DryRunError string        `yaml:"dry-run-error,omitempty"`
+	Outcome     string        `yaml:"outcome,omitempty"`
+	Edges       []Edge        `yaml:"edges,omitempty"`
+	Next        string        `yaml:"next,omitempty"`
 }
 
 // WalkResult is the trace produced by Walk.
@@ -102,14 +106,45 @@ func splitReroute(s string) (outcome, workflow string) {
 
 const maxWalkSteps = 256
 
-// Walk traces snap in memory without agents or running code-step commands.
+// Walk traces snap in memory without agents, running code-step JS with stubbed sh.
 func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult, error) {
 	res := &WalkResult{Workflow: snap.Name}
 	cur := snap.Graph.StartState
 	taken := map[TransitionKey]int{}
 	rounds := map[string]int{}
 	data := map[string]string{}
+	var history []HistoryEntry
+	answersByStep := map[string][]string{}
+	var allAnswers []string
+	type keptRec struct {
+		step  string
+		role  string
+		path  string
+		edges []Edge
+	}
+	var keptHistory []keptRec
 	inputIdx := 0
+
+	lastBriefFn := func(curStep string) func(role string, inGroup bool) string {
+		group := ""
+		if st, ok := snap.Graph.State(curStep); ok {
+			group = st.Parent
+		}
+		return func(role string, inGroup bool) string {
+			for i := len(keptHistory) - 1; i >= 0; i-- {
+				rec := keptHistory[i]
+				if inGroup && group != "" {
+					if !snap.Graph.InMachine(rec.step, group) || edgesLeaveGroup(rec.edges, group, &snap.Graph) {
+						break
+					}
+				}
+				if rec.role == role && rec.path != "" {
+					return rec.path
+				}
+			}
+			return ""
+		}
+	}
 
 	for stepCount := 0; stepCount < maxWalkSteps; stepCount++ {
 		st, ok := snap.Graph.State(cur)
@@ -122,18 +157,34 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 		}
 		rounds[cur]++
 		round := rounds[cur]
-		tc := TaskContext{
-			ID:       "WALK",
-			Workflow: snap.Name,
-			Reason:   "walk",
-			Step:     cur,
-			Round:    round,
-			Repo:     ".",
-			RunDir:   ".lgtm",
-			Worktree: ".",
-			TaskFile: ".lgtm/tasks/WALK/task.md",
-			Data:     maps.Clone(data),
+		taskFile, _ := rundir.TaskFile(".lgtm", "WALK")
+		ansClone := make(map[string][]string, len(answersByStep))
+		for k, list := range answersByStep {
+			ansClone[k] = slices.Clone(list)
 		}
+		tc := TaskContext{
+			ID:         "WALK",
+			Workflow:   snap.Name,
+			Reason:     "walk",
+			Step:       cur,
+			Round:      round,
+			Repo:       ".",
+			RunDir:     ".lgtm",
+			TaskFile:   taskFile,
+			History:    slices.Clone(history),
+			Data:       maps.Clone(data),
+			Answers:    ansClone,
+			AllAnswers: slices.Clone(allAnswers),
+			LastBrief:  lastBriefFn(cur),
+		}
+		if snap.Graph.HasWorktree {
+			wt, err := snap.Worktree(ctx, ".", tc)
+			if err != nil {
+				return res, err
+			}
+			tc.Worktree = wt
+		}
+
 		ws := WalkStep{
 			Step:  cur,
 			Kind:  st.Kind,
@@ -141,30 +192,49 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 		}
 
 		var outcomes []LaunchOutcome
+		var stepBriefs []Brief
 		switch st.Kind {
 		case KindCode:
+			ws.Outcomes = st.Outcomes
 			codeRes, codeErr := snap.runCode(ctx, cur, tc, nil, true)
 			if codeRes != nil {
 				ws.Commands = codeRes.Commands
 			}
+			namedVal, hasNamed := matchNamedCodeInput(inputs, inputIdx, cur)
 			if codeErr != nil {
 				ws.DryRunError = codeErr.Error()
-				if inputIdx >= len(inputs) {
+				if hasNamed {
+					in := inputs[inputIdx]
+					inputIdx++
+					if err := checkDeclaredOutcome(st.Name, "", namedVal, st.Outcomes); err != nil {
+						res.Steps = append(res.Steps, ws)
+						return res, err
+					}
+					outcomes = []LaunchOutcome{{Outcome: namedVal, Reroute: in.Reroute}}
+				} else if inputIdx < len(inputs) && inputs[inputIdx].Single != "" && hasDeclaredOutcome(st.Outcomes, inputs[inputIdx].Single) {
+					in := inputs[inputIdx]
+					inputIdx++
+					outcomes = []LaunchOutcome{{Outcome: in.Single, Reroute: in.Reroute}}
+				} else {
 					res.Steps = append(res.Steps, ws)
 					return res, codeErr
 				}
-				in := inputs[inputIdx]
-				inputIdx++
-				out := in.Single
-				if out == "" && len(in.Positional) > 0 {
-					out = in.Positional[0]
-				}
-				outcomes = []LaunchOutcome{{Outcome: out, Reroute: in.Reroute}}
 			} else {
 				if codeRes.Data != nil {
 					data = maps.Clone(codeRes.Data)
 				}
-				outcomes = []LaunchOutcome{{Outcome: codeRes.Outcome, Reroute: codeRes.Reroute}}
+				tc.Data = maps.Clone(data)
+				if hasNamed {
+					in := inputs[inputIdx]
+					inputIdx++
+					if err := checkDeclaredOutcome(st.Name, "", namedVal, st.Outcomes); err != nil {
+						res.Steps = append(res.Steps, ws)
+						return res, err
+					}
+					outcomes = []LaunchOutcome{{Outcome: namedVal, Reroute: in.Reroute}}
+				} else {
+					outcomes = []LaunchOutcome{{Outcome: codeRes.Outcome, Reroute: codeRes.Reroute}}
+				}
 			}
 
 		case KindOwner:
@@ -173,6 +243,7 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 				return res, err
 			}
 			ws.Briefs = briefs
+			ws.Outcomes = st.Outcomes
 			if inputIdx >= len(inputs) {
 				res.Steps = append(res.Steps, ws)
 				return res, nil
@@ -183,6 +254,10 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			if out == "" && len(in.Positional) > 0 {
 				out = in.Positional[0]
 			}
+			if err := checkDeclaredOutcome(st.Name, "", out, st.Outcomes); err != nil {
+				res.Steps = append(res.Steps, ws)
+				return res, err
+			}
 			outcomes = []LaunchOutcome{{Outcome: out, Reroute: in.Reroute}}
 
 		case KindAgent:
@@ -190,6 +265,16 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			if err != nil {
 				return res, err
 			}
+			assignOutcomes := map[string][]OutcomeSpec{}
+			for _, a := range st.Assignments {
+				assignOutcomes[a.Slot] = a.Outcomes
+			}
+			for i := range briefs {
+				if list, ok := assignOutcomes[briefs[i].Slot]; ok {
+					briefs[i].Outcomes = list
+				}
+			}
+			stepBriefs = briefs
 			ws.Briefs = briefs
 			if inputIdx >= len(inputs) {
 				res.Steps = append(res.Steps, ws)
@@ -200,6 +285,7 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			var errBuild error
 			outcomes, errBuild = walkAgentOutcomes(st, in)
 			if errBuild != nil {
+				res.Steps = append(res.Steps, ws)
 				return res, errBuild
 			}
 		}
@@ -213,6 +299,44 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 		ws.Edges = ev.Edges
 		ws.Next = ev.Next
 		res.Steps = append(res.Steps, ws)
+
+		var histReports []HistoryReport
+		if st.Kind == KindAgent {
+			keptSlots := map[string]bool{}
+			for _, b := range stepBriefs {
+				if b.Kind == "assignment" && b.Keep {
+					keptSlots[b.Slot] = true
+				}
+			}
+			for i, o := range outcomes {
+				briefPath, _ := rundir.Brief(".lgtm", "WALK", cur, round, 1, o.Slot, "")
+				ansPath, _ := rundir.Answer(".lgtm", "WALK", cur, round, 1, o.Slot, "")
+				if ansPath != "" {
+					answersByStep[cur] = append(answersByStep[cur], ansPath)
+					allAnswers = append(allAnswers, ansPath)
+				}
+				if keptSlots[o.Slot] {
+					keptHistory = append(keptHistory, keptRec{step: cur, role: o.Role, path: briefPath, edges: ev.Edges})
+				}
+				histReports = append(histReports, HistoryReport{
+					Seq:        i + 1,
+					Slot:       o.Slot,
+					Attempt:    1,
+					Role:       o.Role,
+					BriefPath:  briefPath,
+					AnswerPath: ansPath,
+					Outcome:    o.Outcome,
+					Reroute:    o.Reroute,
+				})
+			}
+		}
+		history = append(history, HistoryEntry{
+			Step:    cur,
+			Round:   round,
+			Outcome: ev.Outcome,
+			Edges:   ev.Edges,
+			Reports: histReports,
+		})
 
 		if st.Kind == KindOwner {
 			clear(taken)
@@ -228,6 +352,52 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 	return res, fmt.Errorf("walk exceeded %d steps (possible unlimited loop)", maxWalkSteps)
 }
 
+func matchNamedCodeInput(inputs []WalkInput, idx int, step string) (string, bool) {
+	if idx >= len(inputs) || len(inputs[idx].BySlot) != 1 {
+		return "", false
+	}
+	val, ok := inputs[idx].BySlot[step]
+	return val, ok
+}
+
+func hasDeclaredOutcome(declared []OutcomeSpec, name string) bool {
+	for _, o := range declared {
+		if o.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func checkDeclaredOutcome(step, slot, outcome string, declared []OutcomeSpec) error {
+	if hasDeclaredOutcome(declared, outcome) {
+		return nil
+	}
+	names := make([]string, len(declared))
+	for i, o := range declared {
+		names[i] = o.Name
+	}
+	if slot != "" {
+		return fmt.Errorf("step %q slot %q: outcome %q is not declared (declared: %s)", step, slot, outcome, strings.Join(names, ", "))
+	}
+	return fmt.Errorf("step %q: outcome %q is not declared (declared: %s)", step, outcome, strings.Join(names, ", "))
+}
+
+func edgesLeaveGroup(edges []Edge, group string, g *Graph) bool {
+	for _, e := range edges {
+		if e.From == group {
+			return true
+		}
+		if st, ok := g.State(e.To); ok && st.Kind == KindExit && st.Parent == group {
+			return true
+		}
+		if !g.InMachine(e.To, group) {
+			return true
+		}
+	}
+	return false
+}
+
 func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 	out := make([]LaunchOutcome, 0, len(st.Assignments))
 	switch {
@@ -236,6 +406,9 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 			val, ok := in.BySlot[a.Slot]
 			if !ok {
 				return nil, fmt.Errorf("step %q: missing outcome for slot %q in %q", st.Name, a.Slot, in.Raw)
+			}
+			if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+				return nil, err
 			}
 			rr := ""
 			if val == ReroutedOutcome {
@@ -249,6 +422,9 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 		}
 		for i, a := range st.Assignments {
 			val := in.Positional[i]
+			if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+				return nil, err
+			}
 			rr := ""
 			if val == ReroutedOutcome {
 				rr = in.Reroute
@@ -257,6 +433,9 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 		}
 	default:
 		for _, a := range st.Assignments {
+			if err := checkDeclaredOutcome(st.Name, a.Slot, in.Single, a.Outcomes); err != nil {
+				return nil, err
+			}
 			rr := ""
 			if in.Single == ReroutedOutcome {
 				rr = in.Reroute

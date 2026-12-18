@@ -42,7 +42,7 @@ Typical orchestrator flow:
   1. lgtm run start                                 start (or resume) the repository's run
   2. lgtm workflow list                             discover workflows and their descriptions
   3. lgtm check                                     verify workflows, skills, checks, prices, hooks and limits
-  4. lgtm task create <id> --workflow <w> --reason  enter a task at the workflow's start step
+  4. lgtm task create <id> --workflow <w> --reason <why>  enter a task at the workflow's start step
   5. lgtm task advance <id> [event]                 advance a task once launches report or owner decides
   6. lgtm task show / task list                     inspect one task or all tasks at any time
 
@@ -548,6 +548,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		fmt.Fprintf(out, "FAIL  %s\n", msg)
 	}
 
+	taskFile, _ := rundir.TaskFile(rundir.Root(root), "CHECK")
 	probeTC := workflow.TaskContext{
 		ID:       "CHECK",
 		Workflow: snap.Name,
@@ -556,12 +557,12 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		Repo:     root,
 		RunDir:   rundir.Root(root),
 		Worktree: root,
-		TaskFile: filepath.Join(rundir.Root(root), "tasks", "CHECK", "task.md"),
+		TaskFile: taskFile,
 		Data:     map[string]string{},
 		Answers:  map[string][]string{},
 	}
 
-	checkBrief := func(step string, b workflow.Brief, dynamicSkipped bool) []rundir.LaunchKey {
+	checkBrief := func(step string, b workflow.Brief, parentNameModels []string) []rundir.LaunchKey {
 		var keys []rundir.LaunchKey
 		where := fmt.Sprintf("%s.%s.%s", snap.Name, step, b.Slot)
 		if b.Kind == "owner" {
@@ -592,19 +593,25 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				}
 			}
 			if b.Slot != "" {
-				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
+				for _, pm := range parentNameModels {
+					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: pm})
+				}
 			}
 		} else if b.Kind == "assignment" || b.Kind == "helper" {
 			models := s.ResolveModels(snap.Name, step, b.Slot, b.Role)
 			if len(models) == 0 {
-				if !dynamicSkipped {
+				if !b.DynamicSkipped {
 					addFail("%s: no models configured for role %s (set models.%s or models.default)", where, b.Role, b.Role)
 				}
 			} else if len(models) == 1 {
-				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
+				for _, pm := range parentNameModels {
+					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: pm})
+				}
 			} else {
-				for _, m := range models {
-					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: m})
+				for _, pm := range parentNameModels {
+					for _, m := range models {
+						keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: combineHelperModel(pm, m)})
+					}
 				}
 			}
 		}
@@ -618,19 +625,34 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		}
 		tc := probeTC
 		tc.Step = name
-		briefs, dynamicSkipped, err := snap.ProbeEnter(ctx, name, tc)
+		briefs, _, err := snap.ProbeEnter(ctx, name, tc)
 		if err != nil {
 			addFail("%s.%s: %v", snap.Name, name, err)
 			continue
 		}
-		if dynamicSkipped {
-			fmt.Fprintf(out, "--    %s.%s: dynamic brief skipped (needs runtime task)\n", snap.Name, name)
-		}
 		var keys []rundir.LaunchKey
 		for _, b := range briefs {
-			keys = append(keys, checkBrief(name, b, dynamicSkipped)...)
+			if b.DynamicSkipped {
+				where := fmt.Sprintf("%s.%s", snap.Name, name)
+				if b.Slot != "" {
+					where += "." + b.Slot
+				}
+				fmt.Fprintf(out, "--    %s: dynamic brief skipped (needs runtime task)\n", where)
+			}
+			bKeys := checkBrief(name, b, []string{""})
+			keys = append(keys, bKeys...)
+			parentModels := []string{""}
+			if len(bKeys) >= 2 {
+				parentModels = make([]string, len(bKeys))
+				for i, k := range bKeys {
+					parentModels[i] = k.Model
+				}
+			}
 			for _, hb := range b.Helpers {
-				keys = append(keys, checkBrief(name, hb, dynamicSkipped)...)
+				if hb.DynamicSkipped {
+					fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped (needs runtime task)\n", snap.Name, name, hb.Slot)
+				}
+				keys = append(keys, checkBrief(name, hb, parentModels)...)
 			}
 		}
 		if len(keys) > 0 {
@@ -647,7 +669,9 @@ func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := settings.Load(configDir, root, layers...)
+	_, inGit := repo.Root(root)
+	trustLocal := !(inGit && repo.Tracked(root, settings.LocalFileName))
+	s, err := settings.LoadWithLocalTrust(configDir, root, trustLocal, layers...)
 	if err != nil {
 		return nil, err
 	}

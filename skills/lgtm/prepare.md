@@ -14,8 +14,6 @@ In a git repository:
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
-
 ```markdown
 Branch: <branch name>
 Worktree: <absolute path>

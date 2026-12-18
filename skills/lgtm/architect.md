@@ -29,9 +29,9 @@ For each task in the queue: where its text is silent on "how", where it leads to
 
 Every point of the design, amended by any owner gate decisions in `Material`, every module boundary and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design, a module boundary, a single-source invariant or a doctrine rule is broken; `MINOR` — everything else.
 
-## Answer
+When the task contradicts the code or a fact only the owner knows is missing, report `CANNOT` with `--reason`.
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command (or `CANNOT` with `--reason` when the task contradicts the code or a fact only the owner knows is missing).
+## Answer
 
 For a design, write the filled-in [design.md](design.md) (which has its own `Questions for the owner`). For other assignments:
 

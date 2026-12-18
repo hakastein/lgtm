@@ -200,6 +200,12 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimRight(string(out), "\r\n"), nil
 }
 
+// Tracked reports whether rel is tracked by git in main.
+func Tracked(main, rel string) bool {
+	_, err := git(main, "ls-files", "--error-unmatch", "--", rel)
+	return err == nil
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil

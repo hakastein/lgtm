@@ -15,8 +15,6 @@ When the design does not fit the code — it names a behaviour no test can obser
 
 ## Answer
 
-Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
-
 ```markdown
 Tests: <file — the behaviour each test checks; or none, and why>
 Red: <the tests that fail when you finish: the command and the failing output; or none>

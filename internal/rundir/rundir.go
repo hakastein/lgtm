@@ -132,6 +132,29 @@ func Write(root, id, step string, round, attempt int, slot, model string, answer
 	if err != nil {
 		return "", err
 	}
+	stepDir := filepath.Join(root, "tasks", id, step)
+	return writeAnswerFiles(filepath.Join(stepDir, stem+".md"), filepath.Join(stepDir, stem), answer, attachments)
+}
+
+// WriteAt stores a launch's answer at answerPath (which must reside under root and end in .md)
+// and replaces its sibling attachments folder with attachments.
+func WriteAt(root, answerPath string, answer []byte, attachments []string) (string, error) {
+	if root == "" || answerPath == "" {
+		return "", errors.New("answer path is empty")
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanAns := filepath.Clean(answerPath)
+	rel, err := filepath.Rel(cleanRoot, cleanAns)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("answer path %q is outside run directory %q", answerPath, root)
+	}
+	if !strings.HasSuffix(cleanAns, ".md") {
+		return "", fmt.Errorf("answer path %q must end in .md", answerPath)
+	}
+	return writeAnswerFiles(cleanAns, strings.TrimSuffix(cleanAns, ".md"), answer, attachments)
+}
+
+func writeAnswerFiles(answerPath, attachDir string, answer []byte, attachments []string) (string, error) {
 	type fileData struct {
 		name string
 		data []byte
@@ -156,10 +179,7 @@ func Write(root, id, step string, round, attempt int, slot, model string, answer
 		}
 		files = append(files, fileData{name: base, data: data})
 	}
-	stepDir := filepath.Join(root, "tasks", id, step)
-	answerPath := filepath.Join(stepDir, stem+".md")
-	attachDir := filepath.Join(stepDir, stem)
-	if err := os.MkdirAll(stepDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(answerPath), 0o755); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(answerPath, answer, 0o644); err != nil {

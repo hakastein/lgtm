@@ -209,6 +209,7 @@ class StateMachine {
     const segErr = host.checkSegment("machine", name);
     if (segErr) fail(segErr);
     this.name = name;
+    this._place = host.place();
     this._states = new Map();
     this._stateOrder = [];
     this._exits = new Map();
@@ -380,6 +381,7 @@ class BriefBuilder {
     this._continueInGroup = false;
     this._continuesPath = "";
     this._interactive = false;
+    this._dynamicSkipped = false;
     this._items = [];
     this._helpers = [];
   }
@@ -446,11 +448,13 @@ class BriefBuilder {
       this._keep = true;
       this._continueRole = refOrPath.role;
       this._continueInGroup = Boolean(refOrPath.inGroup);
-      this._continuesPath = refOrPath.path || "";
+      this._continuesPath = "";
       return this;
     }
     if (typeof refOrPath === "string" && refOrPath.trim() !== "") {
       this._keep = true;
+      this._continueRole = "";
+      this._continueInGroup = false;
       this._continuesPath = refOrPath;
       return this;
     }
@@ -485,6 +489,7 @@ class BriefBuilder {
     this._continueInGroup = false;
     this._continuesPath = "";
     this._interactive = false;
+    this._dynamicSkipped = false;
     this._items = [];
     return this;
   }
@@ -506,6 +511,7 @@ class BriefBuilder {
       continueInGroup: this._continueInGroup,
       continuesPath: this._continuesPath,
       interactive: this._interactive,
+      dynamicSkipped: this._dynamicSkipped,
       items: this._items,
       helpers: resolvedHelpers || [],
     };
@@ -654,17 +660,17 @@ function flattenAndValidate(rootSM) {
 
   function visitMachine(sm, parentName) {
     if (!sm._start) {
-      fail(`machine "${sm.name}" has no start state`);
+      fail(`${sm._place ? sm._place + ": " : ""}machine "${sm.name}" has no start state`);
     }
     if (sm._exitOrder.length === 0) {
-      fail(`machine "${sm.name}" has no exit`);
+      fail(`${sm._place ? sm._place + ": " : ""}machine "${sm.name}" has no exit`);
     }
 
     for (const name of sm._stateOrder) {
-      if (states[name]) {
-        fail(`duplicate state name "${name}" across machines`);
-      }
       const entry = sm._states.get(name);
+      if (states[name]) {
+        fail(`${entry.place ? entry.place + ": " : ""}duplicate state name "${name}" across machines`);
+      }
       const val = entry.value;
       order.push(name);
       if (val instanceof StateMachine) {
@@ -718,7 +724,7 @@ function flattenAndValidate(rootSM) {
       const ex = sm._exits.get(exName);
       const key = exitKey(parentName, exName);
       if (states[key]) {
-        fail(`duplicate state/exit name "${key}"`);
+        fail(`${ex.place ? ex.place + ": " : ""}duplicate state/exit name "${key}"`);
       }
       order.push(key);
       states[key] = {
@@ -887,32 +893,51 @@ function buildProbeVectors(assignments) {
   return { exact: false, vectors };
 }
 
-function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments) {
+function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
       fail(`outcome "${o}" is not declared on this step`);
     }
   };
+  const note = (method, o) => {
+    if (recordCall) {
+      recordCall(`${prefix || ""}${method}(${o})`);
+    }
+  };
+  const dummyEntries = (assignments || []).map((a) =>
+    Object.freeze({
+      slot: a.slot,
+      role: a.role.name,
+      model: "",
+      outcome: a.outcomes[0].name,
+      answer: "",
+      reroute: a.outcomes[0].name === REROUTED ? "target" : "",
+    })
+  );
   const view = {
-    outcomes: Object.freeze([]),
+    outcomes: Object.freeze(dummyEntries),
     all(o) {
       checkOutcome(o);
+      note("all", o);
       return boolVal;
     },
     any(o) {
       checkOutcome(o);
+      note("any", o);
       return boolVal;
     },
     none(o) {
       checkOutcome(o);
+      note("none", o);
       return boolVal;
     },
     count(o) {
       checkOutcome(o);
+      note("count", o);
       return boolVal ? 1 : 0;
     },
   };
-  if (assignments) {
+  if (allowOf) {
     view.of = (slotOrRole) => {
       const name = slotOrRole instanceof Role ? slotOrRole.name : String(slotOrRole);
       let matched = assignments.filter((a) => a.slot === name);
@@ -926,10 +951,63 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments) {
       for (const a of matched) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
-      return makeShortCircuitProbe(boolVal, subAllowed, null);
+      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`);
     };
   }
   return Object.freeze(view);
+}
+
+function buildProbeEntrySets(assignments, vectors) {
+  const sets = [];
+  // Multiplicity 1: one launch per assignment.
+  for (const vec of vectors) {
+    sets.push(
+      assignments.map((a, i) => ({
+        assignIdx: i,
+        slot: a.slot,
+        role: a.role.name,
+        model: "",
+        outcome: vec[i],
+        answer: "",
+        reroute: vec[i] === REROUTED ? "target" : "",
+      }))
+    );
+  }
+  // Multiplicity 2: two launches per assignment (homogeneous per vector, plus distinct-outcome pairs).
+  for (const vec of vectors) {
+    const entries = [];
+    for (let i = 0; i < assignments.length; i++) {
+      const a = assignments[i];
+      const rr = vec[i] === REROUTED ? "target" : "";
+      entries.push({ assignIdx: i, slot: a.slot, role: a.role.name, model: "m1", outcome: vec[i], answer: "", reroute: rr });
+      entries.push({ assignIdx: i, slot: a.slot, role: a.role.name, model: "m2", outcome: vec[i], answer: "", reroute: rr });
+    }
+    sets.push(entries);
+  }
+  let pairCount = 0;
+  for (let i = 0; i < assignments.length && pairCount < 64; i++) {
+    const a = assignments[i];
+    for (let p = 0; p < a.outcomes.length && pairCount < 64; p++) {
+      for (let q = p + 1; q < a.outcomes.length && pairCount < 64; q++) {
+        pairCount++;
+        const entries = [];
+        for (let j = 0; j < assignments.length; j++) {
+          const aj = assignments[j];
+          if (j === i) {
+            const o1 = a.outcomes[p].name;
+            const o2 = a.outcomes[q].name;
+            entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m1", outcome: o1, answer: "", reroute: o1 === REROUTED ? "target" : "" });
+            entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m2", outcome: o2, answer: "", reroute: o2 === REROUTED ? "target" : "" });
+          } else {
+            const o0 = aj.outcomes[0].name;
+            entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "", outcome: o0, answer: "", reroute: o0 === REROUTED ? "target" : "" });
+          }
+        }
+        sets.push(entries);
+      }
+    }
+  }
+  return sets;
 }
 
 function validateAgentStepTransitions(from, assignments, list, states) {
@@ -938,6 +1016,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     for (const o of a.outcomeSet) unionDeclared.add(o);
   }
   const { exact, vectors } = buildProbeVectors(assignments);
+  const entrySets = buildProbeEntrySets(assignments, vectors);
   const covered = assignments.map(() => new Set());
 
   for (const t of list) {
@@ -947,8 +1026,8 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     const toRerouted = Boolean(toState && toState.kind === "exit" && toBase === REROUTED);
 
     if (!raw.conditionFn) {
-      // Lead amendment 2: static outcome string on agent step means results.all(outcome),
-      // so EVERY assignment's declared outcome set D_i must contain it.
+      // A static outcome string on an agent step matches results.all(outcome),
+      // so every assignment's declared outcome set D_i must contain it.
       for (const a of assignments) {
         if (!a.outcomeSet.has(t.outcome)) {
           fail(
@@ -968,27 +1047,28 @@ function validateAgentStepTransitions(from, assignments, list, states) {
       continue;
     }
 
-    // Check both sides of || and && for undeclared outcomes or unknown slots/roles.
+    // Check both sides of || and && for undeclared outcomes or unknown slots/roles,
+    // and record called predicate terms to derive a readable label when omitted.
+    const recordedTerms = [];
+    const seenTerms = new Set();
+    const recordCall = (term) => {
+      if (!seenTerms.has(term)) {
+        seenTerms.add(term);
+        recordedTerms.push(term);
+      }
+    };
     for (const boolVal of [false, true]) {
       try {
-        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments));
+        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, ""));
       } catch (err) {
         fail(`${t.place ? t.place + ": " : ""}${err && err.message ? err.message : String(err)}`);
       }
     }
 
-    // Pure outcome predicate probing over valid vectors from each D_i.
+    // Pure outcome predicate probing over valid vectors from each D_i at multiplicities 1 and 2.
     let everTrue = false;
     let trueWithoutRerouted = false;
-    for (const vec of vectors) {
-      const entries = assignments.map((a, i) => ({
-        slot: a.slot,
-        role: a.role.name,
-        model: "",
-        outcome: vec[i],
-        answer: "",
-        reroute: vec[i] === REROUTED ? "target" : "",
-      }));
+    for (const entries of entrySets) {
       const resView = makeResultsView(entries, unionDeclared, assignments);
       let matched = false;
       try {
@@ -998,11 +1078,11 @@ function validateAgentStepTransitions(from, assignments, list, states) {
       }
       if (matched) {
         everTrue = true;
-        if (!vec.includes(REROUTED)) {
+        if (!entries.some((e) => e.outcome === REROUTED)) {
           trueWithoutRerouted = true;
         }
-        for (let i = 0; i < assignments.length; i++) {
-          covered[i].add(vec[i]);
+        for (const e of entries) {
+          covered[e.assignIdx].add(e.outcome);
         }
       }
     }
@@ -1011,6 +1091,12 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     }
     if (toRerouted && trueWithoutRerouted) {
       fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" can fire without a "rerouted" outcome`);
+    }
+    if (!toRerouted && everTrue && !trueWithoutRerouted) {
+      fail(`${t.place ? t.place + ": " : ""}rerouted transition from "${from}" must target a "rerouted" exit`);
+    }
+    if (!t.label && recordedTerms.length > 0) {
+      t.label = recordedTerms.join(", ");
     }
   }
 
@@ -1037,17 +1123,16 @@ function runInstruction(fnOrStr, b, task) {
 function buildStepBriefs(stateInfo, task, probeMode) {
   if (stateInfo.kind === "owner") {
     const b = new BriefBuilder("owner", "", "");
-    let dynamicSkipped = false;
     if (probeMode) {
       try {
         runInstruction(stateInfo.state._instruction, b, task);
       } catch (_e) {
-        dynamicSkipped = true;
+        b._dynamicSkipped = true;
       }
     } else {
       runInstruction(stateInfo.state._instruction, b, task);
     }
-    return { briefs: [b.toJSON([])], dynamicSkipped };
+    return { briefs: [b.toJSON([])], dynamicSkipped: b._dynamicSkipped };
   }
 
   if (stateInfo.kind !== "agent") {
@@ -1057,7 +1142,7 @@ function buildStepBriefs(stateInfo, task, probeMode) {
   const assignments = stateInfo.state._assignments;
   const usedSlots = new Set(assignments.map((a) => a.slot));
   const builders = [];
-  let dynamicSkipped = false;
+  let anyDynamicSkipped = false;
 
   for (const a of assignments) {
     const b = new BriefBuilder("assignment", a.slot, a.role.name);
@@ -1066,7 +1151,8 @@ function buildStepBriefs(stateInfo, task, probeMode) {
         try {
           a.role._initFn(b, task);
         } catch (_e) {
-          dynamicSkipped = true;
+          b._dynamicSkipped = true;
+          anyDynamicSkipped = true;
         }
       } else {
         a.role._initFn(b, task);
@@ -1079,7 +1165,8 @@ function buildStepBriefs(stateInfo, task, probeMode) {
       try {
         runInstruction(a.instruction, b, task);
       } catch (_e) {
-        dynamicSkipped = true;
+        b._dynamicSkipped = true;
+        anyDynamicSkipped = true;
       }
     } else {
       runInstruction(a.instruction, b, task);
@@ -1117,7 +1204,8 @@ function buildStepBriefs(stateInfo, task, probeMode) {
           try {
             h.role._initFn(hb, task);
           } catch (_e) {
-            dynamicSkipped = true;
+            hb._dynamicSkipped = true;
+            anyDynamicSkipped = true;
           }
         } else {
           h.role._initFn(hb, task);
@@ -1127,7 +1215,8 @@ function buildStepBriefs(stateInfo, task, probeMode) {
         try {
           runInstruction(h.instruction, hb, task);
         } catch (_e) {
-          dynamicSkipped = true;
+          hb._dynamicSkipped = true;
+          anyDynamicSkipped = true;
         }
       } else {
         runInstruction(h.instruction, hb, task);
@@ -1137,7 +1226,7 @@ function buildStepBriefs(stateInfo, task, probeMode) {
     out.push(builder.toJSON(helperJSONs));
   }
 
-  return { briefs: out, dynamicSkipped };
+  return { briefs: out, dynamicSkipped: anyDynamicSkipped };
 }
 
 function loadWorkflow(mod) {

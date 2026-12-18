@@ -15,7 +15,7 @@ import (
 type WalkInput struct {
 	Raw        string
 	Single     string
-	BySlot     map[string]string
+	BySlot     map[string][]string
 	Positional []string
 	Reroute    string
 }
@@ -68,14 +68,14 @@ func ParseWalkInput(raw string) (WalkInput, error) {
 		}
 	}
 	if hasEq {
-		in.BySlot = make(map[string]string, len(parts))
+		in.BySlot = make(map[string][]string, len(parts))
 		for _, p := range parts {
 			slot, val, ok := strings.Cut(strings.TrimSpace(p), "=")
 			if !ok || slot == "" || val == "" {
 				return WalkInput{}, fmt.Errorf("invalid slot outcome %q: want slot=OUTCOME", p)
 			}
 			out, rerouteWf := splitReroute(val)
-			in.BySlot[slot] = out
+			in.BySlot[slot] = append(in.BySlot[slot], out)
 			if rerouteWf != "" {
 				in.Reroute = rerouteWf
 			}
@@ -114,15 +114,9 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 	rounds := map[string]int{}
 	data := map[string]string{}
 	var history []HistoryEntry
+	var visitKept []map[string]bool
 	answersByStep := map[string][]string{}
 	var allAnswers []string
-	type keptRec struct {
-		step  string
-		role  string
-		path  string
-		edges []Edge
-	}
-	var keptHistory []keptRec
 	inputIdx := 0
 
 	lastBriefFn := func(curStep string) func(role string, inGroup bool) string {
@@ -131,15 +125,22 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			group = st.Parent
 		}
 		return func(role string, inGroup bool) string {
-			for i := len(keptHistory) - 1; i >= 0; i-- {
-				rec := keptHistory[i]
+			for i := len(history) - 1; i >= 0; i-- {
+				h := history[i]
 				if inGroup && group != "" {
-					if !snap.Graph.InMachine(rec.step, group) || edgesLeaveGroup(rec.edges, group, &snap.Graph) {
+					if !snap.Graph.InMachine(h.Step, group) || edgesLeaveGroup(h.Edges, group, &snap.Graph) {
 						break
 					}
 				}
-				if rec.role == role && rec.path != "" {
-					return rec.path
+				keptSlots := visitKept[i]
+				if len(keptSlots) == 0 {
+					continue
+				}
+				for j := len(h.Reports) - 1; j >= 0; j-- {
+					r := h.Reports[j]
+					if keptSlots[r.Slot] && r.Role == role && r.BriefPath != "" {
+						return r.BriefPath
+					}
 				}
 			}
 			return ""
@@ -211,10 +212,6 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 						return res, err
 					}
 					outcomes = []LaunchOutcome{{Outcome: namedVal, Reroute: in.Reroute}}
-				} else if inputIdx < len(inputs) && inputs[inputIdx].Single != "" && hasDeclaredOutcome(st.Outcomes, inputs[inputIdx].Single) {
-					in := inputs[inputIdx]
-					inputIdx++
-					outcomes = []LaunchOutcome{{Outcome: in.Single, Reroute: in.Reroute}}
 				} else {
 					res.Steps = append(res.Steps, ws)
 					return res, codeErr
@@ -290,6 +287,39 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			}
 		}
 
+		var histReports []HistoryReport
+		var keptSlots map[string]bool
+		if st.Kind == KindAgent {
+			keptSlots = map[string]bool{}
+			for _, b := range stepBriefs {
+				if b.Kind == "assignment" && b.Keep {
+					keptSlots[b.Slot] = true
+				}
+			}
+			for i, o := range outcomes {
+				briefPath, _ := rundir.Brief(".lgtm", "WALK", cur, round, 1, o.Slot, o.Model)
+				ansPath, _ := rundir.Answer(".lgtm", "WALK", cur, round, 1, o.Slot, o.Model)
+				outcomes[i].Answer = ansPath
+				if ansPath != "" {
+					answersByStep[cur] = append(answersByStep[cur], ansPath)
+					allAnswers = append(allAnswers, ansPath)
+				}
+				histReports = append(histReports, HistoryReport{
+					Seq:        i + 1,
+					Slot:       o.Slot,
+					Attempt:    1,
+					Role:       o.Role,
+					Model:      o.Model,
+					BriefPath:  briefPath,
+					AnswerPath: ansPath,
+					Outcome:    o.Outcome,
+					Reroute:    o.Reroute,
+				})
+			}
+			tc.Answers[cur] = slices.Clone(answersByStep[cur])
+			tc.AllAnswers = slices.Clone(allAnswers)
+		}
+
 		ev, err := snap.Evaluate(ctx, cur, tc, outcomes, taken)
 		if err != nil {
 			res.Steps = append(res.Steps, ws)
@@ -300,36 +330,6 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 		ws.Next = ev.Next
 		res.Steps = append(res.Steps, ws)
 
-		var histReports []HistoryReport
-		if st.Kind == KindAgent {
-			keptSlots := map[string]bool{}
-			for _, b := range stepBriefs {
-				if b.Kind == "assignment" && b.Keep {
-					keptSlots[b.Slot] = true
-				}
-			}
-			for i, o := range outcomes {
-				briefPath, _ := rundir.Brief(".lgtm", "WALK", cur, round, 1, o.Slot, "")
-				ansPath, _ := rundir.Answer(".lgtm", "WALK", cur, round, 1, o.Slot, "")
-				if ansPath != "" {
-					answersByStep[cur] = append(answersByStep[cur], ansPath)
-					allAnswers = append(allAnswers, ansPath)
-				}
-				if keptSlots[o.Slot] {
-					keptHistory = append(keptHistory, keptRec{step: cur, role: o.Role, path: briefPath, edges: ev.Edges})
-				}
-				histReports = append(histReports, HistoryReport{
-					Seq:        i + 1,
-					Slot:       o.Slot,
-					Attempt:    1,
-					Role:       o.Role,
-					BriefPath:  briefPath,
-					AnswerPath: ansPath,
-					Outcome:    o.Outcome,
-					Reroute:    o.Reroute,
-				})
-			}
-		}
 		history = append(history, HistoryEntry{
 			Step:    cur,
 			Round:   round,
@@ -337,6 +337,7 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			Edges:   ev.Edges,
 			Reports: histReports,
 		})
+		visitKept = append(visitKept, keptSlots)
 
 		if st.Kind == KindOwner {
 			clear(taken)
@@ -356,8 +357,11 @@ func matchNamedCodeInput(inputs []WalkInput, idx int, step string) (string, bool
 	if idx >= len(inputs) || len(inputs[idx].BySlot) != 1 {
 		return "", false
 	}
-	val, ok := inputs[idx].BySlot[step]
-	return val, ok
+	vals, ok := inputs[idx].BySlot[step]
+	if !ok || len(vals) != 1 {
+		return "", false
+	}
+	return vals[0], true
 }
 
 func hasDeclaredOutcome(declared []OutcomeSpec, name string) bool {
@@ -402,34 +406,67 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 	out := make([]LaunchOutcome, 0, len(st.Assignments))
 	switch {
 	case len(in.BySlot) > 0:
+		known := make(map[string]bool, len(st.Assignments))
 		for _, a := range st.Assignments {
-			val, ok := in.BySlot[a.Slot]
-			if !ok {
+			known[a.Slot] = true
+		}
+		for slot := range in.BySlot {
+			if !known[slot] {
+				return nil, fmt.Errorf("step %q: unknown slot %q in %q", st.Name, slot, in.Raw)
+			}
+		}
+		for _, a := range st.Assignments {
+			vals := in.BySlot[a.Slot]
+			if len(vals) == 0 {
 				return nil, fmt.Errorf("step %q: missing outcome for slot %q in %q", st.Name, a.Slot, in.Raw)
 			}
-			if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
-				return nil, err
+			for i, val := range vals {
+				if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+					return nil, err
+				}
+				model := ""
+				if len(vals) >= 2 {
+					model = fmt.Sprintf("m%d", i+1)
+				}
+				rr := ""
+				if val == ReroutedOutcome {
+					rr = in.Reroute
+				}
+				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Model: model, Outcome: val, Reroute: rr})
 			}
-			rr := ""
-			if val == ReroutedOutcome {
-				rr = in.Reroute
-			}
-			out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val, Reroute: rr})
 		}
 	case len(in.Positional) > 0:
-		if len(in.Positional) != len(st.Assignments) {
-			return nil, fmt.Errorf("step %q has %d assignments, got %d outcomes in %q", st.Name, len(st.Assignments), len(in.Positional), in.Raw)
-		}
-		for i, a := range st.Assignments {
-			val := in.Positional[i]
-			if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
-				return nil, err
+		if len(st.Assignments) == 1 {
+			a := st.Assignments[0]
+			for i, val := range in.Positional {
+				if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+					return nil, err
+				}
+				model := ""
+				if len(in.Positional) >= 2 {
+					model = fmt.Sprintf("m%d", i+1)
+				}
+				rr := ""
+				if val == ReroutedOutcome {
+					rr = in.Reroute
+				}
+				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Model: model, Outcome: val, Reroute: rr})
 			}
-			rr := ""
-			if val == ReroutedOutcome {
-				rr = in.Reroute
+		} else {
+			if len(in.Positional) != len(st.Assignments) {
+				return nil, fmt.Errorf("step %q has %d assignments, got %d outcomes in %q", st.Name, len(st.Assignments), len(in.Positional), in.Raw)
 			}
-			out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val, Reroute: rr})
+			for i, a := range st.Assignments {
+				val := in.Positional[i]
+				if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+					return nil, err
+				}
+				rr := ""
+				if val == ReroutedOutcome {
+					rr = in.Reroute
+				}
+				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val, Reroute: rr})
+			}
 		}
 	default:
 		for _, a := range st.Assignments {

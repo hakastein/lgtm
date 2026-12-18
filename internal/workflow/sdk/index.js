@@ -7,9 +7,16 @@ const REROUTED = "rerouted";
 const LIMIT_SYM = Symbol("lgtm.limit");
 const REROUTE_SYM = Symbol("lgtm.reroute");
 const BRIEF_REF_SYM = Symbol("lgtm.briefRef");
+const VALIDATION_ERR_SYM = Symbol("lgtm.validationError");
 
 function fail(msg) {
   throw new Error(msg);
+}
+
+function validationFail(msg) {
+  const err = new Error(msg);
+  err[VALIDATION_ERR_SYM] = true;
+  throw err;
 }
 
 function limit(n) {
@@ -382,6 +389,7 @@ class BriefBuilder {
     this._continuesPath = "";
     this._interactive = false;
     this._dynamicSkipped = false;
+    this._dynamicError = "";
     this._items = [];
     this._helpers = [];
   }
@@ -490,6 +498,7 @@ class BriefBuilder {
     this._continuesPath = "";
     this._interactive = false;
     this._dynamicSkipped = false;
+    this._dynamicError = "";
     this._items = [];
     return this;
   }
@@ -512,6 +521,7 @@ class BriefBuilder {
       continuesPath: this._continuesPath,
       interactive: this._interactive,
       dynamicSkipped: this._dynamicSkipped,
+      dynamicError: this._dynamicError,
       items: this._items,
       helpers: resolvedHelpers || [],
     };
@@ -596,14 +606,27 @@ function makeTaskProxy(tc, mutableData) {
   return { task: Object.freeze(taskObj), dataStore };
 }
 
-function makeResultsView(entries, allowedOutcomes, assignments) {
+function wrapOutcomesArray(arr, onCount) {
+  if (!onCount) return arr;
+  return new Proxy(arr, {
+    get(target, prop, receiver) {
+      if (prop === "length") {
+        onCount();
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
+function makeResultsView(entries, allowedOutcomes, assignments, onCount) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
-      fail(`outcome "${o}" is not declared on this step`);
+      validationFail(`outcome "${o}" is not declared on this step`);
     }
   };
+  const frozenEntries = Object.freeze(entries.map((e) => Object.freeze(Object.assign({}, e))));
   const view = {
-    outcomes: Object.freeze(entries.map((e) => Object.freeze(Object.assign({}, e)))),
+    outcomes: wrapOutcomesArray(frozenEntries, onCount),
     all(o) {
       checkOutcome(o);
       return entries.length > 0 && entries.every((e) => e.outcome === o);
@@ -618,6 +641,7 @@ function makeResultsView(entries, allowedOutcomes, assignments) {
     },
     count(o) {
       checkOutcome(o);
+      if (onCount) onCount();
       let n = 0;
       for (const e of entries) {
         if (e.outcome === o) n++;
@@ -633,7 +657,7 @@ function makeResultsView(entries, allowedOutcomes, assignments) {
         matched = assignments.filter((a) => a.role.name === name);
       }
       if (matched.length === 0) {
-        fail(`unknown slot or role "${name}" in results.of(...)`);
+        validationFail(`unknown slot or role "${name}" in results.of(...)`);
       }
       const subSlots = new Set(matched.map((a) => a.slot));
       const subAllowed = new Set();
@@ -641,7 +665,7 @@ function makeResultsView(entries, allowedOutcomes, assignments) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
       const subEntries = entries.filter((e) => subSlots.has(e.slot));
-      return makeResultsView(subEntries, subAllowed, null);
+      return makeResultsView(subEntries, subAllowed, null, onCount);
     };
   }
   return Object.freeze(view);
@@ -893,10 +917,10 @@ function buildProbeVectors(assignments) {
   return { exact: false, vectors };
 }
 
-function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix) {
+function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix, onCount) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
-      fail(`outcome "${o}" is not declared on this step`);
+      validationFail(`outcome "${o}" is not declared on this step`);
     }
   };
   const note = (method, o) => {
@@ -904,18 +928,20 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
       recordCall(`${prefix || ""}${method}(${o})`);
     }
   };
-  const dummyEntries = (assignments || []).map((a) =>
-    Object.freeze({
-      slot: a.slot,
-      role: a.role.name,
-      model: "",
-      outcome: a.outcomes[0].name,
-      answer: "",
-      reroute: a.outcomes[0].name === REROUTED ? "target" : "",
-    })
+  const dummyEntries = Object.freeze(
+    (assignments || []).map((a) =>
+      Object.freeze({
+        slot: a.slot,
+        role: a.role.name,
+        model: "",
+        outcome: a.outcomes[0].name,
+        answer: "",
+        reroute: a.outcomes[0].name === REROUTED ? "target" : "",
+      })
+    )
   );
   const view = {
-    outcomes: Object.freeze(dummyEntries),
+    outcomes: wrapOutcomesArray(dummyEntries, onCount),
     all(o) {
       checkOutcome(o);
       note("all", o);
@@ -934,6 +960,7 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
     count(o) {
       checkOutcome(o);
       note("count", o);
+      if (onCount) onCount();
       return boolVal ? 1 : 0;
     },
   };
@@ -945,24 +972,68 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
         matched = assignments.filter((a) => a.role.name === name);
       }
       if (matched.length === 0) {
-        fail(`unknown slot or role "${name}" in results.of(...)`);
+        validationFail(`unknown slot or role "${name}" in results.of(...)`);
       }
       const subAllowed = new Set();
       for (const a of matched) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
-      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`);
+      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`, onCount);
     };
   }
   return Object.freeze(view);
 }
 
+function derivePredicateLabel(fn, recordedTerms) {
+  const src = String(fn || "").trim();
+  let param = "";
+  let body = "";
+
+  const arrowMatch = src.match(/^\(?([A-Za-z_$][\w$]*)\)?\s*=>\s*([\s\S]+)$/);
+  if (arrowMatch) {
+    param = arrowMatch[1];
+    body = arrowMatch[2].trim();
+  } else {
+    const fnMatch = src.match(/^function(?:\s+[A-Za-z_$][\w$]*)?\s*\(\s*([A-Za-z_$][\w$]*)\s*\)\s*([\s\S]+)$/);
+    if (fnMatch) {
+      param = fnMatch[1];
+      body = fnMatch[2].trim();
+    }
+  }
+
+  if (body.startsWith("{") && body.endsWith("}")) {
+    const inner = body.slice(1, -1).trim();
+    const retMatch = inner.match(/^return\s+([\s\S]+?);?$/);
+    if (retMatch && !retMatch[1].includes(";")) {
+      body = retMatch[1].trim();
+    } else {
+      body = "";
+    }
+  }
+
+  if (body && param) {
+    let expr = body.replace(/\s+/g, " ");
+    const paramRe = new RegExp(`\\b${param}\\.`, "g");
+    expr = expr.replace(paramRe, "");
+    expr = expr.replace(/\b(all|any|none|count|of)\(\s*["'`]([^"'`]+)["'`]\s*\)/g, "$1($2)");
+    expr = expr.replace(/"/g, "'");
+    if (expr.length > 0 && expr.length <= 120) {
+      return expr;
+    }
+  }
+  if (recordedTerms.length > 0) {
+    return recordedTerms.join(", ");
+  }
+  return "";
+}
+
 function buildProbeEntrySets(assignments, vectors) {
   const sets = [];
-  // Multiplicity 1: one launch per assignment.
+  // Multiplicity 1: one launch per assignment (used for coverage as well as satisfiability).
   for (const vec of vectors) {
-    sets.push(
-      assignments.map((a, i) => ({
+    sets.push({
+      coverable: true,
+      entries: assignments.map((a, i) => ({
         assignIdx: i,
         slot: a.slot,
         role: a.role.name,
@@ -970,10 +1041,10 @@ function buildProbeEntrySets(assignments, vectors) {
         outcome: vec[i],
         answer: "",
         reroute: vec[i] === REROUTED ? "target" : "",
-      }))
-    );
+      })),
+    });
   }
-  // Multiplicity 2: two launches per assignment (homogeneous per vector, plus distinct-outcome pairs).
+  // Homogeneous multiplicity 2: two launches per assignment sharing vec[i].
   for (const vec of vectors) {
     const entries = [];
     for (let i = 0; i < assignments.length; i++) {
@@ -982,32 +1053,45 @@ function buildProbeEntrySets(assignments, vectors) {
       entries.push({ assignIdx: i, slot: a.slot, role: a.role.name, model: "m1", outcome: vec[i], answer: "", reroute: rr });
       entries.push({ assignIdx: i, slot: a.slot, role: a.role.name, model: "m2", outcome: vec[i], answer: "", reroute: rr });
     }
-    sets.push(entries);
+    sets.push({ coverable: false, entries });
   }
+  // Mixed multiplicity 2: one assignment carries a distinct-outcome pair while other slots vary across vectors (up to 256 sets).
+  const MAX_MIXED_PAIRS = 256;
   let pairCount = 0;
-  for (let i = 0; i < assignments.length && pairCount < 64; i++) {
+  let mixedTruncated = false;
+  for (let i = 0; i < assignments.length && !mixedTruncated; i++) {
     const a = assignments[i];
-    for (let p = 0; p < a.outcomes.length && pairCount < 64; p++) {
-      for (let q = p + 1; q < a.outcomes.length && pairCount < 64; q++) {
-        pairCount++;
-        const entries = [];
-        for (let j = 0; j < assignments.length; j++) {
-          const aj = assignments[j];
-          if (j === i) {
-            const o1 = a.outcomes[p].name;
-            const o2 = a.outcomes[q].name;
-            entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m1", outcome: o1, answer: "", reroute: o1 === REROUTED ? "target" : "" });
-            entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m2", outcome: o2, answer: "", reroute: o2 === REROUTED ? "target" : "" });
-          } else {
-            const o0 = aj.outcomes[0].name;
-            entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "", outcome: o0, answer: "", reroute: o0 === REROUTED ? "target" : "" });
+    for (let p = 0; p < a.outcomes.length && !mixedTruncated; p++) {
+      for (let q = p + 1; q < a.outcomes.length && !mixedTruncated; q++) {
+        const o1 = a.outcomes[p].name;
+        const o2 = a.outcomes[q].name;
+        const seenOther = new Set();
+        for (const vec of vectors) {
+          const otherKey = vec.map((v, idx) => (idx === i ? "" : v)).join("\x00");
+          if (seenOther.has(otherKey)) continue;
+          seenOther.add(otherKey);
+          if (pairCount >= MAX_MIXED_PAIRS) {
+            mixedTruncated = true;
+            break;
           }
+          pairCount++;
+          const entries = [];
+          for (let j = 0; j < assignments.length; j++) {
+            const aj = assignments[j];
+            if (j === i) {
+              entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m1", outcome: o1, answer: "", reroute: o1 === REROUTED ? "target" : "" });
+              entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m2", outcome: o2, answer: "", reroute: o2 === REROUTED ? "target" : "" });
+            } else {
+              const oj = vec[j];
+              entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "", outcome: oj, answer: "", reroute: oj === REROUTED ? "target" : "" });
+            }
+          }
+          sets.push({ coverable: false, entries });
         }
-        sets.push(entries);
       }
     }
   }
-  return sets;
+  return { sets, mixedTruncated };
 }
 
 function validateAgentStepTransitions(from, assignments, list, states) {
@@ -1016,7 +1100,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     for (const o of a.outcomeSet) unionDeclared.add(o);
   }
   const { exact, vectors } = buildProbeVectors(assignments);
-  const entrySets = buildProbeEntrySets(assignments, vectors);
+  const { sets: entrySets, mixedTruncated } = buildProbeEntrySets(assignments, vectors);
   const covered = assignments.map(() => new Set());
 
   for (const t of list) {
@@ -1048,7 +1132,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     }
 
     // Check both sides of || and && for undeclared outcomes or unknown slots/roles,
-    // and record called predicate terms to derive a readable label when omitted.
+    // and record called predicate terms as a label fallback.
     const recordedTerms = [];
     const seenTerms = new Set();
     const recordCall = (term) => {
@@ -1057,19 +1141,25 @@ function validateAgentStepTransitions(from, assignments, list, states) {
         recordedTerms.push(term);
       }
     };
+    let usedCount = false;
+    const markCount = () => {
+      usedCount = true;
+    };
     for (const boolVal of [false, true]) {
       try {
-        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, ""));
+        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, "", markCount));
       } catch (err) {
-        fail(`${t.place ? t.place + ": " : ""}${err && err.message ? err.message : String(err)}`);
+        if (err && err[VALIDATION_ERR_SYM]) {
+          fail(`${t.place ? t.place + ": " : ""}${err.message}`);
+        }
       }
     }
 
     // Pure outcome predicate probing over valid vectors from each D_i at multiplicities 1 and 2.
     let everTrue = false;
     let trueWithoutRerouted = false;
-    for (const entries of entrySets) {
-      const resView = makeResultsView(entries, unionDeclared, assignments);
+    for (const { entries, coverable } of entrySets) {
+      const resView = makeResultsView(entries, unionDeclared, assignments, markCount);
       let matched = false;
       try {
         matched = Boolean(raw.conditionFn(resView));
@@ -1081,12 +1171,14 @@ function validateAgentStepTransitions(from, assignments, list, states) {
         if (!entries.some((e) => e.outcome === REROUTED)) {
           trueWithoutRerouted = true;
         }
-        for (const e of entries) {
-          covered[e.assignIdx].add(e.outcome);
+        if (coverable) {
+          for (const e of entries) {
+            covered[e.assignIdx].add(e.outcome);
+          }
         }
       }
     }
-    if (exact && !everTrue) {
+    if (exact && !mixedTruncated && !usedCount && !everTrue) {
       fail(`${t.place ? t.place + ": " : ""}transition condition from "${from}" is unsatisfiable for all declared outcomes`);
     }
     if (toRerouted && trueWithoutRerouted) {
@@ -1095,8 +1187,11 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     if (!toRerouted && everTrue && !trueWithoutRerouted) {
       fail(`${t.place ? t.place + ": " : ""}rerouted transition from "${from}" must target a "rerouted" exit`);
     }
-    if (!t.label && recordedTerms.length > 0) {
-      t.label = recordedTerms.join(", ");
+    if (!t.label) {
+      const derived = derivePredicateLabel(raw.conditionFn, recordedTerms);
+      if (derived) {
+        t.label = derived;
+      }
     }
   }
 
@@ -1121,13 +1216,15 @@ function runInstruction(fnOrStr, b, task) {
 }
 
 function buildStepBriefs(stateInfo, task, probeMode) {
+  const errMsg = (e) => (e && e.message ? e.message : String(e));
   if (stateInfo.kind === "owner") {
     const b = new BriefBuilder("owner", "", "");
     if (probeMode) {
       try {
         runInstruction(stateInfo.state._instruction, b, task);
-      } catch (_e) {
+      } catch (e) {
         b._dynamicSkipped = true;
+        b._dynamicError = errMsg(e);
       }
     } else {
       runInstruction(stateInfo.state._instruction, b, task);
@@ -1150,8 +1247,9 @@ function buildStepBriefs(stateInfo, task, probeMode) {
       if (probeMode) {
         try {
           a.role._initFn(b, task);
-        } catch (_e) {
+        } catch (e) {
           b._dynamicSkipped = true;
+          b._dynamicError = b._dynamicError || errMsg(e);
           anyDynamicSkipped = true;
         }
       } else {
@@ -1164,8 +1262,9 @@ function buildStepBriefs(stateInfo, task, probeMode) {
     if (probeMode) {
       try {
         runInstruction(a.instruction, b, task);
-      } catch (_e) {
+      } catch (e) {
         b._dynamicSkipped = true;
+        b._dynamicError = b._dynamicError || errMsg(e);
         anyDynamicSkipped = true;
       }
     } else {
@@ -1203,8 +1302,9 @@ function buildStepBriefs(stateInfo, task, probeMode) {
         if (probeMode) {
           try {
             h.role._initFn(hb, task);
-          } catch (_e) {
+          } catch (e) {
             hb._dynamicSkipped = true;
+            hb._dynamicError = hb._dynamicError || errMsg(e);
             anyDynamicSkipped = true;
           }
         } else {
@@ -1214,8 +1314,9 @@ function buildStepBriefs(stateInfo, task, probeMode) {
       if (probeMode) {
         try {
           runInstruction(h.instruction, hb, task);
-        } catch (_e) {
+        } catch (e) {
           hb._dynamicSkipped = true;
+          hb._dynamicError = hb._dynamicError || errMsg(e);
           anyDynamicSkipped = true;
         }
       } else {

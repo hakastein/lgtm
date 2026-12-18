@@ -16,17 +16,13 @@ start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks �
 
 ## 1. Start
 
-Run `lgtm config` and `lgtm workflow list`, and check which settings files and workflow files exist on disk at the paths in [SETTINGS.md](SETTINGS.md):
+Run `lgtm config` and `lgtm workflow list`, and inspect the personal and repository settings and workflow paths in [SETTINGS.md](SETTINGS.md) on disk once — workflow discovery runs independently of `no settings`, and `sources` in `lgtm config` lists only layers with winning keys. When either command refuses with a problem, read the existing files and keep the refusal.
 
-- `lgtm config` refuses with `no settings` when none of the three YAML settings files exists; workflow discovery runs independently, so still check `lgtm workflow list` and the files on disk.
-- `lgtm config` prints merged settings and `sources`; `sources` lists only layers that hold winning keys (an overridden file does not appear there), so check the settings files on disk directly as well.
-- `lgtm config` or `lgtm workflow list` refuses with a problem: read the existing files of [SETTINGS.md](SETTINGS.md) to see what is there, and keep the refusal.
-
-Classify the setup from the files found on disk:
+Classify the setup from that disk check:
 
 - **First setup:** neither personal nor repository settings or workflow files exist.
-- **New repository:** only personal settings or workflow files exist, and no repository files exist (`lgtm.yaml`, `lgtm.local.yaml`, or `lgtm/workflows/*.js`), with the personal files as the starting point.
-- **Change:** any repository file exists (`lgtm.yaml`, `lgtm.local.yaml`, or `lgtm/workflows/*.js`), even when `lgtm config` reports `no settings`; the files found are the starting point, and any refusal from `lgtm config` or `lgtm workflow list` is what the change fixes first.
+- **New repository:** only personal settings or workflow files exist; those personal files are the starting point.
+- **Change:** any repository settings or workflow file exists (even when `lgtm config` reports `no settings`); the files found are the starting point, and any refusal from `lgtm config` or `lgtm workflow list` is what the change fixes first.
 
 ## 2. Announce
 

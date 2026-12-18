@@ -599,7 +599,6 @@ func (tx *Tx) CurrentVisit(id string) (int, *pipeline.Visit, error) {
 	return seq, &v, nil
 }
 
-// UpsertLaunchReport inserts or updates one launch_reports row on (run, task, visit_seq, slot, seq).
 func (tx *Tx) UpsertLaunchReport(id string, visitSeq int, lr pipeline.LaunchReport) error {
 	_, err := tx.tx.Exec(`INSERT INTO launch_reports (run, task, visit_seq, slot, seq, attempt, role, model, brief_path, answer_path, outcome, reason, reroute_workflow, superseded, reported_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

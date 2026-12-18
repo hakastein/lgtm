@@ -29,7 +29,7 @@ declare module "lgtm" {
     /** Sets the persona/voice file path for this launch (emitted separately from read). */
     soul(path: string): this;
     /** Appends an inline instruction line to the brief; null, undefined, and empty strings are ignored. */
-    say(text: string): this;
+    say(text?: string | null): this;
     /** Adds a skill name that the agent must load before starting. */
     skill(name: string): this;
     /** Attaches one or more file paths (such as prior answers); null, undefined, and empty entries are ignored. */
@@ -87,9 +87,9 @@ declare module "lgtm" {
     readonly taskFile: string;
     readonly history: ReadonlyArray<HistoryEntry>;
     readonly data: Readonly<Record<string, string>>;
-    /** Returns active non-superseded answer paths, optionally filtered to a single step, oldest round first. */
+    /** Returns active non-superseded answer paths, optionally filtered to a single step, ordered by visit, assignment, and per-slot sequence. */
     answers(step?: string): string[];
-    /** Returns the newest active answer path for the given step, or null if none exists. */
+    /** Returns the last active answer path for the given step in visit, assignment, and per-slot sequence order (not report wall-clock time), or null if none exists. */
     lastAnswer(step: string): string | null;
     /** Returns a {@link BriefRef} for the role's most recent kept brief (set inGroup to scope to the current nested machine). */
     lastBrief(roleOrName: Role | string, opts?: { inGroup?: boolean }): BriefRef;
@@ -124,7 +124,7 @@ declare module "lgtm" {
 
   /** Outcome query interface passed to multi-assignment transition predicates. */
   export interface Results extends SubResults {
-    /** Narrows the results view to launches matching the given slot name or role. */
+    /** Narrows the results view to launches matching a slot name first (even when passed a {@link Role}), falling back to role name only if no slot matches; throws if neither exists on this step. */
     of(slotOrRole: Role | string): SubResults;
   }
 
@@ -204,7 +204,7 @@ declare module "lgtm" {
     addExit(name: string): this;
     /** Sets the initial state entered when this machine starts. */
     setStartState(name: string): this;
-    /** Adds an ordered transition from a state to a target state or exit, matching an outcome or predicate with optional limit, task guards, and diagram label. */
+    /** Adds an ordered transition from a state to a target state or exit, matching an outcome or predicate with optional limit, task guards, and diagram label. Predicate conditions are allowed on agent states only; {@link limit} guards are refused on owner states. */
     addTransition(
       from: string,
       to: string,

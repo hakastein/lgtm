@@ -170,10 +170,10 @@ func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string
 		switch {
 		case openModel != nil:
 			best = openModel
-		case openAny != nil:
-			best = openAny
 		case doneModel != nil:
 			best = doneModel
+		case openAny != nil:
+			best = openAny
 		case doneAny != nil:
 			best = doneAny
 		}

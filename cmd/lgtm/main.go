@@ -562,7 +562,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		Answers:  map[string][]string{},
 	}
 
-	checkBrief := func(step string, b workflow.Brief, parentNameModels []string) []rundir.LaunchKey {
+	checkBrief := func(step string, b workflow.Brief, parentCount int) []rundir.LaunchKey {
 		var keys []rundir.LaunchKey
 		where := fmt.Sprintf("%s.%s.%s", snap.Name, step, b.Slot)
 		if b.Kind == "owner" {
@@ -585,6 +585,13 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				}
 			}
 		}
+		slots := []string{b.Slot}
+		if b.Slot != "" && parentCount >= 2 {
+			slots = make([]string, parentCount)
+			for i := 0; i < parentCount; i++ {
+				slots[i] = helperLaunchSlot(b.Slot, i, parentCount)
+			}
+		}
 		if b.Command != "" {
 			fields := strings.Fields(b.Command)
 			if len(fields) > 0 {
@@ -593,8 +600,8 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				}
 			}
 			if b.Slot != "" {
-				for _, pm := range parentNameModels {
-					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: pm})
+				for _, sl := range slots {
+					keys = append(keys, rundir.LaunchKey{Slot: sl})
 				}
 			}
 		} else if b.Kind == "assignment" || b.Kind == "helper" {
@@ -604,13 +611,13 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 					addFail("%s: no models configured for role %s (set models.%s or models.default)", where, b.Role, b.Role)
 				}
 			} else if len(models) == 1 {
-				for _, pm := range parentNameModels {
-					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: pm})
+				for _, sl := range slots {
+					keys = append(keys, rundir.LaunchKey{Slot: sl})
 				}
 			} else {
-				for _, pm := range parentNameModels {
+				for _, sl := range slots {
 					for _, m := range models {
-						keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: combineHelperModel(pm, m)})
+						keys = append(keys, rundir.LaunchKey{Slot: sl, Model: m})
 					}
 				}
 			}
@@ -637,22 +644,27 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				if b.Slot != "" {
 					where += "." + b.Slot
 				}
-				fmt.Fprintf(out, "--    %s: dynamic brief skipped (needs runtime task)\n", where)
-			}
-			bKeys := checkBrief(name, b, []string{""})
-			keys = append(keys, bKeys...)
-			parentModels := []string{""}
-			if len(bKeys) >= 2 {
-				parentModels = make([]string, len(bKeys))
-				for i, k := range bKeys {
-					parentModels[i] = k.Model
+				if b.DynamicError != "" {
+					fmt.Fprintf(out, "--    %s: dynamic brief skipped: %s\n", where, b.DynamicError)
+				} else {
+					fmt.Fprintf(out, "--    %s: dynamic brief skipped\n", where)
 				}
+			}
+			bKeys := checkBrief(name, b, 1)
+			keys = append(keys, bKeys...)
+			parentCount := len(bKeys)
+			if parentCount < 1 {
+				parentCount = 1
 			}
 			for _, hb := range b.Helpers {
 				if hb.DynamicSkipped {
-					fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped (needs runtime task)\n", snap.Name, name, hb.Slot)
+					if hb.DynamicError != "" {
+						fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped: %s\n", snap.Name, name, hb.Slot, hb.DynamicError)
+					} else {
+						fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped\n", snap.Name, name, hb.Slot)
+					}
 				}
-				keys = append(keys, checkBrief(name, hb, parentModels)...)
+				keys = append(keys, checkBrief(name, hb, parentCount)...)
 			}
 		}
 		if len(keys) > 0 {
@@ -670,7 +682,11 @@ func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 		return nil, err
 	}
 	_, inGit := repo.Root(root)
-	trustLocal := !(inGit && repo.Tracked(root, settings.LocalFileName))
+	trustLocal := true
+	if inGit {
+		tracked, err := repo.Tracked(root, settings.LocalFileName)
+		trustLocal = err == nil && !tracked
+	}
 	s, err := settings.LoadWithLocalTrust(configDir, root, trustLocal, layers...)
 	if err != nil {
 		return nil, err

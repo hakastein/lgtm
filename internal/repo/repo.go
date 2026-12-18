@@ -201,9 +201,25 @@ func git(dir string, args ...string) (string, error) {
 }
 
 // Tracked reports whether rel is tracked by git in main.
-func Tracked(main, rel string) bool {
-	_, err := git(main, "ls-files", "--error-unmatch", "--", rel)
-	return err == nil
+// It returns (false, nil) only when git ls-files exits 1 because rel is untracked;
+// any other git failure returns a non-nil error so callers can fail closed.
+func Tracked(main, rel string) (bool, error) {
+	cmd := exec.Command("git", "-C", main, "ls-files", "--error-unmatch", "--", rel)
+	cmd.Env = append(CleanGitEnv(os.Environ()), "LC_ALL=C")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		msg := strings.TrimSpace(stderr.String())
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.Contains(msg, "did not match any file") {
+			return false, nil
+		}
+		if msg != "" {
+			return false, fmt.Errorf("git ls-files --error-unmatch -- %s in %s: %s: %w", rel, main, msg, err)
+		}
+		return false, fmt.Errorf("git ls-files --error-unmatch -- %s in %s: %w", rel, main, err)
+	}
+	return true, nil
 }
 
 func exists(path string) bool {

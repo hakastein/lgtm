@@ -163,6 +163,7 @@ type Brief struct {
 	ContinuesPath   string        `json:"continuesPath,omitempty" yaml:"continues-path,omitempty"`
 	Interactive     bool          `json:"interactive,omitempty" yaml:"interactive,omitempty"`
 	DynamicSkipped  bool          `json:"dynamicSkipped,omitempty" yaml:"-"`
+	DynamicError    string        `json:"dynamicError,omitempty" yaml:"-"`
 	Outcomes        []OutcomeSpec `json:"outcomes,omitempty" yaml:"outcomes,omitempty"`
 	Items           []BriefItem   `json:"items,omitempty" yaml:"items,omitempty"`
 	Helpers         []Brief       `json:"helpers,omitempty" yaml:"helpers,omitempty"`

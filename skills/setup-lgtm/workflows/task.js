@@ -85,7 +85,7 @@ exports.workflow = () => {
           b.attach(task.lastAnswer("review-triage"));
           b.attach(task.lastAnswer("qa-triage"));
         })
-        .addOutcome("DONE", "tests written and committed, or existing coverage confirmed with no new test needed")
+        .addOutcome("DONE", "tests written and committed, existing coverage confirmed, or no observable behaviour to test (no test or commit needed)")
         .addOutcome("DESIGN_DOES_NOT_FIT", "design contradicts the codebase or cannot be tested as written")
     )
   );

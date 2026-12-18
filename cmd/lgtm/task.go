@@ -422,12 +422,8 @@ func taskReportCmd() *cobra.Command {
 					if strings.TrimSpace(wfName) == "" {
 						return errors.New("task report: outcome rerouted requires --workflow <name>")
 					}
-					configDir, err := os.UserConfigDir()
-					if err != nil {
+					if err := validateRerouteTarget(cmd.Context(), id, w.main, wfName); err != nil {
 						return err
-					}
-					if _, err := findWorkflow(configDir, w.main, []string{wfName}); err != nil {
-						return fmt.Errorf("reroute target: %w", err)
 					}
 				} else if wfName != "" {
 					return errors.New("task report: --workflow is only allowed with outcome rerouted")
@@ -466,6 +462,9 @@ func taskReportCmd() *cobra.Command {
 				if fresh == nil || fresh.Step != v.Step || fresh.Round != v.Round {
 					return fmt.Errorf("task %s is no longer at step %q round %d", id, v.Step, v.Round)
 				}
+				if err := checkStepLaunchCollisions(id, w.main, w.task, fresh, st, w.settings); err != nil {
+					return err
+				}
 				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, findAssignmentBrief(fresh.Briefs, slot), w.settings)
 				if err != nil {
 					return err
@@ -479,6 +478,13 @@ func taskReportCmd() *cobra.Command {
 				}
 
 				attempt = lane.Attempt
+				targetAnswerPath := lane.AnswerPath
+				if lane.Report != nil && lane.Report.Outcome == "" && lane.Report.AnswerPath != "" {
+					targetAnswerPath = lane.Report.AnswerPath
+				}
+				if err := checkAnswerPathCollision(fresh.Reports, slot, targetAnswerPath); err != nil {
+					return err
+				}
 				if lane.Report != nil && lane.Report.Outcome == "" {
 					if lane.Report.AnswerPath != "" {
 						answerPath, err = rundir.WriteAt(root, lane.Report.AnswerPath, body, attach)
@@ -607,6 +613,9 @@ func taskRelaunchCmd() *cobra.Command {
 				}
 				if fresh == nil || fresh.Step != v.Step || fresh.Round != v.Round {
 					return fmt.Errorf("task %s is no longer at step %q round %d", id, v.Step, v.Round)
+				}
+				if err := checkStepLaunchCollisions(id, w.main, w.task, fresh, st, w.settings); err != nil {
+					return err
 				}
 				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, findAssignmentBrief(fresh.Briefs, slot), w.settings)
 				if err != nil {
@@ -809,12 +818,8 @@ func taskAdvanceCmd() *cobra.Command {
 					if strings.TrimSpace(wfName) == "" {
 						return errors.New("task advance: rerouted requires --workflow <name>")
 					}
-					configDir, err := os.UserConfigDir()
-					if err != nil {
+					if err := validateRerouteTarget(cmd.Context(), id, w.main, wfName); err != nil {
 						return err
-					}
-					if _, err := findWorkflow(configDir, w.main, []string{wfName}); err != nil {
-						return fmt.Errorf("reroute target: %w", err)
 					}
 				} else if wfName != "" {
 					return errors.New("task advance: --workflow is only allowed with rerouted")
@@ -832,7 +837,7 @@ func taskAdvanceCmd() *cobra.Command {
 			}
 
 			if ev.Next == workflow.ReroutedOutcome {
-				if err := validateRerouteTarget(id, w.main, ev.Reroute); err != nil {
+				if err := validateRerouteTarget(cmd.Context(), id, w.main, ev.Reroute); err != nil {
 					return err
 				}
 				w.task.RerouteWorkflow = ev.Reroute
@@ -964,7 +969,7 @@ func enterAndRunCode(ctx context.Context, id, main string, task *pipeline.Task, 
 				return logs, err
 			}
 			if ev.Next == workflow.ReroutedOutcome {
-				if err := validateRerouteTarget(id, main, ev.Reroute); err != nil {
+				if err := validateRerouteTarget(ctx, id, main, ev.Reroute); err != nil {
 					return logs, err
 				}
 				task.RerouteWorkflow = ev.Reroute
@@ -1260,7 +1265,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 			soulPath, _ = s.File(main, b.Soul)
 		}
 
-		for _, lane := range lanes {
+		for laneIdx, lane := range lanes {
 			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: lane.NameModel})
 
 			var status, outStr, reasonStr string
@@ -1292,14 +1297,14 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 				if len(hLoop) == 0 {
 					hLoop = []string{""}
 				}
+				hSlot := helperLaunchSlot(hb.Slot, laneIdx, len(lanes))
 				for _, hm := range hLoop {
 					hNameModel := ""
 					if len(hModels) >= 2 {
 						hNameModel = hm
 					}
-					helperKeyModel := combineHelperModel(lane.NameModel, hNameModel)
-					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: helperKeyModel})
-					hBrief, err := rundir.Brief(root, id, v.Step, v.Round, lane.Attempt, hb.Slot, helperKeyModel)
+					keys = append(keys, rundir.LaunchKey{Slot: hSlot, Model: hNameModel})
+					hBrief, err := rundir.Brief(root, id, v.Step, v.Round, lane.Attempt, hSlot, hNameModel)
 					if err != nil {
 						return nil, err
 					}
@@ -1454,18 +1459,72 @@ func findAssignmentBrief(briefs []pipeline.VisitBrief, slot string) *pipeline.Vi
 	return nil
 }
 
-func combineHelperModel(parentNameModel, helperNameModel string) string {
-	switch {
-	case parentNameModel == "":
-		return helperNameModel
-	case helperNameModel == "":
-		return parentNameModel
-	default:
-		return parentNameModel + "-" + helperNameModel
+func helperLaunchSlot(baseSlot string, parentIdx, parentCount int) string {
+	if parentCount < 2 {
+		return baseSlot
 	}
+	return fmt.Sprintf("%s-%d", baseSlot, parentIdx+1)
 }
 
-func validateRerouteTarget(id, main, target string) error {
+func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline.Visit, st workflow.StateSpec, s *settings.Settings) error {
+	helpersByParent := map[int][]pipeline.VisitBrief{}
+	for _, b := range v.Briefs {
+		if b.Kind == "helper" && b.ParentSeq != nil {
+			helpersByParent[*b.ParentSeq] = append(helpersByParent[*b.ParentSeq], b)
+		}
+	}
+	assignBySlot := map[string]workflow.AssignmentSpec{}
+	for _, a := range st.Assignments {
+		assignBySlot[a.Slot] = a
+	}
+	var keys []rundir.LaunchKey
+	for _, b := range v.Briefs {
+		if b.Kind != "assignment" {
+			continue
+		}
+		assign, ok := assignBySlot[b.Slot]
+		if !ok {
+			assign = workflow.AssignmentSpec{Slot: b.Slot, Role: b.Role}
+		}
+		lanes, _, err := resolveSlotLanes(id, main, task, v, assign, &b, s)
+		if err != nil {
+			return err
+		}
+		for laneIdx, lane := range lanes {
+			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: lane.NameModel})
+			for _, hb := range helpersByParent[b.Seq] {
+				hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hb.Command != "", s)
+				if err != nil {
+					return err
+				}
+				hSlot := helperLaunchSlot(hb.Slot, laneIdx, len(lanes))
+				if len(hModels) >= 2 {
+					for _, hm := range hModels {
+						keys = append(keys, rundir.LaunchKey{Slot: hSlot, Model: hm})
+					}
+				} else {
+					keys = append(keys, rundir.LaunchKey{Slot: hSlot})
+				}
+			}
+		}
+	}
+	return rundir.CheckStepLaunches(keys)
+}
+
+func checkAnswerPathCollision(reports []pipeline.LaunchReport, slot, targetPath string) error {
+	if targetPath == "" {
+		return nil
+	}
+	cleanTarget := filepath.Clean(targetPath)
+	for _, r := range reports {
+		if r.Slot != slot && r.AnswerPath != "" && filepath.Clean(r.AnswerPath) == cleanTarget {
+			return fmt.Errorf("answer path %s collides with slot %q", targetPath, r.Slot)
+		}
+	}
+	return nil
+}
+
+func validateRerouteTarget(ctx context.Context, id, main, target string) error {
 	if strings.TrimSpace(target) == "" {
 		return fmt.Errorf("task %s: rerouted exit reached without a target workflow", id)
 	}
@@ -1473,8 +1532,12 @@ func validateRerouteTarget(id, main, target string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := findWorkflow(configDir, main, []string{target}); err != nil {
+	d, err := findWorkflow(configDir, main, []string{target})
+	if err != nil {
 		return fmt.Errorf("reroute target: %w", err)
+	}
+	if _, err := workflow.Build(ctx, os.DirFS(d.Dir), filepath.Base(d.File)); err != nil {
+		return fmt.Errorf("reroute target %q: %w", target, err)
 	}
 	return nil
 }

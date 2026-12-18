@@ -3,6 +3,7 @@ package report
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -235,13 +236,26 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 	for _, id := range ids {
 		t := st.Tasks[id]
 		for _, v := range t.Visits {
+			briefBySeq := make(map[int]pipeline.VisitBrief, len(v.Briefs))
 			for _, b := range v.Briefs {
+				briefBySeq[b.Seq] = b
 				if b.Slot != "" {
 					addSlotRole(id, v.Step, b.Slot, b.Role)
 				}
 			}
+			activeReportsBySlot := map[string]int{}
+			distinctModelsBySlot := map[string]map[string]bool{}
 			for _, lr := range v.Reports {
 				addSlotRole(id, v.Step, lr.Slot, lr.Role)
+				if !lr.Superseded {
+					activeReportsBySlot[lr.Slot]++
+				}
+				if lr.Model != "" {
+					if distinctModelsBySlot[lr.Slot] == nil {
+						distinctModelsBySlot[lr.Slot] = map[string]bool{}
+					}
+					distinctModelsBySlot[lr.Slot][lr.Model] = true
+				}
 				if lr.BriefPath != "" {
 					norm := strings.ReplaceAll(lr.BriefPath, `\`, "/")
 					role := lr.Role
@@ -252,6 +266,21 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 					byBriefSuffix[norm] = m
 					if _, after, ok := strings.Cut(norm, "/.lgtm/"); ok {
 						byBriefSuffix[after] = m
+					}
+				}
+			}
+			for _, b := range v.Briefs {
+				if b.Kind != "helper" || b.ParentSeq == nil || b.Slot == "" {
+					continue
+				}
+				parentBrief, ok := briefBySeq[*b.ParentSeq]
+				if !ok {
+					continue
+				}
+				parentCount := max(activeReportsBySlot[parentBrief.Slot], len(distinctModelsBySlot[parentBrief.Slot]))
+				if parentCount >= 2 {
+					for i := 1; i <= parentCount; i++ {
+						addSlotRole(id, v.Step, b.Slot+"-"+strconv.Itoa(i), b.Role)
 					}
 				}
 			}

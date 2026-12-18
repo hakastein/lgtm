@@ -131,7 +131,6 @@ declare module "lgtm" {
   /** Execution options for {@link Sh} calls inside State.code steps. */
   export interface ShOptions {
     cwd?: string;
-    env?: Record<string, string>;
     check?: boolean;
   }
 
@@ -204,7 +203,7 @@ declare module "lgtm" {
     addExit(name: string): this;
     /** Sets the initial state entered when this machine starts. */
     setStartState(name: string): this;
-    /** Adds an ordered transition from a state to a target state or exit, matching an outcome or predicate with optional limit, task guards, and diagram label. Predicate conditions are allowed on agent states only; {@link limit} guards are refused on owner states. */
+    /** Adds an ordered transition from a state to a target state or exit, matching an outcome or predicate with optional limit, task guards, and diagram label. Predicate conditions are allowed on agent states only; {@link limit} guards are refused on owner states. Pass an explicit label string in guards for custom diagram labels on multi-statement block-body predicates. */
     addTransition(
       from: string,
       to: string,

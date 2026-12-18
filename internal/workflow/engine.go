@@ -78,10 +78,9 @@ type hostHooks struct {
 }
 
 type shRequest struct {
-	Program string            `json:"program"`
-	Args    []string          `json:"args"`
-	Cwd     string            `json:"cwd"`
-	Env     map[string]string `json:"env"`
+	Program string   `json:"program"`
+	Args    []string `json:"args"`
+	Cwd     string   `json:"cwd"`
 }
 
 type shResponse struct {
@@ -569,6 +568,7 @@ func (s *Snapshot) runCode(ctx context.Context, step string, tc TaskContext, all
 	fsys, entry := s.moduleFS()
 	var mu sync.Mutex
 	var logs []CommandLog
+	var deniedErr error
 
 	defaultCwd := tc.Repo
 	if tc.Worktree != "" {
@@ -591,9 +591,15 @@ func (s *Snapshot) runCode(ctx context.Context, step string, tc TaskContext, all
 			return shResponse{Stdout: "", Stderr: "", ExitCode: 0}, nil
 		}
 		if !slices.Contains(allowedPrograms, req.Program) {
-			return shResponse{}, fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", req.Program)
+			err := fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", req.Program)
+			mu.Lock()
+			if deniedErr == nil {
+				deniedErr = err
+			}
+			mu.Unlock()
+			return shResponse{}, err
 		}
-		logEntry, execErr := execProgram(runCtx, req.Program, req.Args, cwd, req.Env)
+		logEntry, execErr := execProgram(runCtx, req.Program, req.Args, cwd)
 		mu.Lock()
 		logs = append(logs, logEntry)
 		mu.Unlock()
@@ -610,10 +616,14 @@ func (s *Snapshot) runCode(ctx context.Context, step string, tc TaskContext, all
 
 	mu.Lock()
 	captured := slices.Clone(logs)
+	denied := deniedErr
 	mu.Unlock()
 
 	if err != nil {
 		return &CodeResult{Commands: captured}, err
+	}
+	if denied != nil {
+		return &CodeResult{Commands: captured}, denied
 	}
 	var out struct {
 		Outcome string            `json:"outcome"`
@@ -636,7 +646,7 @@ func RunCheck(ctx context.Context, check CheckSpec, cwd string, allowedPrograms 
 	if !slices.Contains(allowedPrograms, check.Program) {
 		return CommandLog{}, fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", check.Program)
 	}
-	logEntry, execErr := execProgram(ctx, check.Program, check.Args, cwd, nil)
+	logEntry, execErr := execProgram(ctx, check.Program, check.Args, cwd)
 	if execErr != nil {
 		return logEntry, execErr
 	}
@@ -650,7 +660,7 @@ func RunCheck(ctx context.Context, check CheckSpec, cwd string, allowedPrograms 
 	return logEntry, nil
 }
 
-func execProgram(ctx context.Context, program string, args []string, cwd string, extraEnv map[string]string) (CommandLog, error) {
+func execProgram(ctx context.Context, program string, args []string, cwd string) (CommandLog, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
@@ -658,11 +668,6 @@ func execProgram(ctx context.Context, program string, args []string, cwd string,
 	env := os.Environ()
 	if program == "git" {
 		env = repo.CleanGitEnv(env)
-	}
-	if len(extraEnv) > 0 {
-		for _, k := range slices.Sorted(maps.Keys(extraEnv)) {
-			env = append(env, k+"="+extraEnv[k])
-		}
 	}
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer

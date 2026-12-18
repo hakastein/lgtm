@@ -11,12 +11,18 @@ import (
 	"github.com/hakastein/lgtm/internal/rundir"
 )
 
+// WalkOutcome is one parsed outcome token with an optional reroute target workflow.
+type WalkOutcome struct {
+	Outcome string
+	Reroute string
+}
+
 // WalkInput is one step's caller-supplied outcome specification for Walk.
 type WalkInput struct {
 	Raw        string
 	Single     string
-	BySlot     map[string][]string
-	Positional []string
+	BySlot     map[string][]WalkOutcome
+	Positional []WalkOutcome
 	Reroute    string
 }
 
@@ -68,30 +74,24 @@ func ParseWalkInput(raw string) (WalkInput, error) {
 		}
 	}
 	if hasEq {
-		in.BySlot = make(map[string][]string, len(parts))
+		in.BySlot = make(map[string][]WalkOutcome, len(parts))
 		for _, p := range parts {
 			slot, val, ok := strings.Cut(strings.TrimSpace(p), "=")
 			if !ok || slot == "" || val == "" {
 				return WalkInput{}, fmt.Errorf("invalid slot outcome %q: want slot=OUTCOME", p)
 			}
 			out, rerouteWf := splitReroute(val)
-			in.BySlot[slot] = append(in.BySlot[slot], out)
-			if rerouteWf != "" {
-				in.Reroute = rerouteWf
-			}
+			in.BySlot[slot] = append(in.BySlot[slot], WalkOutcome{Outcome: out, Reroute: rerouteWf})
 		}
 		return in, nil
 	}
-	in.Positional = make([]string, 0, len(parts))
+	in.Positional = make([]WalkOutcome, 0, len(parts))
 	for _, p := range parts {
 		out, rerouteWf := splitReroute(strings.TrimSpace(p))
 		if out == "" {
 			return WalkInput{}, fmt.Errorf("empty outcome in %q", raw)
 		}
-		in.Positional = append(in.Positional, out)
-		if rerouteWf != "" {
-			in.Reroute = rerouteWf
-		}
+		in.Positional = append(in.Positional, WalkOutcome{Outcome: out, Reroute: rerouteWf})
 	}
 	return in, nil
 }
@@ -205,13 +205,12 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			if codeErr != nil {
 				ws.DryRunError = codeErr.Error()
 				if hasNamed {
-					in := inputs[inputIdx]
 					inputIdx++
-					if err := checkDeclaredOutcome(st.Name, "", namedVal, st.Outcomes); err != nil {
+					if err := checkDeclaredOutcome(st.Name, "", namedVal.Outcome, st.Outcomes); err != nil {
 						res.Steps = append(res.Steps, ws)
 						return res, err
 					}
-					outcomes = []LaunchOutcome{{Outcome: namedVal, Reroute: in.Reroute}}
+					outcomes = []LaunchOutcome{{Outcome: namedVal.Outcome, Reroute: namedVal.Reroute}}
 				} else {
 					res.Steps = append(res.Steps, ws)
 					return res, codeErr
@@ -222,13 +221,12 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 				}
 				tc.Data = maps.Clone(data)
 				if hasNamed {
-					in := inputs[inputIdx]
 					inputIdx++
-					if err := checkDeclaredOutcome(st.Name, "", namedVal, st.Outcomes); err != nil {
+					if err := checkDeclaredOutcome(st.Name, "", namedVal.Outcome, st.Outcomes); err != nil {
 						res.Steps = append(res.Steps, ws)
 						return res, err
 					}
-					outcomes = []LaunchOutcome{{Outcome: namedVal, Reroute: in.Reroute}}
+					outcomes = []LaunchOutcome{{Outcome: namedVal.Outcome, Reroute: namedVal.Reroute}}
 				} else {
 					outcomes = []LaunchOutcome{{Outcome: codeRes.Outcome, Reroute: codeRes.Reroute}}
 				}
@@ -248,14 +246,16 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			in := inputs[inputIdx]
 			inputIdx++
 			out := in.Single
+			rr := in.Reroute
 			if out == "" && len(in.Positional) > 0 {
-				out = in.Positional[0]
+				out = in.Positional[0].Outcome
+				rr = in.Positional[0].Reroute
 			}
 			if err := checkDeclaredOutcome(st.Name, "", out, st.Outcomes); err != nil {
 				res.Steps = append(res.Steps, ws)
 				return res, err
 			}
-			outcomes = []LaunchOutcome{{Outcome: out, Reroute: in.Reroute}}
+			outcomes = []LaunchOutcome{{Outcome: out, Reroute: rr}}
 
 		case KindAgent:
 			briefs, err := snap.Enter(ctx, cur, tc)
@@ -296,7 +296,9 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 					keptSlots[b.Slot] = true
 				}
 			}
+			seqBySlot := map[string]int{}
 			for i, o := range outcomes {
+				seqBySlot[o.Slot]++
 				briefPath, _ := rundir.Brief(".lgtm", "WALK", cur, round, 1, o.Slot, o.Model)
 				ansPath, _ := rundir.Answer(".lgtm", "WALK", cur, round, 1, o.Slot, o.Model)
 				outcomes[i].Answer = ansPath
@@ -305,7 +307,7 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 					allAnswers = append(allAnswers, ansPath)
 				}
 				histReports = append(histReports, HistoryReport{
-					Seq:        i + 1,
+					Seq:        seqBySlot[o.Slot],
 					Slot:       o.Slot,
 					Attempt:    1,
 					Role:       o.Role,
@@ -353,13 +355,13 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 	return res, fmt.Errorf("walk exceeded %d steps (possible unlimited loop)", maxWalkSteps)
 }
 
-func matchNamedCodeInput(inputs []WalkInput, idx int, step string) (string, bool) {
+func matchNamedCodeInput(inputs []WalkInput, idx int, step string) (WalkOutcome, bool) {
 	if idx >= len(inputs) || len(inputs[idx].BySlot) != 1 {
-		return "", false
+		return WalkOutcome{}, false
 	}
 	vals, ok := inputs[idx].BySlot[step]
 	if !ok || len(vals) != 1 {
-		return "", false
+		return WalkOutcome{}, false
 	}
 	return vals[0], true
 }
@@ -421,7 +423,7 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 				return nil, fmt.Errorf("step %q: missing outcome for slot %q in %q", st.Name, a.Slot, in.Raw)
 			}
 			for i, val := range vals {
-				if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+				if err := checkDeclaredOutcome(st.Name, a.Slot, val.Outcome, a.Outcomes); err != nil {
 					return nil, err
 				}
 				model := ""
@@ -429,17 +431,17 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 					model = fmt.Sprintf("m%d", i+1)
 				}
 				rr := ""
-				if val == ReroutedOutcome {
-					rr = in.Reroute
+				if val.Outcome == ReroutedOutcome {
+					rr = val.Reroute
 				}
-				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Model: model, Outcome: val, Reroute: rr})
+				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Model: model, Outcome: val.Outcome, Reroute: rr})
 			}
 		}
 	case len(in.Positional) > 0:
 		if len(st.Assignments) == 1 {
 			a := st.Assignments[0]
 			for i, val := range in.Positional {
-				if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+				if err := checkDeclaredOutcome(st.Name, a.Slot, val.Outcome, a.Outcomes); err != nil {
 					return nil, err
 				}
 				model := ""
@@ -447,10 +449,10 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 					model = fmt.Sprintf("m%d", i+1)
 				}
 				rr := ""
-				if val == ReroutedOutcome {
-					rr = in.Reroute
+				if val.Outcome == ReroutedOutcome {
+					rr = val.Reroute
 				}
-				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Model: model, Outcome: val, Reroute: rr})
+				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Model: model, Outcome: val.Outcome, Reroute: rr})
 			}
 		} else {
 			if len(in.Positional) != len(st.Assignments) {
@@ -458,14 +460,14 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 			}
 			for i, a := range st.Assignments {
 				val := in.Positional[i]
-				if err := checkDeclaredOutcome(st.Name, a.Slot, val, a.Outcomes); err != nil {
+				if err := checkDeclaredOutcome(st.Name, a.Slot, val.Outcome, a.Outcomes); err != nil {
 					return nil, err
 				}
 				rr := ""
-				if val == ReroutedOutcome {
-					rr = in.Reroute
+				if val.Outcome == ReroutedOutcome {
+					rr = val.Reroute
 				}
-				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val, Reroute: rr})
+				out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val.Outcome, Reroute: rr})
 			}
 		}
 	default:
@@ -478,6 +480,15 @@ func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
 				rr = in.Reroute
 			}
 			out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: in.Single, Reroute: rr})
+		}
+	}
+	rerouteTarget := ""
+	for _, o := range out {
+		if o.Reroute != "" {
+			if rerouteTarget != "" && rerouteTarget != o.Reroute {
+				return nil, fmt.Errorf("step %q: conflicting reroute targets %q and %q", st.Name, rerouteTarget, o.Reroute)
+			}
+			rerouteTarget = o.Reroute
 		}
 	}
 	return out, nil

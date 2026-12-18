@@ -15,6 +15,7 @@ import (
 const (
 	dirName      = ".lgtm"
 	briefsDir    = "briefs"
+	helpersDir   = "helpers"
 	taskFileName = "task.md"
 )
 
@@ -75,6 +76,25 @@ func Brief(root, id, step string, round, attempt int, slot, model string) (strin
 		return "", err
 	}
 	return filepath.Join(root, "tasks", id, briefsDir, step, stem+".md"), nil
+}
+
+// HelperBrief returns the path of a helper launch's brief under its parent-scoped helpers directory.
+func HelperBrief(root, id, step, parentSlot, parentModel string, round, attempt int, helperSlot, helperModel string) (string, error) {
+	if err := Segment(parentSlot); err != nil {
+		return "", err
+	}
+	parentDir := parentSlot
+	if parentModel != "" {
+		if err := Segment(parentModel); err != nil {
+			return "", err
+		}
+		parentDir = parentSlot + "-" + parentModel
+	}
+	stem, err := launchStem(id, step, round, attempt, helperSlot, helperModel)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "tasks", id, briefsDir, step, helpersDir, parentDir, stem+".md"), nil
 }
 
 // Answer returns the path of a launch's answer under root.
@@ -218,14 +238,14 @@ func CheckStepLaunches(launches []LaunchKey) error {
 		if err := Segment(l.Slot); err != nil {
 			return fmt.Errorf("slot %q: %w", l.Slot, err)
 		}
-		if strings.HasSuffix(l.Slot, ".md") {
+		if strings.HasSuffix(strings.ToLower(l.Slot), ".md") {
 			return fmt.Errorf("slot %q must not end in .md", l.Slot)
 		}
 		if l.Model != "" {
 			if err := Segment(l.Model); err != nil {
 				return fmt.Errorf("model %q: %w", l.Model, err)
 			}
-			if strings.HasSuffix(l.Model, ".md") {
+			if strings.HasSuffix(strings.ToLower(l.Model), ".md") {
 				return fmt.Errorf("model %q must not end in .md", l.Model)
 			}
 		}
@@ -240,13 +260,14 @@ func CheckStepLaunches(launches []LaunchKey) error {
 		if l.Model != "" {
 			stem += "-" + l.Model
 		}
-		if strings.HasSuffix(stem, ".md") {
+		folded := strings.ToLower(stem)
+		if strings.HasSuffix(folded, ".md") {
 			return fmt.Errorf("launch name %s ends in .md", stem)
 		}
-		if seen[stem] {
+		if seen[folded] {
 			return fmt.Errorf("duplicate launch name %s", stem)
 		}
-		seen[stem] = true
+		seen[folded] = true
 		gotSlot, gotModel := splitSlotModel(stem, slots)
 		if gotSlot != l.Slot || gotModel != l.Model {
 			return fmt.Errorf("launch name %s reads as another slot's", stem)
@@ -256,7 +277,7 @@ func CheckStepLaunches(launches []LaunchKey) error {
 }
 
 var (
-	newBriefPath = regexp.MustCompile(`\.lgtm[/\\](tasks[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\]briefs[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\](\d+)(?:\.(\d+))?-([^/\\\r\n"'` + "`" + `]+?))\.md`)
+	newBriefPath = regexp.MustCompile(`\.lgtm[/\\](tasks[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\]briefs[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\](?:helpers[/\\][^/\\\r\n"'` + "`" + `]+[/\\])?(\d+)(?:\.(\d+))?-([^/\\\r\n"'` + "`" + `]+?))\.md`)
 	oldBriefPath = regexp.MustCompile(`\.lgtm[/\\](briefs[/\\]([^/\\\r\n"'` + "`" + `]+?))\.md`)
 )
 

@@ -562,7 +562,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		Answers:  map[string][]string{},
 	}
 
-	checkBrief := func(step string, b workflow.Brief, parentCount int) []rundir.LaunchKey {
+	checkBrief := func(step string, b workflow.Brief) []rundir.LaunchKey {
 		var keys []rundir.LaunchKey
 		where := fmt.Sprintf("%s.%s.%s", snap.Name, step, b.Slot)
 		if b.Kind == "owner" {
@@ -585,13 +585,6 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				}
 			}
 		}
-		slots := []string{b.Slot}
-		if b.Slot != "" && parentCount >= 2 {
-			slots = make([]string, parentCount)
-			for i := 0; i < parentCount; i++ {
-				slots[i] = helperLaunchSlot(b.Slot, i, parentCount)
-			}
-		}
 		if b.Command != "" {
 			fields := strings.Fields(b.Command)
 			if len(fields) > 0 {
@@ -600,9 +593,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				}
 			}
 			if b.Slot != "" {
-				for _, sl := range slots {
-					keys = append(keys, rundir.LaunchKey{Slot: sl})
-				}
+				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
 			}
 		} else if b.Kind == "assignment" || b.Kind == "helper" {
 			models := s.ResolveModels(snap.Name, step, b.Slot, b.Role)
@@ -611,14 +602,10 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 					addFail("%s: no models configured for role %s (set models.%s or models.default)", where, b.Role, b.Role)
 				}
 			} else if len(models) == 1 {
-				for _, sl := range slots {
-					keys = append(keys, rundir.LaunchKey{Slot: sl})
-				}
+				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
 			} else {
-				for _, sl := range slots {
-					for _, m := range models {
-						keys = append(keys, rundir.LaunchKey{Slot: sl, Model: m})
-					}
+				for _, m := range models {
+					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: m})
 				}
 			}
 		}
@@ -650,12 +637,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 					fmt.Fprintf(out, "--    %s: dynamic brief skipped\n", where)
 				}
 			}
-			bKeys := checkBrief(name, b, 1)
-			keys = append(keys, bKeys...)
-			parentCount := len(bKeys)
-			if parentCount < 1 {
-				parentCount = 1
-			}
+			keys = append(keys, checkBrief(name, b)...)
 			for _, hb := range b.Helpers {
 				if hb.DynamicSkipped {
 					if hb.DynamicError != "" {
@@ -664,7 +646,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 						fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped\n", snap.Name, name, hb.Slot)
 					}
 				}
-				keys = append(keys, checkBrief(name, hb, parentCount)...)
+				keys = append(keys, checkBrief(name, hb)...)
 			}
 		}
 		if len(keys) > 0 {

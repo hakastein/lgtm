@@ -1265,7 +1265,21 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 			soulPath, _ = s.File(main, b.Soul)
 		}
 
-		for laneIdx, lane := range lanes {
+		for _, hb := range helpersByParent[b.Seq] {
+			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hb.Command != "", s)
+			if err != nil {
+				return nil, err
+			}
+			if len(hModels) >= 2 {
+				for _, hm := range hModels {
+					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hm})
+				}
+			} else {
+				keys = append(keys, rundir.LaunchKey{Slot: hb.Slot})
+			}
+		}
+
+		for _, lane := range lanes {
 			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: lane.NameModel})
 
 			var status, outStr, reasonStr string
@@ -1297,14 +1311,12 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 				if len(hLoop) == 0 {
 					hLoop = []string{""}
 				}
-				hSlot := helperLaunchSlot(hb.Slot, laneIdx, len(lanes))
 				for _, hm := range hLoop {
 					hNameModel := ""
 					if len(hModels) >= 2 {
 						hNameModel = hm
 					}
-					keys = append(keys, rundir.LaunchKey{Slot: hSlot, Model: hNameModel})
-					hBrief, err := rundir.Brief(root, id, v.Step, v.Round, lane.Attempt, hSlot, hNameModel)
+					hBrief, err := rundir.HelperBrief(root, id, v.Step, b.Slot, lane.NameModel, v.Round, lane.Attempt, hb.Slot, hNameModel)
 					if err != nil {
 						return nil, err
 					}
@@ -1459,13 +1471,6 @@ func findAssignmentBrief(briefs []pipeline.VisitBrief, slot string) *pipeline.Vi
 	return nil
 }
 
-func helperLaunchSlot(baseSlot string, parentIdx, parentCount int) string {
-	if parentCount < 2 {
-		return baseSlot
-	}
-	return fmt.Sprintf("%s-%d", baseSlot, parentIdx+1)
-}
-
 func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline.Visit, st workflow.StateSpec, s *settings.Settings) error {
 	helpersByParent := map[int][]pipeline.VisitBrief{}
 	for _, b := range v.Briefs {
@@ -1490,21 +1495,20 @@ func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline
 		if err != nil {
 			return err
 		}
-		for laneIdx, lane := range lanes {
+		for _, lane := range lanes {
 			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: lane.NameModel})
-			for _, hb := range helpersByParent[b.Seq] {
-				hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hb.Command != "", s)
-				if err != nil {
-					return err
+		}
+		for _, hb := range helpersByParent[b.Seq] {
+			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hb.Command != "", s)
+			if err != nil {
+				return err
+			}
+			if len(hModels) >= 2 {
+				for _, hm := range hModels {
+					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hm})
 				}
-				hSlot := helperLaunchSlot(hb.Slot, laneIdx, len(lanes))
-				if len(hModels) >= 2 {
-					for _, hm := range hModels {
-						keys = append(keys, rundir.LaunchKey{Slot: hSlot, Model: hm})
-					}
-				} else {
-					keys = append(keys, rundir.LaunchKey{Slot: hSlot})
-				}
+			} else {
+				keys = append(keys, rundir.LaunchKey{Slot: hb.Slot})
 			}
 		}
 	}
@@ -1517,7 +1521,7 @@ func checkAnswerPathCollision(reports []pipeline.LaunchReport, slot, targetPath 
 	}
 	cleanTarget := filepath.Clean(targetPath)
 	for _, r := range reports {
-		if r.Slot != slot && r.AnswerPath != "" && filepath.Clean(r.AnswerPath) == cleanTarget {
+		if r.Slot != slot && r.AnswerPath != "" && strings.EqualFold(filepath.Clean(r.AnswerPath), cleanTarget) {
 			return fmt.Errorf("answer path %s collides with slot %q", targetPath, r.Slot)
 		}
 	}

@@ -606,19 +606,7 @@ function makeTaskProxy(tc, mutableData) {
   return { task: Object.freeze(taskObj), dataStore };
 }
 
-function wrapOutcomesArray(arr, onCount) {
-  if (!onCount) return arr;
-  return new Proxy(arr, {
-    get(target, prop, receiver) {
-      if (prop === "length") {
-        onCount();
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  });
-}
-
-function makeResultsView(entries, allowedOutcomes, assignments, onCount) {
+function makeResultsView(entries, allowedOutcomes, assignments) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
       validationFail(`outcome "${o}" is not declared on this step`);
@@ -626,7 +614,7 @@ function makeResultsView(entries, allowedOutcomes, assignments, onCount) {
   };
   const frozenEntries = Object.freeze(entries.map((e) => Object.freeze(Object.assign({}, e))));
   const view = {
-    outcomes: wrapOutcomesArray(frozenEntries, onCount),
+    outcomes: frozenEntries,
     all(o) {
       checkOutcome(o);
       return entries.length > 0 && entries.every((e) => e.outcome === o);
@@ -641,7 +629,6 @@ function makeResultsView(entries, allowedOutcomes, assignments, onCount) {
     },
     count(o) {
       checkOutcome(o);
-      if (onCount) onCount();
       let n = 0;
       for (const e of entries) {
         if (e.outcome === o) n++;
@@ -665,7 +652,7 @@ function makeResultsView(entries, allowedOutcomes, assignments, onCount) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
       const subEntries = entries.filter((e) => subSlots.has(e.slot));
-      return makeResultsView(subEntries, subAllowed, null, onCount);
+      return makeResultsView(subEntries, subAllowed, null);
     };
   }
   return Object.freeze(view);
@@ -917,7 +904,7 @@ function buildProbeVectors(assignments) {
   return { exact: false, vectors };
 }
 
-function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix, onCount) {
+function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
       validationFail(`outcome "${o}" is not declared on this step`);
@@ -941,7 +928,7 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
     )
   );
   const view = {
-    outcomes: wrapOutcomesArray(dummyEntries, onCount),
+    outcomes: dummyEntries,
     all(o) {
       checkOutcome(o);
       note("all", o);
@@ -960,7 +947,6 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
     count(o) {
       checkOutcome(o);
       note("count", o);
-      if (onCount) onCount();
       return boolVal ? 1 : 0;
     },
   };
@@ -978,7 +964,7 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
       for (const a of matched) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
-      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`, onCount);
+      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`);
     };
   }
   return Object.freeze(view);
@@ -1017,6 +1003,12 @@ function derivePredicateLabel(fn, recordedTerms) {
     expr = expr.replace(paramRe, "");
     expr = expr.replace(/\b(all|any|none|count|of)\(\s*["'`]([^"'`]+)["'`]\s*\)/g, "$1($2)");
     expr = expr.replace(/"/g, "'");
+    if (
+      recordedTerms.length === 1 &&
+      /^(?:of\([^()]+\)\s*\.\s*)?(?:all|any|none|count)\([^()]+\)$/.test(expr)
+    ) {
+      return recordedTerms[0];
+    }
     if (expr.length > 0 && expr.length <= 120) {
       return expr;
     }
@@ -1027,80 +1019,23 @@ function derivePredicateLabel(fn, recordedTerms) {
   return "";
 }
 
-function buildProbeEntrySets(assignments, vectors) {
-  const sets = [];
-  // Multiplicity 1: one launch per assignment (used for coverage as well as satisfiability).
-  for (const vec of vectors) {
-    sets.push({
-      coverable: true,
-      entries: assignments.map((a, i) => ({
-        assignIdx: i,
-        slot: a.slot,
-        role: a.role.name,
-        model: "",
-        outcome: vec[i],
-        answer: "",
-        reroute: vec[i] === REROUTED ? "target" : "",
-      })),
-    });
-  }
-  // Homogeneous multiplicity 2: two launches per assignment sharing vec[i].
-  for (const vec of vectors) {
-    const entries = [];
-    for (let i = 0; i < assignments.length; i++) {
-      const a = assignments[i];
-      const rr = vec[i] === REROUTED ? "target" : "";
-      entries.push({ assignIdx: i, slot: a.slot, role: a.role.name, model: "m1", outcome: vec[i], answer: "", reroute: rr });
-      entries.push({ assignIdx: i, slot: a.slot, role: a.role.name, model: "m2", outcome: vec[i], answer: "", reroute: rr });
-    }
-    sets.push({ coverable: false, entries });
-  }
-  // Mixed multiplicity 2: one assignment carries a distinct-outcome pair while other slots vary across vectors (up to 256 sets).
-  const MAX_MIXED_PAIRS = 256;
-  let pairCount = 0;
-  let mixedTruncated = false;
-  for (let i = 0; i < assignments.length && !mixedTruncated; i++) {
-    const a = assignments[i];
-    for (let p = 0; p < a.outcomes.length && !mixedTruncated; p++) {
-      for (let q = p + 1; q < a.outcomes.length && !mixedTruncated; q++) {
-        const o1 = a.outcomes[p].name;
-        const o2 = a.outcomes[q].name;
-        const seenOther = new Set();
-        for (const vec of vectors) {
-          const otherKey = vec.map((v, idx) => (idx === i ? "" : v)).join("\x00");
-          if (seenOther.has(otherKey)) continue;
-          seenOther.add(otherKey);
-          if (pairCount >= MAX_MIXED_PAIRS) {
-            mixedTruncated = true;
-            break;
-          }
-          pairCount++;
-          const entries = [];
-          for (let j = 0; j < assignments.length; j++) {
-            const aj = assignments[j];
-            if (j === i) {
-              entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m1", outcome: o1, answer: "", reroute: o1 === REROUTED ? "target" : "" });
-              entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "m2", outcome: o2, answer: "", reroute: o2 === REROUTED ? "target" : "" });
-            } else {
-              const oj = vec[j];
-              entries.push({ assignIdx: j, slot: aj.slot, role: aj.role.name, model: "", outcome: oj, answer: "", reroute: oj === REROUTED ? "target" : "" });
-            }
-          }
-          sets.push({ coverable: false, entries });
-        }
-      }
-    }
-  }
-  return { sets, mixedTruncated };
-}
-
 function validateAgentStepTransitions(from, assignments, list, states) {
   const unionDeclared = new Set();
   for (const a of assignments) {
     for (const o of a.outcomeSet) unionDeclared.add(o);
   }
-  const { exact, vectors } = buildProbeVectors(assignments);
-  const { sets: entrySets, mixedTruncated } = buildProbeEntrySets(assignments, vectors);
+  const { vectors } = buildProbeVectors(assignments);
+  const entrySets = vectors.map((vec) =>
+    assignments.map((a, i) => ({
+      assignIdx: i,
+      slot: a.slot,
+      role: a.role.name,
+      model: "",
+      outcome: vec[i],
+      answer: "",
+      reroute: vec[i] === REROUTED ? "target" : "",
+    }))
+  );
   const covered = assignments.map(() => new Set());
 
   for (const t of list) {
@@ -1131,8 +1066,12 @@ function validateAgentStepTransitions(from, assignments, list, states) {
       continue;
     }
 
-    // Check both sides of || and && for undeclared outcomes or unknown slots/roles,
-    // and record called predicate terms as a label fallback.
+    if (toRerouted && !unionDeclared.has(REROUTED)) {
+      fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" requires outcome "${REROUTED}" to be declared on "${from}"`);
+    }
+
+    // Probe short-circuit boolean branches (false/true; count yields 0/1) to validate
+    // reached outcome/slot/role calls and record resolved terms for diagram labels.
     const recordedTerms = [];
     const seenTerms = new Set();
     const recordCall = (term) => {
@@ -1141,13 +1080,9 @@ function validateAgentStepTransitions(from, assignments, list, states) {
         recordedTerms.push(term);
       }
     };
-    let usedCount = false;
-    const markCount = () => {
-      usedCount = true;
-    };
     for (const boolVal of [false, true]) {
       try {
-        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, "", markCount));
+        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, ""));
       } catch (err) {
         if (err && err[VALIDATION_ERR_SYM]) {
           fail(`${t.place ? t.place + ": " : ""}${err.message}`);
@@ -1155,11 +1090,12 @@ function validateAgentStepTransitions(from, assignments, list, states) {
       }
     }
 
-    // Pure outcome predicate probing over valid vectors from each D_i at multiplicities 1 and 2.
+    // Probe multiplicity-1 vectors (one launch per assignment) to establish outcome coverage
+    // and catch rerouted-exit violations on reachable single-launch outcomes.
     let everTrue = false;
     let trueWithoutRerouted = false;
-    for (const { entries, coverable } of entrySets) {
-      const resView = makeResultsView(entries, unionDeclared, assignments, markCount);
+    for (const entries of entrySets) {
+      const resView = makeResultsView(entries, unionDeclared, assignments);
       let matched = false;
       try {
         matched = Boolean(raw.conditionFn(resView));
@@ -1171,15 +1107,10 @@ function validateAgentStepTransitions(from, assignments, list, states) {
         if (!entries.some((e) => e.outcome === REROUTED)) {
           trueWithoutRerouted = true;
         }
-        if (coverable) {
-          for (const e of entries) {
-            covered[e.assignIdx].add(e.outcome);
-          }
+        for (const e of entries) {
+          covered[e.assignIdx].add(e.outcome);
         }
       }
-    }
-    if (exact && !mixedTruncated && !usedCount && !everTrue) {
-      fail(`${t.place ? t.place + ": " : ""}transition condition from "${from}" is unsatisfiable for all declared outcomes`);
     }
     if (toRerouted && trueWithoutRerouted) {
       fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" can fire without a "rerouted" outcome`);
@@ -1548,7 +1479,6 @@ async function __dispatch(mod, op, argJSON) {
         program,
         args: argList,
         cwd: optObj.cwd ? String(optObj.cwd) : "",
-        env: optObj.env && typeof optObj.env === "object" ? optObj.env : null,
       }));
       const res = JSON.parse(resJSON);
       if (optObj.check && res.exitCode !== 0) {

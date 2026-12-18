@@ -266,6 +266,16 @@ func Build(ctx context.Context, fsys fs.FS, entry string) (*Snapshot, error) {
 	}, nil
 }
 
+// BuildDir opens dir with os.OpenRoot so module reads stay confined to dir, then builds entry.
+func BuildDir(ctx context.Context, dir, entry string) (*Snapshot, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return Build(ctx, root.FS(), entry)
+}
+
 func computeDigest(modules map[string]string) string {
 	h := sha256.New()
 	for _, k := range slices.Sorted(maps.Keys(modules)) {
@@ -294,15 +304,25 @@ func Find(configDir, repoDir, name string) (Discovered, error) {
 	file := name + ".js"
 	ctx := context.Background()
 	for _, ds := range dirs {
-		fullPath := filepath.Join(ds.dir, file)
-		info, err := os.Stat(fullPath)
-		if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
+		root, err := os.OpenRoot(ds.dir)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return Discovered{}, err
 		}
-		raw, _, err := callDriver(ctx, os.DirFS(ds.dir), file, fullPath, "inspect", nil, hostHooks{entryDisplay: fullPath})
+		info, err := root.Stat(file)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
+			root.Close()
+			continue
+		}
+		if err != nil {
+			root.Close()
+			return Discovered{}, err
+		}
+		fullPath := filepath.Join(ds.dir, file)
+		raw, _, err := callDriver(ctx, root.FS(), file, fullPath, "inspect", nil, hostHooks{entryDisplay: fullPath})
+		root.Close()
 		if err != nil {
 			return Discovered{}, err
 		}
@@ -343,52 +363,63 @@ func Discover(configDir, repoDir string) ([]Discovered, error) {
 	ctx := context.Background()
 
 	for _, ds := range dirs {
-		entries, err := os.ReadDir(ds.dir)
+		root, err := os.OpenRoot(ds.dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		names := make([]string, 0, len(entries))
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
-				continue
-			}
-			names = append(names, e.Name())
-		}
-		slices.Sort(names)
-		for _, file := range names {
-			wfName := strings.TrimSuffix(file, ".js")
-			if err := rundir.Segment(wfName); err != nil {
-				return nil, fmt.Errorf("%s: invalid workflow name %q: %w", filepath.Join(ds.dir, file), wfName, err)
-			}
-			if seen[wfName] {
-				continue
-			}
-			fullPath := filepath.Join(ds.dir, file)
-			raw, _, err := callDriver(ctx, os.DirFS(ds.dir), file, fullPath, "inspect", nil, hostHooks{entryDisplay: fullPath})
+		err = func() error {
+			defer root.Close()
+			entries, err := fs.ReadDir(root.FS(), ".")
 			if err != nil {
-				return nil, err
+				return err
 			}
-			var info struct {
-				Library     bool   `json:"library"`
-				Description string `json:"description"`
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+					continue
+				}
+				names = append(names, e.Name())
 			}
-			if err := json.Unmarshal([]byte(raw), &info); err != nil {
-				return nil, fmt.Errorf("%s: %w", fullPath, err)
+			slices.Sort(names)
+			for _, file := range names {
+				wfName := strings.TrimSuffix(file, ".js")
+				if err := rundir.Segment(wfName); err != nil {
+					return fmt.Errorf("%s: invalid workflow name %q: %w", filepath.Join(ds.dir, file), wfName, err)
+				}
+				if seen[wfName] {
+					continue
+				}
+				fullPath := filepath.Join(ds.dir, file)
+				raw, _, err := callDriver(ctx, root.FS(), file, fullPath, "inspect", nil, hostHooks{entryDisplay: fullPath})
+				if err != nil {
+					return err
+				}
+				var info struct {
+					Library     bool   `json:"library"`
+					Description string `json:"description"`
+				}
+				if err := json.Unmarshal([]byte(raw), &info); err != nil {
+					return fmt.Errorf("%s: %w", fullPath, err)
+				}
+				if info.Library {
+					continue
+				}
+				seen[wfName] = true
+				out = append(out, Discovered{
+					Name:        wfName,
+					Source:      ds.source,
+					File:        fullPath,
+					Dir:         ds.dir,
+					Description: info.Description,
+				})
 			}
-			if info.Library {
-				continue
-			}
-			seen[wfName] = true
-			out = append(out, Discovered{
-				Name:        wfName,
-				Source:      ds.source,
-				File:        fullPath,
-				Dir:         ds.dir,
-				Description: info.Description,
-			})
+			return nil
+		}()
+		if err != nil {
+			return nil, err
 		}
 	}
 	slices.SortFunc(out, func(a, b Discovered) int {
@@ -619,11 +650,11 @@ func (s *Snapshot) runCode(ctx context.Context, step string, tc TaskContext, all
 	denied := deniedErr
 	mu.Unlock()
 
-	if err != nil {
-		return &CodeResult{Commands: captured}, err
-	}
 	if denied != nil {
 		return &CodeResult{Commands: captured}, denied
+	}
+	if err != nil {
+		return &CodeResult{Commands: captured}, err
 	}
 	var out struct {
 		Outcome string            `json:"outcome"`

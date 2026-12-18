@@ -456,7 +456,7 @@ func checkCmd() *cobra.Command {
 					fmt.Fprintln(out, "--    workflows: none found")
 				}
 				for _, d := range target {
-					snap, err := workflow.Build(cmd.Context(), os.DirFS(d.Dir), filepath.Base(d.File))
+					snap, err := workflow.BuildDir(cmd.Context(), d.Dir, filepath.Base(d.File))
 					if err != nil {
 						failures = append(failures, err.Error())
 						fmt.Fprintf(out, "FAIL  workflow.%s: %v\n", d.Name, err)

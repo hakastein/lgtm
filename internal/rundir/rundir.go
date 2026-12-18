@@ -78,7 +78,8 @@ func Brief(root, id, step string, round, attempt int, slot, model string) (strin
 	return filepath.Join(root, "tasks", id, briefsDir, step, stem+".md"), nil
 }
 
-// HelperBrief returns the path of a helper launch's brief under its parent-scoped helpers directory.
+// HelperBrief scopes a helper brief under its parent's slot and model so
+// parent identity survives live model reordering and swaps without colliding.
 func HelperBrief(root, id, step, parentSlot, parentModel string, round, attempt int, helperSlot, helperModel string) (string, error) {
 	if err := Segment(parentSlot); err != nil {
 		return "", err

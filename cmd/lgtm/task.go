@@ -176,7 +176,7 @@ func taskCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			snap, err := workflow.Build(cmd.Context(), os.DirFS(disc.Dir), filepath.Base(disc.File))
+			snap, err := workflow.BuildDir(cmd.Context(), disc.Dir, filepath.Base(disc.File))
 			if err != nil {
 				return err
 			}
@@ -479,10 +479,14 @@ func taskReportCmd() *cobra.Command {
 
 				attempt = lane.Attempt
 				targetAnswerPath := lane.AnswerPath
-				if lane.Report != nil && lane.Report.Outcome == "" && lane.Report.AnswerPath != "" {
-					targetAnswerPath = lane.Report.AnswerPath
+				openSeq := 0
+				if lane.Report != nil && lane.Report.Outcome == "" {
+					openSeq = lane.Report.Seq
+					if lane.Report.AnswerPath != "" {
+						targetAnswerPath = lane.Report.AnswerPath
+					}
 				}
-				if err := checkAnswerPathCollision(fresh.Reports, slot, targetAnswerPath); err != nil {
+				if err := checkAnswerPathCollision(fresh.Reports, slot, openSeq, targetAnswerPath); err != nil {
 					return err
 				}
 				if lane.Report != nil && lane.Report.Outcome == "" {
@@ -1311,12 +1315,13 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 				if len(hLoop) == 0 {
 					hLoop = []string{""}
 				}
+				parentModel := briefParentModel(lane.BriefPath, b.Slot, lane.NameModel)
 				for _, hm := range hLoop {
 					hNameModel := ""
 					if len(hModels) >= 2 {
 						hNameModel = hm
 					}
-					hBrief, err := rundir.HelperBrief(root, id, v.Step, b.Slot, lane.NameModel, v.Round, lane.Attempt, hb.Slot, hNameModel)
+					hBrief, err := rundir.HelperBrief(root, id, v.Step, b.Slot, parentModel, v.Round, lane.Attempt, hb.Slot, hNameModel)
 					if err != nil {
 						return nil, err
 					}
@@ -1515,17 +1520,42 @@ func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline
 	return rundir.CheckStepLaunches(keys)
 }
 
-func checkAnswerPathCollision(reports []pipeline.LaunchReport, slot, targetPath string) error {
+func checkAnswerPathCollision(reports []pipeline.LaunchReport, slot string, openSeq int, targetPath string) error {
 	if targetPath == "" {
 		return nil
 	}
 	cleanTarget := filepath.Clean(targetPath)
 	for _, r := range reports {
-		if r.Slot != slot && r.AnswerPath != "" && strings.EqualFold(filepath.Clean(r.AnswerPath), cleanTarget) {
+		if r.Slot == slot && openSeq > 0 && r.Seq == openSeq {
+			continue
+		}
+		if r.AnswerPath != "" && strings.EqualFold(filepath.Clean(r.AnswerPath), cleanTarget) {
 			return fmt.Errorf("answer path %s collides with slot %q", targetPath, r.Slot)
 		}
 	}
 	return nil
+}
+
+func briefParentModel(briefPath, slot, fallback string) string {
+	if briefPath == "" {
+		return fallback
+	}
+	base := path.Base(strings.ReplaceAll(briefPath, `\`, "/"))
+	stem, ok := strings.CutSuffix(base, ".md")
+	if !ok {
+		return fallback
+	}
+	_, rest, ok := strings.Cut(stem, "-")
+	if !ok {
+		return fallback
+	}
+	if rest == slot {
+		return ""
+	}
+	if model, ok := strings.CutPrefix(rest, slot+"-"); ok && model != "" {
+		return model
+	}
+	return fallback
 }
 
 func validateRerouteTarget(ctx context.Context, id, main, target string) error {
@@ -1540,7 +1570,7 @@ func validateRerouteTarget(ctx context.Context, id, main, target string) error {
 	if err != nil {
 		return fmt.Errorf("reroute target: %w", err)
 	}
-	if _, err := workflow.Build(ctx, os.DirFS(d.Dir), filepath.Base(d.File)); err != nil {
+	if _, err := workflow.BuildDir(ctx, d.Dir, filepath.Base(d.File)); err != nil {
 		return fmt.Errorf("reroute target %q: %w", target, err)
 	}
 	return nil
@@ -1690,11 +1720,11 @@ func stemMatches(r pipeline.LaunchReport, slot, nameModel string) bool {
 		p = r.AnswerPath
 	}
 	if p == "" {
-		return (nameModel == "" && r.Model == "") || r.Model == nameModel
+		return (nameModel == "" && r.Model == "") || strings.EqualFold(r.Model, nameModel)
 	}
 	base := path.Base(strings.ReplaceAll(p, `\`, "/"))
 	_, rest, ok := strings.Cut(base, "-")
-	return ok && rest == want
+	return ok && strings.EqualFold(rest, want)
 }
 
 func reportCommand(id, slot, nameModel string) (string, error) {

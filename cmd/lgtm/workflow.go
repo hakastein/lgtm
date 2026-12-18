@@ -223,7 +223,7 @@ func buildDiscoveredWorkflow(ctx context.Context, args []string) (*workflow.Snap
 	if err != nil {
 		return nil, err
 	}
-	snap, err := workflow.Build(ctx, os.DirFS(d.Dir), filepath.Base(d.File))
+	snap, err := workflow.BuildDir(ctx, d.Dir, filepath.Base(d.File))
 	if err != nil {
 		return nil, err
 	}

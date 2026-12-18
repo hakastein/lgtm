@@ -606,10 +606,17 @@ function makeTaskProxy(tc, mutableData) {
   return { task: Object.freeze(taskObj), dataStore };
 }
 
-function makeResultsView(entries, allowedOutcomes, assignments) {
+function makeResultsView(entries, allowedOutcomes, assignments, probeHooks) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
-      validationFail(`outcome "${o}" is not declared on this step`);
+      const msg = `outcome "${o}" is not declared on this step`;
+      if (probeHooks && probeHooks.onValidationError) {
+        probeHooks.onValidationError(msg);
+      }
+      validationFail(msg);
+    }
+    if (probeHooks && probeHooks.onOutcomeRef) {
+      probeHooks.onOutcomeRef(o);
     }
   };
   const frozenEntries = Object.freeze(entries.map((e) => Object.freeze(Object.assign({}, e))));
@@ -644,7 +651,11 @@ function makeResultsView(entries, allowedOutcomes, assignments) {
         matched = assignments.filter((a) => a.role.name === name);
       }
       if (matched.length === 0) {
-        validationFail(`unknown slot or role "${name}" in results.of(...)`);
+        const msg = `unknown slot or role "${name}" in results.of(...)`;
+        if (probeHooks && probeHooks.onValidationError) {
+          probeHooks.onValidationError(msg);
+        }
+        validationFail(msg);
       }
       const subSlots = new Set(matched.map((a) => a.slot));
       const subAllowed = new Set();
@@ -652,7 +663,7 @@ function makeResultsView(entries, allowedOutcomes, assignments) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
       const subEntries = entries.filter((e) => subSlots.has(e.slot));
-      return makeResultsView(subEntries, subAllowed, null);
+      return makeResultsView(subEntries, subAllowed, null, probeHooks);
     };
   }
   return Object.freeze(view);
@@ -904,10 +915,17 @@ function buildProbeVectors(assignments) {
   return { exact: false, vectors };
 }
 
-function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix) {
+function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix, probeHooks) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
-      validationFail(`outcome "${o}" is not declared on this step`);
+      const msg = `outcome "${o}" is not declared on this step`;
+      if (probeHooks && probeHooks.onValidationError) {
+        probeHooks.onValidationError(msg);
+      }
+      validationFail(msg);
+    }
+    if (probeHooks && probeHooks.onOutcomeRef) {
+      probeHooks.onOutcomeRef(o);
     }
   };
   const note = (method, o) => {
@@ -958,13 +976,17 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
         matched = assignments.filter((a) => a.role.name === name);
       }
       if (matched.length === 0) {
-        validationFail(`unknown slot or role "${name}" in results.of(...)`);
+        const msg = `unknown slot or role "${name}" in results.of(...)`;
+        if (probeHooks && probeHooks.onValidationError) {
+          probeHooks.onValidationError(msg);
+        }
+        validationFail(msg);
       }
       const subAllowed = new Set();
       for (const a of matched) {
         for (const o of a.outcomeSet) subAllowed.add(o);
       }
-      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`);
+      return makeShortCircuitProbe(boolVal, subAllowed, matched, false, recordCall, `of(${name}).`, probeHooks);
     };
   }
   return Object.freeze(view);
@@ -1080,27 +1102,50 @@ function validateAgentStepTransitions(from, assignments, list, states) {
         recordedTerms.push(term);
       }
     };
+    const referencedOutcomes = new Set();
+    let probeValidationErr = null;
+    const probeHooks = {
+      onOutcomeRef: (o) => referencedOutcomes.add(o),
+      onValidationError: (msg) => {
+        if (!probeValidationErr) {
+          probeValidationErr = msg;
+        }
+      },
+    };
     for (const boolVal of [false, true]) {
       try {
-        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, ""));
+        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, "", probeHooks));
       } catch (err) {
+        if (probeValidationErr) {
+          fail(`${t.place ? t.place + ": " : ""}${probeValidationErr}`);
+        }
         if (err && err[VALIDATION_ERR_SYM]) {
           fail(`${t.place ? t.place + ": " : ""}${err.message}`);
         }
       }
+      if (probeValidationErr) {
+        fail(`${t.place ? t.place + ": " : ""}${probeValidationErr}`);
+      }
     }
 
-    // Probe multiplicity-1 vectors (one launch per assignment) to establish outcome coverage
-    // and catch rerouted-exit violations on reachable single-launch outcomes.
+    // Probe multiplicity-1 vectors (exact Cartesian product up to 256 combinations,
+    // sampled representative vectors above 256) to check outcome coverage and
+    // rerouted-exit rules; task advance and Walk enforce reroute targets at runtime.
     let everTrue = false;
     let trueWithoutRerouted = false;
     for (const entries of entrySets) {
-      const resView = makeResultsView(entries, unionDeclared, assignments);
+      const resView = makeResultsView(entries, unionDeclared, assignments, probeHooks);
       let matched = false;
       try {
         matched = Boolean(raw.conditionFn(resView));
       } catch (err) {
+        if (probeValidationErr) {
+          fail(`${t.place ? t.place + ": " : ""}${probeValidationErr}`);
+        }
         fail(`${t.place ? t.place + ": " : ""}${err && err.message ? err.message : String(err)}`);
+      }
+      if (probeValidationErr) {
+        fail(`${t.place ? t.place + ": " : ""}${probeValidationErr}`);
       }
       if (matched) {
         everTrue = true;
@@ -1115,7 +1160,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     if (toRerouted && trueWithoutRerouted) {
       fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" can fire without a "rerouted" outcome`);
     }
-    if (!toRerouted && everTrue && !trueWithoutRerouted) {
+    if (!toRerouted && referencedOutcomes.has(REROUTED) && everTrue && !trueWithoutRerouted) {
       fail(`${t.place ? t.place + ": " : ""}rerouted transition from "${from}" must target a "rerouted" exit`);
     }
     if (!t.label) {

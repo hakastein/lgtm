@@ -11,7 +11,8 @@ import (
 	"github.com/hakastein/lgtm/internal/rundir"
 )
 
-// WalkOutcome is one parsed outcome token with an optional reroute target workflow.
+// WalkOutcome keeps each launch's reroute target separate so Walk can detect
+// conflicting targets across launches before evaluating transitions.
 type WalkOutcome struct {
 	Outcome string
 	Reroute string
@@ -326,6 +327,10 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 		if err != nil {
 			res.Steps = append(res.Steps, ws)
 			return res, err
+		}
+		if ev.Next == ReroutedOutcome && strings.TrimSpace(ev.Reroute) == "" {
+			res.Steps = append(res.Steps, ws)
+			return res, fmt.Errorf("step %q: rerouted exit reached without a target workflow", cur)
 		}
 		ws.Outcome = ev.Outcome
 		ws.Edges = ev.Edges

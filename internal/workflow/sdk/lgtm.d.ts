@@ -181,7 +181,7 @@ declare module "lgtm" {
     constructor(...assignments: Assignment[]);
     /** Creates an owner decision gate that pauses until the owner advances it with a declared outcome. */
     static owner(instructionOrFn?: string | ((brief: Brief, task: Task) => void)): OwnerOrCodeState;
-    /** Creates a synchronous code step run inside task create or task advance that returns a declared outcome or {@link RerouteResult}. */
+    /** Creates a code step run inside task create or task advance that returns a declared outcome or {@link RerouteResult}. */
     static code(asyncFn: (task: Task, sh: Sh) => Promise<string | RerouteResult> | string | RerouteResult): OwnerOrCodeState;
   }
 
@@ -214,7 +214,7 @@ declare module "lgtm" {
 
   /** Creates a {@link LimitGuard} capping how many times a transition edge may fire since the last owner decision. */
   export function limit(n: number): LimitGuard;
-  /** Creates a {@link RerouteResult} targeting another discovered workflow from a State.code step. */
+  /** Creates a {@link RerouteResult} targeting another discovered workflow from a State.code step; the step must declare {@link REROUTED} via addOutcome. */
   export function reroute(workflowName: string): RerouteResult;
 
   /** Opt-in git helpers built on sh("git", ...). Requires git 2.31+ for checkWorktree (--path-format=absolute). */

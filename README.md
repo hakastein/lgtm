@@ -2,7 +2,7 @@
 
 A development pipeline that agents run and you control. LGTM is the configuration and visualisation of the software development life cycle: every stage is a step of a workflow in your settings, and `lgtm` prints it, enforces it and draws it.
 
-You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI and landing, launching an agent for every role, a new one each time unless your workflow keeps it. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
+You hand over a queue of tasks. An orchestrator takes each one through design, design review, your approval, preparation of its branch, tests, development, review, QA, CI, landing and cleanup, launching an agent for every role, a new one each time unless your workflow keeps it. Which steps there are, which roles work at each, on which models, with which tools and skills — that is your settings file. `lgtm` holds every task to the steps, the transitions and their limits, and runs the checks before a run, so they hold on the tenth task the same as on the first.
 
 The reference workflow in [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive), drawn by `lgtm pipeline`:
 
@@ -15,106 +15,129 @@ flowchart LR
     s2["design-review<br/><small>lead, security-assessment</small>"]
     s3{{"approval<br/><small>owner</small>"}}
     s4(["prepare<br/><small>orchestrator</small>"])
-    s26(("approved"))
-    e0(["rejected"])
+    s30(("approved"))
+    s31(("rejected"))
     s0 ==>|"DONE"| s2
     s2 ==>|"DONE"| s3
     s3 ==>|"APPROVED"| s4
     s0 <---|"CHANGES_REQUESTED"| s3
-    s3 -->|"REJECTED"| e0
-    s4 ==>|"DONE"| s26
+    s3 -->|"REJECTED"| s31
+    s4 ==>|"DONE"| s30
   end
   subgraph s5 ["build"]
     direction LR
     s6["tests<br/><small>test-writer</small>"]
     s7["development<br/><small>developer</small>"]
     s8["review<br/><small>reviewer-task, reviewer-tests, security-check, architect-check</small>"]
-    s15{{"review-gate<br/><small>owner</small>"}}
-    s17["review-triage<br/><small>architect</small>"]
-    s23(("redesign"))
-    s25(("reviewed"))
-    e3(["abandoned"])
-    e4(["rejected"])
-    s6 -->|"DESIGN_DOES_NOT_FIT"| s15
+    s17{{"review-gate<br/><small>owner</small>"}}
+    s20["review-triage<br/><small>architect</small>"]
+    s26(("abandoned"))
+    s27(("redesign"))
+    s28(("rejected"))
+    s29(("reviewed"))
+    s6 -->|"DESIGN_DOES_NOT_FIT"| s17
     s6 ==>|"DONE"| s7
-    s7 -->|"DESIGN_DOES_NOT_FIT"| s15
+    s7 -->|"DESIGN_DOES_NOT_FIT"| s17
     s7 ==>|"DONE"| s8
-    s8 -->|"NEEDS_FIX"| s17
-    s8 ==>|"PASS"| s25
-    s15 -->|"ABANDONED"| e3
-    s6 <---|"FIX_TESTS"| s15
-    s7 <---|"NEEDS_FIX"| s15
-    s15 -->|"PASS"| s25
-    s15 -->|"REDESIGN"| s23
-    s15 -->|"REJECTED"| e4
-    s7 <-.-|"FIX ≤ 3"| s17
-    s15 <---|"FIX > 3"| s17
-    s6 <-.-|"FIX_TESTS ≤ 3"| s17
-    s15 <---|"FIX_TESTS > 3"| s17
-    s15 <---|"REDESIGN"| s17
+    s8 -->|"NEEDS_FIX"| s20
+    s8 ==>|"PASS"| s29
+    s17 -->|"ABANDONED"| s26
+    s6 <---|"FIX_TESTS"| s17
+    s7 <---|"NEEDS_FIX"| s17
+    s17 -->|"PASS"| s29
+    s17 -->|"REDESIGN"| s27
+    s17 -->|"REJECTED"| s28
+    s7 <-.-|"FIX ≤ 3"| s20
+    s17 <---|"FIX > 3"| s20
+    s6 <-.-|"FIX_TESTS ≤ 3"| s20
+    s17 <---|"FIX_TESTS > 3"| s20
+    s17 <---|"REDESIGN"| s20
   end
   subgraph s10 ["verify"]
     direction LR
     s9["qa<br/><small>qa</small>"]
-    s16["qa-triage<br/><small>architect</small>"]
-    s18{{"qa-gate<br/><small>owner</small>"}}
-    s33(("failed"))
-    s34(("redesign"))
-    s35(("verified"))
-    e5(["abandoned"])
-    s9 -->|"FAIL"| s16
-    s9 ==>|"PASS"| s35
-    s16 -->|"NEEDS_DECISION"| s18
-    s16 -.->|"NEEDS_FIX ≤ 3"| s33
-    s16 -->|"NEEDS_FIX > 3"| s18
-    s16 -->|"PASS"| s35
-    s18 -->|"ABANDONED"| e5
-    s18 -->|"NEEDS_FIX"| s33
-    s18 -->|"PASS"| s35
-    s18 -->|"REDESIGN"| s34
+    s19["qa-triage<br/><small>architect</small>"]
+    s21{{"qa-gate<br/><small>owner</small>"}}
+    s37(("abandoned"))
+    s38(("failed"))
+    s39(("redesign"))
+    s40(("verified"))
+    s9 -->|"FAIL"| s19
+    s9 ==>|"PASS"| s40
+    s19 -->|"NEEDS_DECISION"| s21
+    s19 -.->|"NEEDS_FIX ≤ 3"| s38
+    s19 -->|"NEEDS_FIX > 3"| s21
+    s19 -->|"PASS"| s40
+    s21 -->|"ABANDONED"| s37
+    s21 -->|"NEEDS_FIX"| s38
+    s21 -->|"PASS"| s40
+    s21 -->|"REDESIGN"| s39
   end
   subgraph s12 ["release"]
     direction LR
     s11(["ci<br/><small>orchestrator</small>"])
     s13{{"landing<br/><small>owner</small>"}}
-    s19["minor-fix<br/><small>developer</small>"]
-    s29(("failed"))
-    s31(("redesign"))
-    e1(["abandoned"])
-    e2(["done"])
-    s11 -.->|"FAIL ≤ 3"| s29
+    s22["resolve-conflicts<br/><small>developer</small>"]
+    s23["minor-fix<br/><small>developer</small>"]
+    s32(("abandoned"))
+    s33(("failed"))
+    s34(("landed"))
+    s35(("redesign"))
+    s36(("resolved"))
+    s11 -.->|"CONFLICT ≤ 3"| s22
+    s11 -->|"CONFLICT > 3"| s13
+    s11 -.->|"FAIL ≤ 3"| s33
     s11 -->|"FAIL > 3"| s13
-    s11 -.->|"MINOR_FIX ≤ 2"| s19
+    s11 -.->|"MINOR_FIX ≤ 2"| s23
     s11 -->|"MINOR_FIX > 2"| s13
     s11 ==>|"PASS"| s13
-    s13 -->|"ABANDONED"| e1
-    s13 ==>|"LANDED"| e2
-    s13 -->|"MINOR_FIX"| s19
-    s13 -->|"NEEDS_FIX"| s29
-    s13 -->|"REDESIGN"| s31
-    s11 <---|"DONE"| s19
-    s19 -->|"NEEDS_FIX"| s29
+    s13 -->|"ABANDONED"| s32
+    s13 -->|"CONFLICT"| s22
+    s13 ==>|"LANDED"| s34
+    s13 -->|"MINOR_FIX"| s23
+    s13 -->|"NEEDS_FIX"| s33
+    s13 -->|"REDESIGN"| s35
+    s22 -->|"DONE"| s36
+    s11 <---|"DONE"| s23
+    s23 -->|"NEEDS_FIX"| s33
   end
+  s14(["cleanup<br/><small>orchestrator</small>"])
+  s15(["done"])
+  s16(["cleanup-rejected<br/><small>orchestrator</small>"])
+  s18(["cleanup-abandoned<br/><small>orchestrator</small>"])
+  s24(["rejected"])
+  s25(["abandoned"])
   s1 ==>|"approved"| s5
+  s1 -->|"rejected"| s16
+  s5 -->|"abandoned"| s18
   s1 <---|"redesign"| s5
+  s5 -->|"rejected"| s16
   s5 ==>|"reviewed"| s10
+  s10 -->|"abandoned"| s18
   s5 <---|"failed"| s10
   s1 <---|"redesign"| s10
   s10 ==>|"verified"| s12
+  s12 -->|"abandoned"| s18
   s5 <---|"failed"| s12
+  s12 ==>|"landed"| s14
   s1 <---|"redesign"| s12
+  s5 <---|"resolved"| s12
+  s14 ==>|"DONE"| s15
+  s16 -->|"DONE"| s24
+  s18 -->|"DONE"| s25
   classDef owner fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s15,s18,s13 owner
-  class s26,e0,s23,s25,e3,e4,s33,s34,s35,e5,s29,s31,e1,e2 final
+  class s3,s17,s21,s13 owner
+  class s30,s31,s26,s27,s28,s29,s37,s38,s39,s40,s32,s33,s34,s35,s36,s15,s24,s25 final
   %% qa-triage NEEDS_FIX → failed ≤ 3 caps 5 loops through tests, review-gate, development, qa, review, qa-triage, review-triage
+  %% ci CONFLICT → resolve-conflicts ≤ 3 caps 15 loops through tests, review-gate, development, qa, review, qa-triage, ci, review-triage, qa-gate, resolve-conflicts
   %% ci FAIL → failed ≤ 3 caps 15 loops through tests, review-gate, development, qa, review, qa-triage, ci, review-triage, qa-gate
   %% ci MINOR_FIX → minor-fix ≤ 2 caps 16 loops through tests, review-gate, development, qa, review, qa-triage, ci, review-triage, qa-gate, minor-fix
   %% review-triage FIX → development ≤ 3 caps the loop development → review → review-triage → development
   %% review-triage FIX_TESTS → tests ≤ 3 caps 2 loops through tests, review-gate, development, review, review-triage
 ```
 
-A minor fix found by CI or on the pull request goes to the developer and back to CI, and everything larger goes the whole way.
+A minor fix found by CI or on the pull request goes to the developer and back to CI, and everything larger goes the whole way. When the branch conflicts with the target branch, the developer merges the target branch and resolves the conflicts at `resolve-conflicts`, and the task runs through tests, development, review, QA and CI again.
 
 ## Why
 
@@ -198,7 +221,7 @@ Once `lgtm run start` has started the run of the repository, `lgtm config set` t
 
 A local file over the repository's `lgtm.yaml` sets your models, skills, tools, limits and role overrides while the repository's file gives `pipeline`, `worktree`, `prices` and the roles it seats.
 
-A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. Setting `persistent` (`group` or `task`) on a step keeps the agent of its role across launches instead of starting a new one each time. The reference [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive) holds a complete workflow with its roles, `worktree` and `prices`.
+A pipeline goes into a file whole, under `pipeline`: in your personal file for every repository, or in a repository's file for that one. Setting `persistent` (`group` or `task`) on a step keeps the agent of its role across launches instead of starting a new one each time. The reference [lgtm.yaml](lgtm.yaml) (`skills/setup-lgtm/lgtm.yaml` in a release archive) holds a complete workflow with its roles, `worktree` and `prices`. The step files of `prepare` and the cleanup steps, [prepare.md](skills/lgtm/prepare.md) and [cleanup.md](skills/lgtm/cleanup.md) in the reference, are where your own preparation and cleanup go.
 
 Every key: [SETTINGS.md](skills/setup-lgtm/SETTINGS.md).
 
@@ -222,7 +245,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`lead`](skills/lgtm/lead.md) | design-review | weighs the design: what is excess, the smallest variant and its price, what must stay |
 | [`security-assessment`](skills/lgtm/security.md) | design-review | threats the change opens and the measures the code must contain |
 | [`test-writer`](skills/lgtm/test-writer.md) | tests | failing tests of the task's behaviour, from the design, before its code |
-| [`developer`](skills/lgtm/developer.md) | development, minor-fix | production code until the test writer's tests pass; at `minor-fix`, makes a minor fix found at CI or on the pull request using [minor-fix.md](skills/lgtm/minor-fix.md) |
+| [`developer`](skills/lgtm/developer.md) | development, minor-fix, resolve-conflicts | production code until the test writer's tests pass; at `minor-fix`, makes a minor fix found at CI or on the pull request using [minor-fix.md](skills/lgtm/minor-fix.md); at `resolve-conflicts`, merges the target branch and resolves conflicts |
 | [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
 | [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
 | [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour, and did only a test writer change them |

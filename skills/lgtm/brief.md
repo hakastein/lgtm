@@ -1,24 +1,26 @@
-Role: <the role's `file` as `lgtm` prints it>
-Step instructions: <the step's `file` as `lgtm` prints it, when present>
-Model: <one of the role's `models` — launch the agent on it>
-Assignment: <the role's `assignment`, and what this launch is for>
-Task: <the ID in the tracker, or the task-file path> — read it yourself, with all its comments
-Answers: <answers as task show prints them> — read those your role file names; the newest answer of design is the design in force
-Continues: <the launch's `continues`> — you did that launch. What you read and did there stands; read what is new: this brief, the answers and the commits since. Omit it for a new agent
-Material: <run-wide records or logs, when relevant — include `interview.md` when the owner has decided something on this task at a gate; omit if none>
+Soul: <the launch's `soul` path, when present — also injected into system prompt where supported>
+Read: <the launch's `read` file paths, one per line or comma-separated>
+Model: <the launch's `model` — launch the agent on it; omit for command roles>
+Instructions: <the launch's `say` instructions, plus step-specific context>
+Task: <the ID in the tracker, or `task-file` path> — read it yourself, with all its comments
+Attachments: <the launch's `attach` paths, plus relevant `answers` from `task show`>
+Continues: <the launch's `continues`> — you did that launch. What you read and did there stands; read what is new: this brief, the attachments and the commits since. Omit for a fresh agent
+Material: <run-wide records (`interview.md`, `doctrine.md`), logs, or answers carried from a rerouted task; omit if none>
 Commits: <base>..<head> — for roles judging a branch diff; omit otherwise
 Run directory: <path>
-Worktree: <the task's `worktree` as `lgtm` prints it, when on a branch>
-Branch: <the task's `branch` as `lgtm` prints it, when on a branch>
+Worktree: <the task's `worktree` path, when present>
 Environment: <the interview's Environment, when the step needs it>
 Checks: <commands, when relevant>
-Skills: <the role's `skills`> — load with their arguments before starting
-Tools: <the role's `tools`> — mandatory; one unavailable means the answer is `CANNOT`
-Helpers: <each of the role's `helpers`: its role, and how to reach it> — hand a helper the part of the work its role file covers, and wait for its answer
+Skills: <the launch's `skills`> — load with their arguments before starting; omit if none
+Helpers: <each helper from `helpers`: its slot, role, and how to reach it> — hand a helper the part of the work its role file covers, and wait for its answer; omit if none
 Off limits: <files and commands>
 
-Do the whole assignment yourself or through your helpers.
-Answer: write it with `<the launch's write>`, its files with `--attach`. First line `DONE` or `CANNOT: <reason>`, the rest as the role file says. Run it in the worktree when the brief names one, otherwise in the repository. Reply in the chat with the first line only, or with the whole answer when `write` fails.
-Answer (for helpers, which have no `write`): first line `DONE` or `CANNOT: <reason>`, the rest as the role file says.
+Outcomes (pick exactly one when reporting; `CANNOT` with `--reason` is always allowed when blocked):
+- <outcome name>: <meaning>
+- ...
 
-Agent: <for a launch with `persistent` or a continued agent, added after starting or continuing it: how the orchestrator reaches this agent again>
+Do the whole assignment yourself or through your helpers.
+Report: write your answer to a markdown file and run `<the launch's report>` with your chosen outcome and `--file <path>` (add `--attach <file>` for evidence files, `--reason <text>` for `CANNOT`, or `--workflow <name>` for `rerouted`). Run it in `Worktree` when present, otherwise in the repository. Reply in chat with your reported outcome and answer path only.
+Report (for helpers, which have no `report` command): reply directly to the parent role with the answer shape its role file specifies, or `CANNOT: <reason>` when blocked.
+
+Agent: <for a launch with `keep: true` or a continued agent, added after starting or continuing it: how the orchestrator reaches this agent again>

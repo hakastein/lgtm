@@ -3,7 +3,6 @@ package settings
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,8 +11,7 @@ import (
 // pipelineSkill is the skill in whose directory File looks up a bare file name of a role, a step or the soul.
 const pipelineSkill = "lgtm"
 
-// Preflight lists the requirements of the pipeline that are not met: role files,
-// skills and the programs of command roles. Tool checks are run separately.
+// Preflight lists environment requirements of settings that are not met: skill-dirs and orchestrator soul.
 func (s *Settings) Preflight(repo string) []string {
 	var failures []string
 	add := func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }
@@ -26,56 +24,21 @@ func (s *Settings) Preflight(repo string) []string {
 	if len(s.SkillDirs) == 0 {
 		add("skill-dirs is empty: role files and skills cannot be found")
 	}
-	inSkillDirs := func(rel string) bool {
-		_, ok := s.inSkillDirs(repo, rel)
-		return ok
-	}
-
-	for name, role := range s.Roles {
-		if role.Command != "" {
-			program := strings.Fields(role.Command)[0]
-			if _, err := exec.LookPath(program); err != nil {
-				add("roles.%s: command %s is not on PATH", name, program)
-			}
-		}
-		if _, ok := s.File(repo, role.File); role.File != "" && !ok {
-			add("roles.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", name, role.File, pipelineSkill)
-		}
-		if role.File == "" && role.Command == "" && role.Assignment == "" && len(role.Skills) == 0 {
-			add("roles.%s has nothing to work from: give it a file, an assignment or skills", name)
-		}
-		for _, skill := range role.Skills {
-			name0 := skillName(skill)
-			if name0 == "" || !inSkillDirs(filepath.Join(name0, "SKILL.md")) {
-				add("roles.%s: skill %s is in no skill directory", name, skill)
-			}
-		}
-	}
-	for _, step := range s.Pipeline.Order() {
-		state, _ := s.Pipeline.State(step)
-		if _, ok := s.File(repo, state.Meta.File); state.Meta.File != "" && !ok {
-			add("pipeline.%s: file %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", step, state.Meta.File, pipelineSkill)
-		}
-	}
-	if _, ok := s.File(repo, s.Orchestrator.Soul); s.Orchestrator.Soul != "" && !ok {
-		add("orchestrator: soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Orchestrator.Soul, pipelineSkill)
-	}
-	for _, skill := range s.Orchestrator.Skills {
-		name0 := skillName(skill)
-		if name0 == "" || !inSkillDirs(filepath.Join(name0, "SKILL.md")) {
-			add("orchestrator: skill %s is in no skill directory", skill)
-		}
-	}
-	for name, tool := range s.Tools {
-		if tool.Skill != "" {
-			name0 := skillName(tool.Skill)
-			if name0 == "" || !inSkillDirs(filepath.Join(name0, "SKILL.md")) {
-				add("tools.%s: skill %s is in no skill directory", name, tool.Skill)
-			}
-		}
+	if _, ok := s.File(repo, s.Soul); s.Soul != "" && !ok {
+		add("soul %s is not found: an absolute or ~ path, a path in the repository, or a file of %s in a skill directory", s.Soul, pipelineSkill)
 	}
 	sort.Strings(failures)
 	return failures
+}
+
+// SkillExists reports whether the skill named by entry (e.g. "ponytail" or "ponytail ultra") exists in any skill-dir.
+func (s *Settings) SkillExists(repo, entry string) bool {
+	name0 := skillName(entry)
+	if name0 == "" {
+		return false
+	}
+	_, ok := s.inSkillDirs(repo, filepath.Join(name0, "SKILL.md"))
+	return ok
 }
 
 // File finds a file the settings name: an absolute or ~ path, a path in the repository, or a file of the pipeline

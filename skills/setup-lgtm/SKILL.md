@@ -1,12 +1,12 @@
 ---
 name: setup-lgtm
-description: Configures the LGTM pipeline for an owner or a repository.
+description: Configures LGTM workflows and settings for an owner or a repository.
 disable-model-invocation: true
 ---
 
 # Setting up LGTM
 
-The result is the settings files described in [SETTINGS.md](SETTINGS.md), accepted by `lgtm config`.
+The result is the JavaScript workflow modules and YAML settings files described in [SETTINGS.md](SETTINGS.md), verified by `lgtm check`.
 
 ```
 start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks ─▶ lgtm check ─▶ show
@@ -16,19 +16,19 @@ start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks �
 
 ## 1. Start
 
-Run `lgtm config`:
+Run `lgtm config` and `lgtm workflow list`:
 
-- It refuses with `no settings`: this is the first setup.
-- It prints the settings: `sources` names the files found.
-- It refuses with `no pipeline` or another problem: read the files of [SETTINGS.md](SETTINGS.md) that exist to see what is there, and keep the refusal.
+- `lgtm config` refuses with `no settings`: this is the first setup.
+- `lgtm config` prints the settings: `sources` names the files found, and `lgtm workflow list` names the discovered workflows and their sources (`repo` or `personal`).
+- `lgtm config` or `lgtm workflow list` refuses with a problem: read the existing files of [SETTINGS.md](SETTINGS.md) to see what is there, and keep the refusal.
 
-Only the personal file exists: this is a new repository, with the personal file as its starting point. A file of the repository exists (`lgtm.yaml` or `lgtm.local.yaml`): this is a change, the files found are its starting point, and any refusal from `lgtm config` is what the change fixes first.
+Only personal files exist: this is a new repository, with the personal files as its starting point. Repository files exist (`lgtm.yaml`, `lgtm.local.yaml`, or `lgtm/workflows/*.js`): this is a change, the files found are its starting point, and any refusal from `lgtm config` or `lgtm workflow list` is what the change fixes first.
 
 ## 2. Announce
 
-- **First setup:** say so in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will propose, what you will write. Name only what is already in your context; leave out what you read without asking, the repository's agent instructions among them.
-- **New repository:** say so, naming the personal file found as the starting point, then tell, a short line per step, what you will look through in this repository, what you will propose, and what you will write.
-- **Change:** name the settings files found and any refusal from `lgtm config`, then ask what the owner wants to change. Their answer decides which of steps 3–4 the change needs; tell the owner those steps, a short line each.
+- **First setup:** say so in a few words, stated as fact; the owner corrects it if wrong. Then tell, a short line per step, what you will look through, what you will propose, and what you will write. Name only what is already in your context; leave out what you read without asking.
+- **New repository:** say so, naming the personal files found as the starting point, then tell, a short line per step, what you will look through in this repository, what you will propose, and what you will write.
+- **Change:** name the settings and workflow files found and any refusal, then ask what the owner wants to change. Their answer decides which of steps 3–4 the change needs; tell the owner those steps, a short line each.
 
 The owner answers in their own words. What they tell you counts as found; look only for the rest, and only where they allow. The step ends with their answer.
 
@@ -36,7 +36,7 @@ The owner answers in their own words. What they tell you counts as found; look o
 
 Find what the setup needs and the starting point lacks:
 
-- the host you run in: a harness itself, or an application that runs several harnesses and launches agents in them. The environment, the parent processes and the paths your skills load from tell them apart;
+- the host you run in: a harness itself, or an application that runs several harnesses and launches agents in them;
 - every agent harness installed: whether it is logged in, the models it offers, how the orchestrator launches an agent in it — a child agent of the host, or a command — how such an agent is continued, and how it gets the longest prompt cache;
 - the directories each harness reads skills from, and every skill in them;
 - the owner's agent memory and instructions: rules, model preferences, existing workflows and roles;
@@ -49,43 +49,48 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose a complete pipeline for the developer's process in this repository from what step 3 found. Read the reference `lgtm.yaml` (its place is in [SETTINGS.md](SETTINGS.md)) for the structure: steps, groups, limits, owner steps, and how a role is defined. Take the roles of the `lgtm` skill that the process needs, with their definitions, fit the steps to what the repository's commits change, add the owner's or new roles for it, and leave out any step that has no work there. Show the owner:
+Propose complete JavaScript workflow(s) and lean YAML settings for the developer's process in this repository from what step 3 found. Read the reference workflow files in `workflows/` next to this skill (`lgtm.d.ts`, `roles.js`, `task.js`) for the LGTM SDK API: `Role`, `State`, `State.owner`, `State.code`, `StateMachine`, `limit`, `reroute`, `REROUTED`, `brief.continue(task.lastBrief(...))`, `brief.soul(...)`, `sm.setWorktree(...)`, and `sm.addCheck(...)`.
+
+Fit the workflow(s) to what the repository's commits change: take the roles of the `lgtm` skill that the process needs, add custom roles or specialized workflows (for example a quick-fix or docs workflow reachable via `REROUTED`) where helpful, and leave out steps that have no work there. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
-- the diagram `lgtm pipeline` draws from the proposed settings, with: each role with its performer, models and helpers; the mandatory tools and skills with their roles; the orchestrator's skills, and its soul: the owner's own when their memory or instructions say how they want to be spoken to, otherwise the `SOUL.md` of the `lgtm` skill; a `description` for each entry naming the skill, memory entry, instruction, tool, harness or repository rule it integrates;
-- proposed roles or skills that neither the owner nor LGTM has yet, for rules and recurring issues recorded in memory or instructions: agents ignore memory easily, so rules that must hold belong in a role, a role's skill, or a mandatory tool check;
-- preparation and cleanup: ask what the owner does before a task starts and after it ends (branch, working tree, test stands, boards or tracker, releases), and propose the step files (`prepare.md`, `cleanup.md`, or custom ones) and where cleanup sits in their workflow;
-- for a pipeline with `persistent`, what continuing a kept agent and giving it the longest prompt cache takes in each harness (such as an agent definition of the harness), with those ways recorded in the owner's orchestrator skill;
-- the limits: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles stop;
-- the hooks, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. The report sees a session only through the hook of its harness, so the hooks go to every harness the orchestrator and the roles run in.
+- the diagram `lgtm workflow draw <name>` draws for each proposed workflow, listing: each role with its slots, models selector, command/harness, helpers, and `soul` (if any); required skills and `sm.addCheck` tool checks; the orchestrator's `soul` (the owner's own when their instructions say how they want to be spoken to, otherwise `SOUL.md` of the `lgtm` skill);
+- any `State.code` steps and `sm.addCheck` checks, naming every executable they invoke so the owner explicitly approves adding them to `allowed-programs`;
+- proposed roles or skills that neither the owner nor LGTM has yet, for rules and recurring issues recorded in memory or instructions;
+- preparation and cleanup: ask what the owner does before a task starts and after it ends (branch, working tree, test stands, boards or tracker, releases), and propose `git-ops` agent steps (`prepare.md`, `cleanup.md`, or custom instructions) or `State.code` steps;
+- for workflows using `brief.continue(task.lastBrief(...))`, how continuing a kept agent and preserving prompt cache works in each harness;
+- `limits`: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles pause;
+- `hooks`, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. Hooks go to every harness the orchestrator and the roles run in.
 
-A role's performer is any harness of the inventory: a child agent of the host on any of its models, or a command that runs another harness. A tool or skill is mandatory where agents skip it until forced. The tool that reaches the tracker or the code host goes to the roles that use it, with a skill on how this machine reaches the service: the owner's, or a short new one. Leave the rationale of the reference workflow to [PRINCIPLES.md](PRINCIPLES.md).
+A role's performer is either a harness agent (selected via `models` in YAML) or a command (`brief.command(...)` in workflow JS, paired with `harnesses` in YAML when it spends a harness subscription). Leave the rationale of the reference workflow to [PRINCIPLES.md](PRINCIPLES.md).
 
 The message holds what the owner decides or did not know; a downside goes in where it hits this repository's work. Ask in prose for adjustments, each open question as the choice itself in one line with your recommendation. The step ends when the owner accepts the proposal.
 
 ## 5. Write
 
-Write each entry to the file of [SETTINGS.md](SETTINGS.md) that holds it. The repository's file is in git and runs on every machine that checks the repository out. It holds the pipeline, the definition of every role it seats and of their helpers, `worktree`, `prices`, and tools the repository's build and tests run. A pipeline with an owner's step file goes to the local file whole; one that seats a role whose file or skills are the owner's goes there whole with that role.
+Write the JavaScript workflows and YAML settings to the locations in [SETTINGS.md](SETTINGS.md):
 
-Everything bound to one person or one machine goes to the personal file, or to the local file when it holds for this repository only: `models` at every level, `hooks`, `limits`, `harness`, `skill-dirs` outside the repository (including the directory that holds LGTM's own skills), the soul, the `SOUL.md` of the `lgtm` skill included, the owner's skills (on a role the repository's file defines, in the local file), command roles that run the owner's programs, and tools only the owner's way of working calls.
+- **Workflows:** copy `workflows/lgtm.d.ts` and write the accepted workflow modules (such as `roles.js` and `task.js`) into `<repo>/lgtm/workflows/` (committed in git for team workflows) or `<configDir>/lgtm/workflows/` (for personal workflows shared across repositories). Repository workflows win on a name clash.
+- **Repository YAML (`<repo>/lgtm.yaml`, in git):** portable repository settings such as `prices` and `soul` (when using a repository or `lgtm` skill soul). Never write `allowed-programs` here; `lgtm` refuses it in `<repo>/lgtm.yaml`.
+- **Personal (`<configDir>/lgtm/lgtm.yaml`) or local (`<repo>/lgtm.local.yaml`, out of git) YAML:** machine- and owner-specific settings — `skill-dirs` (including the directory holding LGTM's own skills), `models`, `harnesses`, `soul` (for a personal soul), `hooks`, `limits`, and `allowed-programs`.
 
-Outside a git repository, the repository's file is `lgtm.yaml` in the run's directory of [SETTINGS.md](SETTINGS.md). A changed entry stays in its file when the rule above keeps it there. Create any new role, step, skill or soul files the owner accepted in step 4.
+Outside a git repository, `<repo>` is the run directory of [SETTINGS.md](SETTINGS.md). Create any new role, step, skill, or soul files the owner accepted in step 4.
 
 ## 6. Hooks
 
-In every harness the settings name in `hooks`, add to the user's hooks, alongside the hooks already there:
+In every harness named in `hooks`, add to the user's hooks alongside existing hooks:
 
-- the command `lgtm hook <driver>`, with the driver of that harness from `lgtm hook --help`;
-- on the event when a prompt arrives and the event when the agent ends its turn, where the harness has them.
+- the command `lgtm hook <driver>`, with the driver from `lgtm hook --help`;
+- on the prompt-arrival event and the turn-end event, where the harness has them.
 
-A harness that asks to trust a new hook: the owner trusts it.
+If a harness asks to trust a new hook, ask the owner to trust it.
 
-Then run `lgtm run start` in the repository, because a hook records only in a directory with a run. After it, run a short non-interactive session of each of these harnesses in the repository.
+Run `lgtm run start` in the repository so hooks have a started run to record in, then run a short non-interactive session of each configured harness in the repository.
 
 ## 7. Check
 
-Run `lgtm check`. For each failed check the owner chooses: install what is missing, or drop the entry from the settings. A harness in `hooks` without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
+Run `lgtm check`. Inspect any `WARN` lines for unlimited loops with the owner. For each `FAIL` line the owner chooses: install what is missing, add an approved program to `allowed-programs` in personal/local settings, or drop the entry. A harness in `hooks` without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
 
 ## 8. Show
 
-Show the owner each file whole and what `lgtm config` prints.
+Show the owner each written workflow and settings file, plus the output of `lgtm config` and `lgtm workflow list`.

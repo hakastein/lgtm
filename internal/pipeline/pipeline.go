@@ -5,37 +5,95 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
-	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/rundir"
+	"github.com/hakastein/lgtm/internal/workflow"
 )
 
-// Task is where one task stands.
-type Task struct {
-	Step string
-	// Round counts the task's entries into Step, this one included.
-	Round int
-	// Visits are the steps the task entered, the current one last; a final step gets no visit.
-	Visits []Visit
+// VisitEdge is one concrete transition recorded when a visit ended.
+type VisitEdge struct {
+	From          string
+	TransitionIdx int
+	To            string
+}
+
+// BriefItem is one ordered entry (read, say, skill, attach) stored on a VisitBrief.
+type BriefItem struct {
+	Kind  string
+	Value string
+}
+
+// VisitBrief is a stored instruction block computed once upon entering a step.
+type VisitBrief struct {
+	Seq             int
+	Kind            string // "assignment", "owner", "helper"
+	ParentSeq       *int
+	Slot            string
+	Role            string
+	Soul            string
+	Command         string
+	Keep            bool
+	ContinueRole    string
+	ContinueInGroup bool
+	ContinuesPath   string
+	Interactive     bool
+	Items           []BriefItem
+}
+
+// LaunchReport records one launch attempt (open or reported) of a slot during a visit.
+// Keyed by (visit_seq, slot, seq) with monotonic seq per (visit_seq, slot) and per-(slot, nameModel) file attempt.
+type LaunchReport struct {
+	Seq             int
+	Slot            string
+	Attempt         int
+	Role            string
+	Model           string
+	BriefPath       string
+	AnswerPath      string
+	Outcome         string
+	Reason          string
+	RerouteWorkflow string
+	Superseded      bool
+	ReportedAt      time.Time
+}
+
+// MatchedLaunch pairs a live model lane with its matched active LaunchReport (nil if not yet opened or reported).
+type MatchedLaunch struct {
+	Model  string
+	Report *LaunchReport
 }
 
 // Visit is one stay of a task at a step; Left is zero while the task stands there.
 type Visit struct {
-	Step    string
-	Round   int
-	Entered time.Time
-	Left    time.Time
-	Outcome string
-	// Commit is the HEAD of the task's working tree when a step on the task's branch ended; empty for other steps,
-	// when git could not read HEAD at a step that did not end with PASS, outside git, and in history stored before
-	// LGTM recorded it.
-	Commit string
+	Step     string
+	Round    int
+	Entered  time.Time
+	Left     time.Time
+	Outcome  string
+	Commit   string
+	Worktree string
+	Edges    []VisitEdge
+	Briefs   []VisitBrief
+	Reports  []LaunchReport
 }
 
-// Pass is the one event the engine gives a meaning: the step verified the commit its branch stands at.
-const Pass = "PASS"
+// Task is where one task stands and its snapshotted workflow metadata and history.
+type Task struct {
+	Workflow        string
+	WorkflowFile    string
+	WorkflowDigest  string
+	StartState      string
+	Reason          string
+	SDKVersion      int
+	RerouteWorkflow string
+	Step            string
+	// Round counts the task's entries into Step, this one included; 0 at a final exit.
+	Round int
+	Data  map[string]string
+	// Visits are the steps the task entered, the current one last; an exit gets no visit.
+	Visits []Visit
+}
 
 // History returns the visits the task ended, oldest first.
 func (t *Task) History() []Visit {
@@ -48,88 +106,232 @@ func (t *Task) History() []Visit {
 	return out
 }
 
-// VerifiedCommit returns the commit the nearest ended step on the task's branch verified with PASS, and "" when that
-// step ended with another event. Steps off the branch are passed over: they leave the branch as it was.
-func (t *Task) VerifiedCommit(m *machine.Machine) string {
-	history := t.History()
-	for i := len(history) - 1; i >= 0; i-- {
-		v := history[i]
-		if !m.Branch(v.Step) {
-			continue
-		}
-		if v.Outcome == Pass {
-			return v.Commit
-		}
-		return ""
+// CurrentVisit returns the currently open visit, or nil if the task has ended.
+func (t *Task) CurrentVisit() *Visit {
+	if n := len(t.Visits); n > 0 && t.Visits[n-1].Outcome == "" {
+		return &t.Visits[n-1]
 	}
-	return ""
+	return nil
 }
 
-// Taken counts the transitions of m the task took since the owner last decided at an owner step, keyed by edge:
-// the owner's decision starts every limit anew.
-func (t *Task) Taken(m *machine.Machine) map[machine.Edge]int {
-	taken := map[machine.Edge]int{}
-	for _, mv := range t.moves() {
-		if from, _ := m.State(mv.From); from.Meta.By == machine.Owner {
-			clear(taken)
+// Taken sums stored Visit.Edges since the last ended owner step; an owner's decision resets all earlier loop counts.
+func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
+	taken := map[workflow.TransitionKey]int{}
+	for _, v := range t.Visits {
+		if v.Outcome == "" && len(v.Edges) == 0 {
+			continue
 		}
-		edges, _ := m.Edges(mv)
-		for _, e := range edges {
-			taken[e]++
+		if g != nil {
+			if st, ok := g.State(v.Step); ok && st.Kind == workflow.KindOwner && v.Outcome != "" {
+				clear(taken)
+			}
+		}
+		for _, e := range v.Edges {
+			taken[workflow.TransitionKey{From: e.From, Idx: e.TransitionIdx}]++
 		}
 	}
 	return taken
 }
 
-// Continues returns the earlier candidate visits whose agent the current launch of role may continue, newest first,
-// before brief lookup: visits of steps seating role with the same persistent value — directly in the current step's
-// innermost group back to its latest entry for PersistentGroup, or from the task's start for PersistentTask.
-func (t *Task) Continues(m *machine.Machine, role string) []Visit {
-	state, _ := m.State(t.Step)
-	if state.Meta.Persistent == nil || !slices.Contains(state.Meta.Roles, role) {
-		return nil
-	}
-	keep, group := *state.Meta.Persistent, m.Group(t.Step)
-	if keep != machine.PersistentGroup && keep != machine.PersistentTask {
-		return nil
-	}
-	var out []Visit
-	for i := len(t.Visits) - 2; i >= 0; i-- {
-		mv := machine.Move{From: t.Visits[i].Step, Event: t.Visits[i].Outcome, To: t.Visits[i+1].Step}
-		if keep == machine.PersistentGroup && m.Leaves(mv, group) {
-			break
+// MatchLaunchReports matches active (non-superseded) launch reports for slot against the live model list,
+// ordered by monotonic Seq.
+func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string) []MatchedLaunch {
+	var active []LaunchReport
+	for _, r := range reports {
+		if r.Slot == slot && !r.Superseded {
+			active = append(active, r)
 		}
-		v := t.Visits[i]
-		s, _ := m.State(v.Step)
-		if s.Meta.Persistent != nil && *s.Meta.Persistent == keep && slices.Contains(s.Meta.Roles, role) && (keep == machine.PersistentTask || m.Group(v.Step) == group) {
-			out = append(out, v)
+	}
+	slices.SortFunc(active, func(a, b LaunchReport) int {
+		return a.Seq - b.Seq
+	})
+
+	if len(liveModels) <= 1 {
+		model := ""
+		if len(liveModels) == 1 {
+			model = liveModels[0]
+		}
+		var openAny, openModel, doneAny, doneModel *LaunchReport
+		for i := range active {
+			r := &active[i]
+			if r.Outcome == "" {
+				openAny = r
+				if r.Model == model {
+					openModel = r
+				}
+			} else {
+				doneAny = r
+				if r.Model == model {
+					doneModel = r
+				}
+			}
+		}
+		var best *LaunchReport
+		switch {
+		case openModel != nil:
+			best = openModel
+		case openAny != nil:
+			best = openAny
+		case doneModel != nil:
+			best = doneModel
+		case doneAny != nil:
+			best = doneAny
+		}
+		return []MatchedLaunch{{Model: model, Report: best}}
+	}
+
+	out := make([]MatchedLaunch, 0, len(liveModels))
+	for _, m := range liveModels {
+		var openRow, doneRow *LaunchReport
+		for i := range active {
+			r := &active[i]
+			if r.Model != m {
+				continue
+			}
+			if r.Outcome == "" {
+				openRow = r
+			} else {
+				doneRow = r
+			}
+		}
+		best := doneRow
+		if openRow != nil {
+			best = openRow
+		}
+		out = append(out, MatchedLaunch{Model: m, Report: best})
+	}
+	return out
+}
+
+// Answers returns active (non-superseded, reported, non-empty path) answer paths across visits in order of
+// (visit_seq, assignment_seq, report.seq). When step is empty, all steps are included.
+func (t *Task) Answers(step string) []string {
+	var out []string
+	for _, v := range t.Visits {
+		if step != "" && v.Step != step {
+			continue
+		}
+		slotOrder := map[string]int{}
+		for _, b := range v.Briefs {
+			if b.Kind == "assignment" {
+				slotOrder[b.Slot] = b.Seq
+			}
+		}
+		var rows []LaunchReport
+		for _, r := range v.Reports {
+			if !r.Superseded && r.Outcome != "" && r.AnswerPath != "" {
+				rows = append(rows, r)
+			}
+		}
+		slices.SortFunc(rows, func(a, b LaunchReport) int {
+			oa, oka := slotOrder[a.Slot]
+			ob, okb := slotOrder[b.Slot]
+			if oka && okb && oa != ob {
+				return oa - ob
+			}
+			if oka != okb {
+				if oka {
+					return -1
+				}
+				return 1
+			}
+			if a.Seq != b.Seq {
+				return a.Seq - b.Seq
+			}
+			if a.Slot < b.Slot {
+				return -1
+			}
+			if a.Slot > b.Slot {
+				return 1
+			}
+			return 0
+		})
+		for _, r := range rows {
+			out = append(out, r.AnswerPath)
 		}
 	}
 	return out
 }
 
-// Last returns the move that brought the task to its step, and false for a task at its first step.
-func (t *Task) Last() (machine.Move, bool) {
-	moves := t.moves()
-	if len(moves) == 0 {
-		return machine.Move{}, false
+// LastBrief finds the newest kept (Keep == true), non-superseded, reported brief path for role and model.
+// When inGroup is true, it stops upon encountering any visit outside the current step's parent group or any edge
+// that leaves or self-transitions that group.
+func (t *Task) LastBrief(role, model string, inGroup bool, g *workflow.Graph) string {
+	group := ""
+	if g != nil {
+		if st, ok := g.State(t.Step); ok {
+			group = st.Parent
+		}
 	}
-	return moves[len(moves)-1], true
+	start := len(t.Visits) - 1
+	if start >= 0 && t.Visits[start].Outcome == "" {
+		start--
+	}
+	for i := start; i >= 0; i-- {
+		v := t.Visits[i]
+		if inGroup && group != "" {
+			if g == nil || !g.InMachine(v.Step, group) {
+				break
+			}
+			if leavesGroup(v.Edges, group, g) {
+				break
+			}
+		}
+		keptSlots := map[string]bool{}
+		for _, b := range v.Briefs {
+			if b.Kind == "assignment" && b.Role == role && b.Keep {
+				keptSlots[b.Slot] = true
+			}
+		}
+		if len(keptSlots) == 0 {
+			continue
+		}
+		var best *LaunchReport
+		for j := range v.Reports {
+			r := &v.Reports[j]
+			if r.Superseded || r.Outcome == "" || r.BriefPath == "" {
+				continue
+			}
+			if !keptSlots[r.Slot] {
+				continue
+			}
+			if r.Role != "" && r.Role != role {
+				continue
+			}
+			if r.Model != model {
+				continue
+			}
+			if best == nil || r.Seq > best.Seq {
+				best = r
+			}
+		}
+		if best != nil {
+			return best.BriefPath
+		}
+	}
+	return ""
 }
 
+func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
+	for _, e := range edges {
+		if e.From == group {
+			return true
+		}
+		if st, ok := g.State(e.To); ok {
+			if st.Kind == workflow.KindExit && st.Parent == group {
+				return true
+			}
+		}
+		if !g.InMachine(e.To, group) {
+			return true
+		}
+	}
+	return false
+}
+
+// Untouched reports whether the task has not left the step it was created at.
 func (t *Task) Untouched() bool {
 	return len(t.Visits) == 1 && t.Visits[0].Outcome == ""
-}
-
-func (t *Task) moves() []machine.Move {
-	var out []machine.Move
-	for i := 1; i < len(t.Visits); i++ {
-		out = append(out, machine.Move{From: t.Visits[i-1].Step, Event: t.Visits[i-1].Outcome, To: t.Visits[i].Step})
-	}
-	if n := len(t.Visits); n > 0 && t.Visits[n-1].Outcome != "" {
-		out = append(out, machine.Move{From: t.Visits[n-1].Step, Event: t.Visits[n-1].Outcome, To: t.Step})
-	}
-	return out
 }
 
 // State is every task of the run.
@@ -155,12 +357,6 @@ func (st *State) IDs() []string {
 	return ids
 }
 
-func Start(m *machine.Machine, now time.Time) *Task {
-	task := &Task{}
-	task.enter(m.Start(), m, now)
-	return task
-}
-
 // CheckID refuses what cannot be a task ID: empty (the run's own ID) or a name rundir.Segment refuses.
 func CheckID(id string) error {
 	if id == "" {
@@ -181,70 +377,4 @@ func (st *State) Find(id string) (*Task, error) {
 		return task, nil
 	}
 	return nil, fmt.Errorf("task %s does not exist", id)
-}
-
-// Advance moves the task by the event its step ended with and returns it; it refuses an unknown task or an event the
-// step does not take. head reads the commit of the task's working tree, nil outside git. At a step on the task's
-// branch PASS is refused when head fails or the commit differs from a non-empty VerifiedCommit.
-func (st *State) Advance(id, event string, m *machine.Machine, head func() (string, error)) (*Task, error) {
-	task, err := st.Find(id)
-	if err != nil {
-		return nil, err
-	}
-	next, err := m.Next(task.Step, event, task.Taken(m))
-	if err != nil {
-		return nil, fmt.Errorf("task %s: %w", id, err)
-	}
-	var commit string
-	if head != nil && m.Branch(task.Step) {
-		var headErr error
-		if commit, headErr = head(); headErr != nil {
-			if event == Pass {
-				return nil, fmt.Errorf("task %s: %s at %s: %w", id, event, task.Step, headErr)
-			}
-			commit = ""
-		} else if event == Pass {
-			if verified := task.VerifiedCommit(m); verified != "" && verified != commit {
-				return nil, refusal(id, task.Step, commit, verified, m)
-			}
-		}
-	}
-	now := st.Now()
-	if n := len(task.Visits); n > 0 {
-		task.Visits[n-1].Left, task.Visits[n-1].Outcome, task.Visits[n-1].Commit = now, event, commit
-	}
-	task.enter(next, m, now)
-	return task, nil
-}
-
-func refusal(id, step, commit, verified string, m *machine.Machine) error {
-	msg := fmt.Sprintf("task %s: %s at %s is for %s, but %s was verified before it; bring the branch back to it",
-		id, Pass, step, short(commit), short(verified))
-	others := slices.DeleteFunc(m.Events(step), func(e string) bool { return e == Pass })
-	if len(others) > 0 {
-		msg += ", or end the step with another event: " + strings.Join(others, " or ")
-	}
-	return errors.New(msg)
-}
-
-func short(commit string) string {
-	if len(commit) > 7 {
-		return commit[:7]
-	}
-	return commit
-}
-
-func (t *Task) enter(step string, m *machine.Machine, now time.Time) {
-	t.Step = step
-	if state, _ := m.State(step); state.Final() {
-		t.Round = 0
-		return
-	}
-	t.Round = 1
-	for _, v := range t.Visits {
-		if v.Step == step {
-			t.Round++
-		}
-	}
-	t.Visits = append(t.Visits, Visit{Step: step, Round: t.Round, Entered: now})
 }

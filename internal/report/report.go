@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/store"
+	"github.com/hakastein/lgtm/internal/workflow"
 )
 
 const (
@@ -94,11 +94,13 @@ type Visit struct {
 }
 
 type Task struct {
-	ID      string  `json:"id"`
-	Step    string  `json:"step"`
-	Round   int     `json:"round"`
-	Visits  []Visit `json:"visits"`
-	OwnerMs int64   `json:"ownerMs"`
+	ID       string  `json:"id"`
+	Workflow string  `json:"workflow"`
+	Reason   string  `json:"reason"`
+	Step     string  `json:"step"`
+	Round    int     `json:"round"`
+	Visits   []Visit `json:"visits"`
+	OwnerMs  int64   `json:"ownerMs"`
 	Totals
 }
 
@@ -133,10 +135,9 @@ type Report struct {
 	Roles        []Group   `json:"roles"`
 	Models       []Group   `json:"models"`
 	Steps        []Step    `json:"steps"`
-	// StepOrder lists the pipeline's states; empty when the settings do not load.
-	StepOrder []string  `json:"stepOrder"`
-	Sessions  []Session `json:"sessions"`
-	Drivers   []Driver  `json:"drivers"`
+	StepOrder    []string  `json:"stepOrder"`
+	Sessions     []Session `json:"sessions"`
+	Drivers      []Driver  `json:"drivers"`
 }
 
 type request struct {
@@ -146,14 +147,17 @@ type request struct {
 	cost  *float64
 }
 
-// Build returns the report on the run of repo, empty when repo has no run. roles are the role names a brief file
-// name may carry; m is the pipeline, nil when the settings do not load.
-func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, now time.Time) (*Report, error) {
+type briefMatch struct {
+	task  string
+	role  string
+	model string
+	round int
+}
+
+// Build returns the report on the run of repo, empty when repo has no run.
+func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 	r := &Report{Repo: repo, Generated: now, Tasks: []Task{}, Roles: []Group{}, Models: []Group{}, Steps: []Step{},
 		Sessions: []Session{}, Drivers: []Driver{}, StepOrder: []string{}}
-	if m != nil {
-		r.StepOrder = m.Order()
-	}
 	run, err := db.Run(repo)
 	if err != nil || run == 0 {
 		return r, err
@@ -164,6 +168,10 @@ func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, no
 	r.First, r.Last = r.Started, r.Started
 
 	st, err := db.State(run)
+	if err != nil {
+		return nil, err
+	}
+	taskStates, err := db.RunTaskStates(run)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +189,92 @@ func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, no
 	}
 
 	ids := st.IDs()
+
+	// Build StepOrder and owner step sets from stored task_states.
+	seenStep := map[string]bool{}
+	ownerSteps := map[string]map[string]bool{}
+	// Per-(task, step) slot -> role map, covering both task_assignments and visit_briefs (including helpers).
+	type taskStep struct{ task, step string }
+	slotToRole := map[taskStep]map[string]string{}
+	addSlotRole := func(taskID, step, slot, role string) {
+		if slot == "" {
+			return
+		}
+		if role == "" {
+			role = slot
+		}
+		k := taskStep{taskID, step}
+		if slotToRole[k] == nil {
+			slotToRole[k] = map[string]string{}
+		}
+		slotToRole[k][slot] = role
+	}
+
+	for _, id := range ids {
+		for _, spec := range taskStates[id] {
+			if spec.Kind != workflow.KindMachine && spec.Kind != workflow.KindExit {
+				if !seenStep[spec.Name] {
+					seenStep[spec.Name] = true
+					r.StepOrder = append(r.StepOrder, spec.Name)
+				}
+			}
+			if spec.Kind == workflow.KindOwner {
+				if ownerSteps[id] == nil {
+					ownerSteps[id] = map[string]bool{}
+				}
+				ownerSteps[id][spec.Name] = true
+			}
+			for _, a := range spec.Assignments {
+				addSlotRole(id, spec.Name, a.Slot, a.Role)
+			}
+		}
+	}
+
+	// Build exact brief_path attribution index from launch_reports and populate helper slots from visit_briefs.
+	byBriefSuffix := map[string]briefMatch{}
+	for _, id := range ids {
+		t := st.Tasks[id]
+		for _, v := range t.Visits {
+			for _, b := range v.Briefs {
+				if b.Slot != "" {
+					addSlotRole(id, v.Step, b.Slot, b.Role)
+				}
+			}
+			for _, lr := range v.Reports {
+				addSlotRole(id, v.Step, lr.Slot, lr.Role)
+				if lr.BriefPath != "" {
+					norm := strings.ReplaceAll(lr.BriefPath, `\`, "/")
+					role := lr.Role
+					if role == "" {
+						role = lr.Slot
+					}
+					m := briefMatch{task: id, role: role, model: lr.Model, round: v.Round}
+					byBriefSuffix[norm] = m
+					if _, after, ok := strings.Cut(norm, "/.lgtm/"); ok {
+						byBriefSuffix[after] = m
+					}
+				}
+			}
+		}
+	}
+
+	slotsFor := func(taskID, step string) []string {
+		m := slotToRole[taskStep{taskID, step}]
+		if len(m) == 0 && step == "" {
+			// Legacy briefs/<id>-<slot>[-<model>]-<round>.md have no step: collect all known slots for task.
+			all := map[string]bool{}
+			for k, sm := range slotToRole {
+				if k.task == taskID {
+					for sl := range sm {
+						all[sl] = true
+					}
+				}
+			}
+			return slices.Sorted(maps.Keys(all))
+		}
+		return slices.Sorted(maps.Keys(m))
+	}
+
 	byJournal := map[string]*Session{}
 	for _, s := range sessions {
 		out := &Session{Journal: s.Journal, Driver: s.Driver, ID: s.ID, Parent: s.Parent, First: s.First, Last: s.Last,
@@ -195,9 +289,17 @@ func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, no
 				out.Unrecorded = append(out.Unrecorded, key)
 			}
 		}
-		if launch, ok := rundir.ParseBrief(s.Prompt, ids, roles); ok {
+		if launch, ok := rundir.ParseBrief(s.Prompt, ids, slotsFor); ok {
 			out.Kind, out.Brief = Role, launch.Brief
-			out.Task, out.Role, out.Model, out.Round = launch.Task, launch.Role, launch.Model, launch.Round
+			if exact, found := byBriefSuffix[launch.Brief+".md"]; found {
+				out.Task, out.Role, out.Model, out.Round = exact.task, exact.role, exact.model, exact.round
+			} else {
+				role := launch.Slot
+				if mapped := slotToRole[taskStep{launch.Task, launch.Step}][launch.Slot]; mapped != "" {
+					role = mapped
+				}
+				out.Task, out.Role, out.Model, out.Round = launch.Task, role, launch.Model, launch.Round
+			}
 		} else if s.Parent == "" && callers[s.Driver+"\x00"+s.ID] {
 			out.Kind = Orchestrator
 		}
@@ -210,7 +312,7 @@ func Build(db *store.Reader, repo string, roles []string, m *machine.Machine, no
 
 	tasks := map[string]*Task{}
 	for _, id := range ids {
-		tasks[id] = task(id, st.Tasks[id], m, now)
+		tasks[id] = buildTask(id, st.Tasks[id], ownerSteps[id], now)
 	}
 	roleTotals, modelTotals, stepTotals := map[string]*Group{}, map[string]*Group{}, map[string]*Step{}
 	for _, s := range sessions {
@@ -327,8 +429,15 @@ func inherit(s *Session, all map[string]*Session, depth int) {
 	s.Kind, s.Task, s.Role, s.Model, s.Round = parent.Kind, parent.Task, parent.Role, parent.Model, parent.Round
 }
 
-func task(id string, t *pipeline.Task, m *machine.Machine, now time.Time) *Task {
-	out := &Task{ID: id, Step: t.Step, Round: t.Round, Visits: []Visit{}}
+func buildTask(id string, t *pipeline.Task, owners map[string]bool, now time.Time) *Task {
+	out := &Task{
+		ID:       id,
+		Workflow: t.Workflow,
+		Reason:   t.Reason,
+		Step:     t.Step,
+		Round:    t.Round,
+		Visits:   []Visit{},
+	}
 	for _, v := range t.Visits {
 		end := v.Left
 		if end.IsZero() {
@@ -336,10 +445,7 @@ func task(id string, t *pipeline.Task, m *machine.Machine, now time.Time) *Task 
 		}
 		ms := end.Sub(v.Entered).Milliseconds()
 		out.Visits = append(out.Visits, Visit{Step: v.Step, Round: v.Round, Outcome: v.Outcome, Entered: v.Entered, Left: v.Left, Ms: ms})
-		if m == nil {
-			continue
-		}
-		if state, _ := m.State(v.Step); state.Meta.By == machine.Owner {
+		if owners[v.Step] {
 			out.OwnerMs += ms
 		}
 	}

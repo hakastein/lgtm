@@ -17,7 +17,7 @@ type HarnessSession struct {
 }
 
 func (r *Reader) CallerSessions(run int64) ([]HarnessSession, error) {
-	rows, err := r.db.Query("SELECT DISTINCT driver, session FROM calls WHERE run = ? AND session != ''", run)
+	rows, err := r.db.Query("SELECT DISTINCT driver, session FROM calls WHERE run = ? AND session != '' AND actor = ?", run, ActorOrchestrator)
 	if err != nil {
 		return nil, err
 	}

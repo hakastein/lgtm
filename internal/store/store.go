@@ -128,6 +128,11 @@ func (r *Reader) Run(repo string) (int64, error) {
 	return id, err
 }
 
+const (
+	ActorOrchestrator = "orchestrator"
+	ActorAgent        = "agent"
+)
+
 // Call is a call of a changing command, as the calls of a run record it.
 type Call struct {
 	Time    time.Time
@@ -136,6 +141,8 @@ type Call struct {
 	Task string
 	// Driver and Session name the harness session that called; empty outside one.
 	Driver, Session string
+	// Actor is ActorOrchestrator or ActorAgent; empty defaults to ActorOrchestrator.
+	Actor string
 }
 
 // StartRun starts the run of the repository when it has none, with the call's time as its start, and records the call
@@ -184,7 +191,11 @@ func (db *DB) Change(run int64, call Call, do func(*Tx) error) error {
 }
 
 func insertCall(tx *sql.Tx, run int64, call Call) error {
-	_, err := tx.Exec("INSERT INTO calls (run, time, command, task, driver, session) VALUES (?, ?, ?, ?, ?, ?)",
-		run, FormatTime(call.Time), call.Command, call.Task, call.Driver, call.Session)
+	actor := call.Actor
+	if actor == "" {
+		actor = ActorOrchestrator
+	}
+	_, err := tx.Exec("INSERT INTO calls (run, time, command, task, driver, session, actor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		run, FormatTime(call.Time), call.Command, call.Task, call.Driver, call.Session, actor)
 	return err
 }

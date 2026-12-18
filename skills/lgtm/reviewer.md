@@ -16,8 +16,8 @@ The developer's answer is a claim to check against the diff: rate severity from 
 
 ## Answer
 
+Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
+
 ```markdown
-DONE
-Verdict: PASS | NEEDS_FIX
 - [BLOCKING|MINOR] file:line — the point; what happens if it stays
 ```

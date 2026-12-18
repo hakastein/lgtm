@@ -1,0 +1,268 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+)
+
+// WalkInput is one step's caller-supplied outcome specification for Walk.
+type WalkInput struct {
+	Raw        string
+	Single     string
+	BySlot     map[string]string
+	Positional []string
+	Reroute    string
+}
+
+// WalkStep is one visited step in a WalkResult.
+type WalkStep struct {
+	Step        string       `yaml:"step"`
+	Kind        StateKind    `yaml:"kind"`
+	Round       int          `yaml:"round"`
+	Briefs      []Brief      `yaml:"briefs,omitempty"`
+	Commands    []CommandLog `yaml:"commands,omitempty"`
+	DryRunError string       `yaml:"dry-run-error,omitempty"`
+	Outcome     string       `yaml:"outcome,omitempty"`
+	Edges       []Edge       `yaml:"edges,omitempty"`
+	Next        string       `yaml:"next,omitempty"`
+}
+
+// WalkResult is the trace produced by Walk.
+type WalkResult struct {
+	Workflow string     `yaml:"workflow"`
+	Steps    []WalkStep `yaml:"steps"`
+	Exit     string     `yaml:"exit,omitempty"`
+	Reroute  string     `yaml:"reroute,omitempty"`
+}
+
+// ParseWalkInput parses a step outcome token in any of the forms:
+//   - OUTCOME
+//   - OUTCOME:targetWorkflow
+//   - slot=OUTCOME,slot=OUTCOME
+//   - OUTCOME,OUTCOME
+func ParseWalkInput(raw string) (WalkInput, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return WalkInput{}, errors.New("walk outcome must not be empty")
+	}
+	in := WalkInput{Raw: raw}
+	parts := strings.Split(raw, ",")
+	if len(parts) == 1 && !strings.Contains(parts[0], "=") {
+		out, rerouteWf := splitReroute(parts[0])
+		in.Single = out
+		in.Reroute = rerouteWf
+		return in, nil
+	}
+	hasEq := false
+	for _, p := range parts {
+		if strings.Contains(p, "=") {
+			hasEq = true
+			break
+		}
+	}
+	if hasEq {
+		in.BySlot = make(map[string]string, len(parts))
+		for _, p := range parts {
+			slot, val, ok := strings.Cut(strings.TrimSpace(p), "=")
+			if !ok || slot == "" || val == "" {
+				return WalkInput{}, fmt.Errorf("invalid slot outcome %q: want slot=OUTCOME", p)
+			}
+			out, rerouteWf := splitReroute(val)
+			in.BySlot[slot] = out
+			if rerouteWf != "" {
+				in.Reroute = rerouteWf
+			}
+		}
+		return in, nil
+	}
+	in.Positional = make([]string, 0, len(parts))
+	for _, p := range parts {
+		out, rerouteWf := splitReroute(strings.TrimSpace(p))
+		if out == "" {
+			return WalkInput{}, fmt.Errorf("empty outcome in %q", raw)
+		}
+		in.Positional = append(in.Positional, out)
+		if rerouteWf != "" {
+			in.Reroute = rerouteWf
+		}
+	}
+	return in, nil
+}
+
+func splitReroute(s string) (outcome, workflow string) {
+	s = strings.TrimSpace(s)
+	if out, wf, ok := strings.Cut(s, ":"); ok {
+		return strings.TrimSpace(out), strings.TrimSpace(wf)
+	}
+	return s, ""
+}
+
+const maxWalkSteps = 256
+
+// Walk traces snap in memory without agents or running code-step commands.
+func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult, error) {
+	res := &WalkResult{Workflow: snap.Name}
+	cur := snap.Graph.StartState
+	taken := map[TransitionKey]int{}
+	rounds := map[string]int{}
+	data := map[string]string{}
+	inputIdx := 0
+
+	for stepCount := 0; stepCount < maxWalkSteps; stepCount++ {
+		st, ok := snap.Graph.State(cur)
+		if !ok {
+			return res, fmt.Errorf("unknown state %q", cur)
+		}
+		if st.Kind == KindExit {
+			res.Exit = cur
+			return res, nil
+		}
+		rounds[cur]++
+		round := rounds[cur]
+		tc := TaskContext{
+			ID:       "WALK",
+			Workflow: snap.Name,
+			Reason:   "walk",
+			Step:     cur,
+			Round:    round,
+			Repo:     ".",
+			RunDir:   ".lgtm",
+			Worktree: ".",
+			TaskFile: ".lgtm/tasks/WALK/task.md",
+			Data:     maps.Clone(data),
+		}
+		ws := WalkStep{
+			Step:  cur,
+			Kind:  st.Kind,
+			Round: round,
+		}
+
+		var outcomes []LaunchOutcome
+		switch st.Kind {
+		case KindCode:
+			codeRes, codeErr := snap.runCode(ctx, cur, tc, nil, true)
+			if codeRes != nil {
+				ws.Commands = codeRes.Commands
+			}
+			if codeErr != nil {
+				ws.DryRunError = codeErr.Error()
+				if inputIdx >= len(inputs) {
+					res.Steps = append(res.Steps, ws)
+					return res, codeErr
+				}
+				in := inputs[inputIdx]
+				inputIdx++
+				out := in.Single
+				if out == "" && len(in.Positional) > 0 {
+					out = in.Positional[0]
+				}
+				outcomes = []LaunchOutcome{{Outcome: out, Reroute: in.Reroute}}
+			} else {
+				if codeRes.Data != nil {
+					data = maps.Clone(codeRes.Data)
+				}
+				outcomes = []LaunchOutcome{{Outcome: codeRes.Outcome, Reroute: codeRes.Reroute}}
+			}
+
+		case KindOwner:
+			briefs, err := snap.Enter(ctx, cur, tc)
+			if err != nil {
+				return res, err
+			}
+			ws.Briefs = briefs
+			if inputIdx >= len(inputs) {
+				res.Steps = append(res.Steps, ws)
+				return res, nil
+			}
+			in := inputs[inputIdx]
+			inputIdx++
+			out := in.Single
+			if out == "" && len(in.Positional) > 0 {
+				out = in.Positional[0]
+			}
+			outcomes = []LaunchOutcome{{Outcome: out, Reroute: in.Reroute}}
+
+		case KindAgent:
+			briefs, err := snap.Enter(ctx, cur, tc)
+			if err != nil {
+				return res, err
+			}
+			ws.Briefs = briefs
+			if inputIdx >= len(inputs) {
+				res.Steps = append(res.Steps, ws)
+				return res, nil
+			}
+			in := inputs[inputIdx]
+			inputIdx++
+			var errBuild error
+			outcomes, errBuild = walkAgentOutcomes(st, in)
+			if errBuild != nil {
+				return res, errBuild
+			}
+		}
+
+		ev, err := snap.Evaluate(ctx, cur, tc, outcomes, taken)
+		if err != nil {
+			res.Steps = append(res.Steps, ws)
+			return res, err
+		}
+		ws.Outcome = ev.Outcome
+		ws.Edges = ev.Edges
+		ws.Next = ev.Next
+		res.Steps = append(res.Steps, ws)
+
+		if st.Kind == KindOwner {
+			clear(taken)
+		}
+		for _, e := range ev.Edges {
+			taken[TransitionKey{From: e.From, Idx: e.TransitionIdx}]++
+		}
+		if ev.Reroute != "" {
+			res.Reroute = ev.Reroute
+		}
+		cur = ev.Next
+	}
+	return res, fmt.Errorf("walk exceeded %d steps (possible unlimited loop)", maxWalkSteps)
+}
+
+func walkAgentOutcomes(st StateSpec, in WalkInput) ([]LaunchOutcome, error) {
+	out := make([]LaunchOutcome, 0, len(st.Assignments))
+	switch {
+	case len(in.BySlot) > 0:
+		for _, a := range st.Assignments {
+			val, ok := in.BySlot[a.Slot]
+			if !ok {
+				return nil, fmt.Errorf("step %q: missing outcome for slot %q in %q", st.Name, a.Slot, in.Raw)
+			}
+			rr := ""
+			if val == ReroutedOutcome {
+				rr = in.Reroute
+			}
+			out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val, Reroute: rr})
+		}
+	case len(in.Positional) > 0:
+		if len(in.Positional) != len(st.Assignments) {
+			return nil, fmt.Errorf("step %q has %d assignments, got %d outcomes in %q", st.Name, len(st.Assignments), len(in.Positional), in.Raw)
+		}
+		for i, a := range st.Assignments {
+			val := in.Positional[i]
+			rr := ""
+			if val == ReroutedOutcome {
+				rr = in.Reroute
+			}
+			out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: val, Reroute: rr})
+		}
+	default:
+		for _, a := range st.Assignments {
+			rr := ""
+			if in.Single == ReroutedOutcome {
+				rr = in.Reroute
+			}
+			out = append(out, LaunchOutcome{Slot: a.Slot, Role: a.Role, Outcome: in.Single, Reroute: rr})
+		}
+	}
+	return out, nil
+}

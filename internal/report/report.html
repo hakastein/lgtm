@@ -583,12 +583,15 @@ const pages = {
     const list = data.tasks;
     return {crumbs: [['tasks']], body: [
       head('Tasks', plural(list.length, 'task')),
-      card('', table(`minmax(140px,1.4fr) minmax(110px,.9fr) 56px 64px 84px 76px 76px 76px 76px ${costWidth(list)}`,
-        ['task', 'step', 'round', 'visits', 'sessions', 'approval & gate', 'active', 'wait', 'tokens', 'cost'],
-        list.map(t => ({key: t.id, href: go.task(t.id), sort: [t.id, stepOrder.includes(t.step) ? stepOrder.indexOf(t.step) : 99, t.round, t.visits.length, t.sessions, t.ownerMs, t.activeMs, t.waitMs, tokSum(t), t.cost],
-          cells: [h('span', {class: 'mono trunc', title: t.id}, t.id), h('span', {}, stepTag(t.step)), numCell(t.round), numCell(t.visits.length), numCell(t.sessions),
+      card('', table(`minmax(120px,1.2fr) minmax(90px,.8fr) minmax(140px,1.4fr) minmax(110px,.9fr) 56px 64px 84px 76px 76px 76px 76px ${costWidth(list)}`,
+        ['task', 'workflow', 'reason', 'step', 'round', 'visits', 'sessions', 'approval & gate', 'active', 'wait', 'tokens', 'cost'],
+        list.map(t => ({key: t.id, href: go.task(t.id), sort: [t.id, t.workflow, t.reason, stepOrder.includes(t.step) ? stepOrder.indexOf(t.step) : 99, t.round, t.visits.length, t.sessions, t.ownerMs, t.activeMs, t.waitMs, tokSum(t), t.cost],
+          cells: [h('span', {class: 'mono trunc', title: t.id}, t.id),
+            t.workflow ? h('span', {class: 'tag trunc', title: t.workflow}, t.workflow) : h('span', {class: 'faint'}, '—'),
+            t.reason ? h('span', {class: 'dim trunc', title: t.reason}, t.reason) : h('span', {class: 'faint'}, '—'),
+            h('span', {}, stepTag(t.step)), numCell(t.round), numCell(t.visits.length), numCell(t.sessions),
             durCell(t.ownerMs), durCell(t.activeMs), durCell(t.waitMs), tokAll(t), cost(t)]})),
-        {empty: 'No tasks', min: '1000px'})),
+        {empty: 'No tasks', min: '1240px'})),
     ]};
   },
 
@@ -601,7 +604,7 @@ const pages = {
     const lefts = t.visits.map(v => ms(v.left) ?? ms(data.generated));
     const span = enters.length ? Math.max(...lefts) - Math.min(...enters) : null;
     return {crumbs: [['tasks', '#/tasks'], [t.id]], body: [
-      head(t.id, null, [stepTag(t.step), t.round ? h('span', {class: 'tag'}, `round ${t.round}`) : null], true),
+      head(t.id, t.reason || null, [t.workflow ? h('span', {class: 'tag'}, t.workflow) : null, stepTag(t.step), t.round ? h('span', {class: 'tag'}, `round ${t.round}`) : null], true),
       kpis([
         {label: 'in pipeline', value: dur(span), sub: plural(t.visits.length, 'visit')},
         {label: 'agent active', value: dur(t.activeMs), sub: `wait ${dur(t.waitMs)}`},

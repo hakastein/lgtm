@@ -98,9 +98,9 @@ func (c *Cache) SaveSubscription(driver string, checked time.Time, limits *agent
 	return err
 }
 
-// Caller reports whether the session of the harness has called a changing lgtm command in the run.
+// Caller reports whether the session of the harness has called a changing orchestrator command in the run.
 func (r *Reader) Caller(run int64, driver, session string) (bool, error) {
 	var n int
-	err := r.db.QueryRow("SELECT count(*) FROM calls WHERE run = ? AND driver = ? AND session = ?", run, driver, session).Scan(&n)
+	err := r.db.QueryRow("SELECT count(*) FROM calls WHERE run = ? AND driver = ? AND session = ? AND actor = ?", run, driver, session, ActorOrchestrator).Scan(&n)
 	return n > 0, err
 }

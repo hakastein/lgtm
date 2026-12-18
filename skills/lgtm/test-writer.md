@@ -11,12 +11,13 @@ You write the tests of the behaviour the design names or changes, on the task br
 
 A task that changes no behaviour a test can observe gets no test.
 
-Answer `CANNOT` when the design does not fit the code — it names a behaviour no test can observe through an interface, or an interface that cannot be called as designed — naming the part at `file:line`.
+When the design does not fit the code — it names a behaviour no test can observe through an interface, or an interface that cannot be called as designed — report the design-mismatch outcome from the brief's `Outcomes` list (or `CANNOT` with `--reason` if no such outcome is declared), naming the part at `file:line`.
 
 ## Answer
 
+Write your answer to a markdown file and report the matching outcome from the brief's `Outcomes` list using the brief's `lgtm task report` command.
+
 ```markdown
-DONE
 Tests: <file — the behaviour each test checks; or none, and why>
 Red: <the tests that fail when you finish: the command and the failing output; or none>
 Green already: <the tests you added or changed that pass when you finish, and the code they cover; or none>

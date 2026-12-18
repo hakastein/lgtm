@@ -77,7 +77,7 @@ allowed-programs: [git, go]
 
 func TestTheLocalFileRemovesRepositoryEntriesWithNull(t *testing.T) {
 	configDir, repo := dirs(t)
-	write(t, filepath.Join(repo, settings.FileName), minimalSettings+"soul: SOUL.md\nmodels:\n  reviewer: [a]\n")
+	write(t, filepath.Join(repo, settings.FileName), "prices: prices.json\nsoul: SOUL.md\nmodels:\n  default: [m]\n  reviewer: [a]\n")
 	write(t, filepath.Join(repo, settings.LocalFileName), "soul: null\nmodels:\n  reviewer: null\n")
 
 	s, err := settings.Load(configDir, repo)

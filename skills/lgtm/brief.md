@@ -12,7 +12,7 @@ Worktree: <the task's `worktree` path, when present>
 Environment: <the interview's Environment, when the step needs it>
 Checks: <commands, when relevant>
 Skills: <the launch's `skills`> — load with their arguments before starting; omit if none
-Helpers: <each helper from `helpers`: its slot, role, and how to reach it> — hand a helper the part of the work its role file covers, and wait for its answer; omit if none
+Helpers: <each helper from `helpers` by slot and role: active agent helper — how to reach it (delegate the work its role file covers and wait for its reply); held helper — marked held (the orchestrator follows up with its contact or command result once `held` clears); command helper — its output or failure relayed by the orchestrator (runs as a command with no agent session; use directly)> — omit if none
 Off limits: <files and commands>
 
 Outcomes (pick exactly one when reporting; `CANNOT` with `--reason` is always allowed when blocked):

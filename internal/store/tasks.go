@@ -617,6 +617,23 @@ func (tx *Tx) UpsertLaunchReport(id string, visitSeq int, lr pipeline.LaunchRepo
 	return err
 }
 
+// RecordLaunchReport stores lr on (id, visitSeq) inside the active transaction.
+// When lr.Seq <= 0, it allocates the next monotonic seq for (visitSeq, lr.Slot)
+// from launch_reports before upserting and returns the stored seq.
+func (tx *Tx) RecordLaunchReport(id string, visitSeq int, lr pipeline.LaunchReport) (int, error) {
+	if lr.Seq <= 0 {
+		if err := tx.tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1
+			FROM launch_reports WHERE run = ? AND task = ? AND visit_seq = ? AND slot = ?`,
+			tx.run, id, visitSeq, lr.Slot).Scan(&lr.Seq); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.UpsertLaunchReport(id, visitSeq, lr); err != nil {
+		return 0, err
+	}
+	return lr.Seq, nil
+}
+
 // CreateTask stores a new task with its workflow snapshot, visits, data, and values; nil values store none.
 // An ID the run already has is refused.
 func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, values []byte) error {

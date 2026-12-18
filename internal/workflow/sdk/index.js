@@ -1160,7 +1160,12 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     if (toRerouted && trueWithoutRerouted) {
       fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" can fire without a "rerouted" outcome`);
     }
-    if (!toRerouted && referencedOutcomes.has(REROUTED) && everTrue && !trueWithoutRerouted) {
+    if (
+      !toRerouted &&
+      (referencedOutcomes.has(REROUTED) || referencedOutcomes.size === 0) &&
+      everTrue &&
+      !trueWithoutRerouted
+    ) {
       fail(`${t.place ? t.place + ": " : ""}rerouted transition from "${from}" must target a "rerouted" exit`);
     }
     if (!t.label) {
@@ -1498,10 +1503,11 @@ async function __dispatch(mod, op, argJSON) {
           edges,
         });
       }
+      const isTopReroutedExit = targetSpec.kind === "exit" && !targetSpec.parent && chosen.to === REROUTED;
       return JSON.stringify({
         next: chosen.to,
         outcome: firingOutcome,
-        reroute: chosen.to === REROUTED ? rerouteTarget : "",
+        reroute: isTopReroutedExit ? rerouteTarget : "",
         edges,
       });
     }

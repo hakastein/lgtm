@@ -505,16 +505,15 @@ func taskReportCmd() *cobra.Command {
 					updated.Reason = reason
 					updated.RerouteWorkflow = wfName
 					updated.ReportedAt = now
-					return tx.UpsertLaunchReport(id, visitSeq, updated)
+					_, err = tx.RecordLaunchReport(id, visitSeq, updated)
+					return err
 				}
 
-				nextSeq := maxReportSeq(fresh.Reports, slot) + 1
 				answerPath, err = rundir.Write(root, id, fresh.Step, fresh.Round, attempt, slot, lane.NameModel, body, attach)
 				if err != nil {
 					return err
 				}
-				return tx.UpsertLaunchReport(id, visitSeq, pipeline.LaunchReport{
-					Seq:             nextSeq,
+				_, err = tx.RecordLaunchReport(id, visitSeq, pipeline.LaunchReport{
 					Slot:            slot,
 					Attempt:         attempt,
 					Role:            assign.Role,
@@ -526,6 +525,7 @@ func taskReportCmd() *cobra.Command {
 					RerouteWorkflow: wfName,
 					ReportedAt:      now,
 				})
+				return err
 			}); err != nil {
 				return err
 			}
@@ -634,7 +634,7 @@ func taskRelaunchCmd() *cobra.Command {
 					supersededAttempt = lane.Report.Attempt
 					sup := *lane.Report
 					sup.Superseded = true
-					if err := tx.UpsertLaunchReport(id, visitSeq, sup); err != nil {
+					if _, err := tx.RecordLaunchReport(id, visitSeq, sup); err != nil {
 						return err
 					}
 					for i := range fresh.Reports {
@@ -643,7 +643,6 @@ func taskRelaunchCmd() *cobra.Command {
 						}
 					}
 				}
-				nextSeq := maxReportSeq(fresh.Reports, slot) + 1
 				nextAttempt := nextAttemptForRelaunch(fresh.Reports, slot, lane.NameModel, supersededAttempt)
 				briefPath, err := rundir.Brief(root, id, fresh.Step, fresh.Round, nextAttempt, slot, lane.NameModel)
 				if err != nil {
@@ -654,7 +653,6 @@ func taskRelaunchCmd() *cobra.Command {
 					return err
 				}
 				newRow := pipeline.LaunchReport{
-					Seq:        nextSeq,
 					Slot:       slot,
 					Attempt:    nextAttempt,
 					Role:       assign.Role,
@@ -664,9 +662,11 @@ func taskRelaunchCmd() *cobra.Command {
 					Outcome:    "",
 					Superseded: false,
 				}
-				if err := tx.UpsertLaunchReport(id, visitSeq, newRow); err != nil {
+				seq, err := tx.RecordLaunchReport(id, visitSeq, newRow)
+				if err != nil {
 					return err
 				}
+				newRow.Seq = seq
 				fresh.Reports = append(fresh.Reports, newRow)
 				freshVisit = fresh
 				return nil
@@ -840,7 +840,7 @@ func taskAdvanceCmd() *cobra.Command {
 				return fmt.Errorf("task %s: %w", id, err)
 			}
 
-			if ev.Next == workflow.ReroutedOutcome {
+			if snap.Graph.IsReroutedExit(ev.Next) {
 				if err := validateRerouteTarget(cmd.Context(), id, w.main, ev.Reroute); err != nil {
 					return err
 				}
@@ -972,7 +972,7 @@ func enterAndRunCode(ctx context.Context, id, main string, task *pipeline.Task, 
 			if err != nil {
 				return logs, err
 			}
-			if ev.Next == workflow.ReroutedOutcome {
+			if snap.Graph.IsReroutedExit(ev.Next) {
 				if err := validateRerouteTarget(ctx, id, main, ev.Reroute); err != nil {
 					return logs, err
 				}
@@ -1198,7 +1198,7 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 		}
 
 	case workflow.KindExit:
-		if task.Step == workflow.ReroutedOutcome && task.RerouteWorkflow != "" {
+		if snap.Graph.IsReroutedExit(task.Step) && task.RerouteWorkflow != "" {
 			view.Reroute = &rerouteInfo{
 				Workflow: task.RerouteWorkflow,
 				Answers:  answers,
@@ -1674,16 +1674,6 @@ func briefIsCommand(briefs []pipeline.VisitBrief, slot string) bool {
 		}
 	}
 	return false
-}
-
-func maxReportSeq(reports []pipeline.LaunchReport, slot string) int {
-	maxSeq := 0
-	for _, r := range reports {
-		if r.Slot == slot && r.Seq > maxSeq {
-			maxSeq = r.Seq
-		}
-	}
-	return maxSeq
 }
 
 func maxAttemptForStem(reports []pipeline.LaunchReport, slot, nameModel string) int {

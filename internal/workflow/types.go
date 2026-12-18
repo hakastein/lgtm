@@ -106,6 +106,15 @@ func (g *Graph) State(name string) (StateSpec, bool) {
 	return st, ok
 }
 
+// IsReroutedExit reports whether name is the top-level rerouted exit of g.
+func (g *Graph) IsReroutedExit(name string) bool {
+	if name != ReroutedOutcome {
+		return false
+	}
+	st, ok := g.State(name)
+	return ok && st.Kind == KindExit && st.Parent == ""
+}
+
 // InMachine reports whether step is inside machine (walking parent links).
 func (g *Graph) InMachine(step, machine string) bool {
 	if g == nil || machine == "" {

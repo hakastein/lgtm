@@ -78,8 +78,8 @@ func Brief(root, id, step string, round, attempt int, slot, model string) (strin
 	return filepath.Join(root, "tasks", id, briefsDir, step, stem+".md"), nil
 }
 
-// HelperBrief scopes a helper brief under its parent's slot and model so
-// parent identity survives live model reordering and swaps without colliding.
+// HelperBrief scopes a helper brief under its parent's slot and optional model
+// suffix so distinct parent brief stems (by model suffix or attempt) do not collide.
 func HelperBrief(root, id, step, parentSlot, parentModel string, round, attempt int, helperSlot, helperModel string) (string, error) {
 	if err := Segment(parentSlot); err != nil {
 		return "", err

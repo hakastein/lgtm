@@ -328,7 +328,7 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 			res.Steps = append(res.Steps, ws)
 			return res, err
 		}
-		if ev.Next == ReroutedOutcome && strings.TrimSpace(ev.Reroute) == "" {
+		if snap.Graph.IsReroutedExit(ev.Next) && strings.TrimSpace(ev.Reroute) == "" {
 			res.Steps = append(res.Steps, ws)
 			return res, fmt.Errorf("step %q: rerouted exit reached without a target workflow", cur)
 		}

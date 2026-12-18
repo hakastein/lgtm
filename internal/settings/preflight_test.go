@@ -11,34 +11,12 @@ import (
 	"github.com/hakastein/lgtm/internal/settings"
 )
 
-func TestPreflightIsEmptyWhenEverythingIsInPlace(t *testing.T) {
+func TestPreflightIsEmptyWhenSkillDirsAndSoulAreInPlace(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
 	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
-	write(t, filepath.Join(skills, "tdd", "SKILL.md"), "skill")
-	write(t, filepath.Join(repo, "docs", "comments.md"), "role")
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
-worktree: .wt/{id}
-prices: prices.json
-skill-dirs: [`+strconv.Quote(skills)+`]
-orchestrator: {soul: SOUL.md}
-roles:
-  worker: {file: worker.md, skills: [tdd]}
-  cmd-check: {command: "git --version"}
-  file-check: {file: docs/comments.md}
-pipeline:
-  initial: work
-  states:
-    work:
-      meta: {roles: [worker]}
-      on: {DONE: check}
-    check:
-      meta: {roles: [cmd-check, file-check]}
-      on: {PASS: done}
-    done: {type: final}
-`)
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
+		"skill-dirs: ["+strconv.Quote(skills)+"]\nsoul: SOUL.md\n")
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
@@ -48,57 +26,28 @@ pipeline:
 func TestPreflightPassesWithoutASoul(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
-	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
 		"skill-dirs: ["+strconv.Quote(skills)+"]\n")
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
-	assert.Empty(t, s.Orchestrator.Soul)
+	assert.Empty(t, s.Soul)
 	assert.Empty(t, s.Preflight(repo))
 }
 
-func TestPreflightNamesEverythingMissing(t *testing.T) {
+func TestPreflightReportsMissingSkillDirAndMissingSoul(t *testing.T) {
 	configDir, repo := dirs(t)
 	skills := t.TempDir()
 	missing := filepath.Join(skills, "no", "such", "dir")
-	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
-worktree: .wt/{id}
-prices: prices.json
-skill-dirs: [`+strconv.Quote(skills)+`, `+strconv.Quote(missing)+`]
-roles:
-  worker: {file: worker.md, skills: [tdd]}
-  cmd-check: {command: "no-such-program {brief}"}
-  checker: {file: docs/checker.md}
-  idle: {}
-orchestrator: {soul: docs/soul.md}
-pipeline:
-  initial: work
-  states:
-    work:
-      meta: {roles: [worker]}
-      on: {DONE: review}
-    review:
-      meta: {roles: [cmd-check, idle]}
-      on: {PASS: check}
-    check:
-      meta: {roles: [checker]}
-      on: {PASS: done}
-    done: {type: final}
-`)
+	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
+		"skill-dirs: ["+strconv.Quote(skills)+", "+strconv.Quote(missing)+"]\nsoul: docs/soul.md\n")
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{
-		"orchestrator: soul docs/soul.md is not found: an absolute or ~ path, a path in the repository, or a file of lgtm in a skill directory",
-		"roles.checker: file docs/checker.md is not found: an absolute or ~ path, a path in the repository, or a file of lgtm in a skill directory",
-		"roles.cmd-check: command no-such-program is not on PATH",
-		"roles.idle has nothing to work from: give it a file, an assignment or skills",
-		"roles.worker: skill tdd is in no skill directory",
-		"skill-dirs: " + missing + " is not a directory",
-	}, s.Preflight(repo))
+	failures := s.Preflight(repo)
+	require.Len(t, failures, 2)
+	assert.Contains(t, failures[0], "skill-dirs: "+missing+" is not a directory")
+	assert.Contains(t, failures[1], "soul docs/soul.md is not found")
 }
 
 func TestPreflightAsksForSkillDirs(t *testing.T) {
@@ -107,65 +56,8 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 	s, err := settings.Load(configDir, repo)
 	require.NoError(t, err)
 
-	assert.Contains(t, s.Preflight(repo), "skill-dirs is empty: role files and skills cannot be found")
-}
-
-func TestPreflightChecksStepFile(t *testing.T) {
-	configDir, repo := dirs(t)
-	skills := t.TempDir()
-	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
-	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
-worktree: .wt/{id}
-prices: prices.json
-skill-dirs: [`+strconv.Quote(skills)+`]
-orchestrator: {soul: SOUL.md}
-roles:
-  worker: {file: worker.md}
-pipeline:
-  initial: work
-  states:
-    work:
-      meta: {roles: [worker], file: step-extra.md}
-      on: {DONE: done}
-    done: {type: final}
-`)
-	s, err := settings.Load(configDir, repo)
-	require.NoError(t, err)
-
-	assert.Contains(t, s.Preflight(repo)[0], "pipeline.work: file step-extra.md is not found")
-
-	write(t, filepath.Join(skills, "lgtm", "step-extra.md"), "step instructions")
-	assert.Empty(t, s.Preflight(repo))
-}
-
-func TestPreflightAcceptsSkillWithArguments(t *testing.T) {
-	configDir, repo := dirs(t)
-	skills := t.TempDir()
-	write(t, filepath.Join(skills, "lgtm", "worker.md"), "role")
-	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
-	write(t, filepath.Join(skills, "ponytail", "SKILL.md"), "skill")
-	write(t, filepath.Join(repo, settings.FileName), `
-models: [sonnet high]
-worktree: .wt/{id}
-prices: prices.json
-skill-dirs: [`+strconv.Quote(skills)+`]
-orchestrator: {soul: SOUL.md}
-roles:
-  worker: {file: worker.md, skills: [ponytail ultra]}
-pipeline:
-  initial: work
-  states:
-    work:
-      meta: {roles: [worker]}
-      on: {DONE: done}
-    done: {type: final}
-`)
-	s, err := settings.Load(configDir, repo)
-	require.NoError(t, err)
-
-	assert.Empty(t, s.Preflight(repo))
+	assert.NotEmpty(t, s.Preflight(repo))
+	assert.Contains(t, s.Preflight(repo)[0], "skill-dirs")
 }
 
 func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {

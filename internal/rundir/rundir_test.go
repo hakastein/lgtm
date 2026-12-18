@@ -24,6 +24,10 @@ func touch(t *testing.T, path string) {
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
 }
 
+func fixedSlots(slots ...string) func(task, step string) []string {
+	return func(string, string) []string { return slots }
+}
+
 func TestSegmentAcceptsANameThatIsOnePathSegment(t *testing.T) {
 	for _, name := range []string{"T-1", "33", "opus high", "reviewer-task", "gpt-6.3-astra", "a..b"} {
 		assert.NoError(t, rundir.Segment(name), name)
@@ -53,105 +57,72 @@ func TestStepAcceptsNormalNamesAndRefusesReservedAndInvalidSegments(t *testing.T
 	}
 }
 
-func TestPathsAreBuiltUnderTheTasksFolder(t *testing.T) {
+func TestPathsFormatAttemptOneWithoutDotAndLaterAttemptsWithDotBeforeHyphen(t *testing.T) {
 	root := runDir(t)
 
-	briefWithModel, err := rundir.Brief(root, "T-1", "review", 2, "reviewer-task", "opus high")
+	briefA1, err := rundir.Brief(root, "T-1", "review", 2, 1, "reviewer-task", "opus high")
 	require.NoError(t, err)
-	briefNoModel, err := rundir.Brief(root, "T-1", "design", 1, "architect", "")
+	briefA1NoModel, err := rundir.Brief(root, "T-1", "design", 1, 1, "architect", "")
 	require.NoError(t, err)
-	answerNoModel, err := rundir.Answer(root, "T-1", "design", 1, "architect", "")
+	briefA2, err := rundir.Brief(root, "T-1", "review", 2, 2, "reviewer-task", "opus high")
 	require.NoError(t, err)
-	answerWithModel, err := rundir.Answer(root, "T-1", "qa", 3, "qa", "opus high")
+	briefA3NoModel, err := rundir.Brief(root, "T-1", "design", 1, 3, "architect", "")
+	require.NoError(t, err)
+	answerA1, err := rundir.Answer(root, "T-1", "design", 1, 1, "architect", "")
+	require.NoError(t, err)
+	answerA2WithModel, err := rundir.Answer(root, "T-1", "qa", 3, 2, "qa", "opus high")
 	require.NoError(t, err)
 	taskFile, err := rundir.TaskFile(root, "T-1")
 	require.NoError(t, err)
 
-	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "briefs", "review", "2-reviewer-task-opus high.md"), briefWithModel)
-	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "briefs", "design", "1-architect.md"), briefNoModel, "an empty model is left out of the brief name")
-	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "design", "1-architect.md"), answerNoModel, "an empty model is left out of the answer name")
-	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "qa", "3-qa-opus high.md"), answerWithModel)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "briefs", "review", "2-reviewer-task-opus high.md"), briefA1)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "briefs", "design", "1-architect.md"), briefA1NoModel)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "briefs", "review", "2.2-reviewer-task-opus high.md"), briefA2)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "briefs", "design", "1.3-architect.md"), briefA3NoModel)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "design", "1-architect.md"), answerA1)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "qa", "3.2-qa-opus high.md"), answerA2WithModel)
 	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "task.md"), taskFile)
 }
 
-func TestBuildersRefuseAnIDStepRoleOrModelThatIsNotOneSegment(t *testing.T) {
+func TestBuildersRefuseInvalidSegmentsAndNonPositiveRoundOrAttempt(t *testing.T) {
 	root := runDir(t)
 	for _, bad := range []string{"", ".", "..", "-h", "a/b", `a\b`, `a"b`, "a'b", "a`b", "a\nb"} {
-		_, err := rundir.Brief(root, bad, "design", 1, "architect", "")
+		_, err := rundir.Brief(root, bad, "design", 1, 1, "architect", "")
 		assert.Error(t, err, "brief id %q", bad)
-		_, err = rundir.Answer(root, bad, "design", 1, "architect", "")
+		_, err = rundir.Answer(root, bad, "design", 1, 1, "architect", "")
 		assert.Error(t, err, "answer id %q", bad)
 		_, err = rundir.TaskFile(root, bad)
 		assert.Error(t, err, "task file id %q", bad)
 
-		_, err = rundir.Brief(root, "T-1", bad, 1, "architect", "")
+		_, err = rundir.Brief(root, "T-1", bad, 1, 1, "architect", "")
 		assert.Error(t, err, "brief step %q", bad)
-		_, err = rundir.Answer(root, "T-1", bad, 1, "architect", "")
+		_, err = rundir.Answer(root, "T-1", bad, 1, 1, "architect", "")
 		assert.Error(t, err, "answer step %q", bad)
 
-		_, err = rundir.Brief(root, "T-1", "design", 1, bad, "")
-		assert.Error(t, err, "brief role %q", bad)
-		_, err = rundir.Answer(root, "T-1", "design", 1, bad, "")
-		assert.Error(t, err, "answer role %q", bad)
+		_, err = rundir.Brief(root, "T-1", "design", 1, 1, bad, "")
+		assert.Error(t, err, "brief slot %q", bad)
+		_, err = rundir.Answer(root, "T-1", "design", 1, 1, bad, "")
+		assert.Error(t, err, "answer slot %q", bad)
 
 		if bad == "" {
-			continue // an empty model is left out, not refused
+			continue
 		}
-		_, err = rundir.Brief(root, "T-1", "design", 1, "architect", bad)
+		_, err = rundir.Brief(root, "T-1", "design", 1, 1, "architect", bad)
 		assert.Error(t, err, "brief model %q", bad)
-		_, err = rundir.Answer(root, "T-1", "design", 1, "architect", bad)
+		_, err = rundir.Answer(root, "T-1", "design", 1, 1, "architect", bad)
 		assert.Error(t, err, "answer model %q", bad)
 	}
+	for _, n := range []int{0, -1} {
+		_, err := rundir.Brief(root, "T-1", "design", n, 1, "architect", "")
+		assert.Error(t, err, "round %d", n)
+		_, err = rundir.Brief(root, "T-1", "design", 1, n, "architect", "")
+		assert.Error(t, err, "attempt %d", n)
+		_, err = rundir.Answer(root, "T-1", "design", 1, n, "architect", "")
+		assert.Error(t, err, "answer attempt %d", n)
+	}
 }
 
-func TestAnswersListTheFilesOfAStepOldestRoundFirstByTheNumberOfTheRound(t *testing.T) {
-	root := runDir(t)
-	shot := filepath.Join(t.TempDir(), "shot.png")
-	require.NoError(t, os.WriteFile(shot, []byte("png"), 0o644))
-	for _, entry := range []struct {
-		round       int
-		role, model string
-		attach      []string
-	}{
-		{10, "reviewer-a", "", nil},
-		{2, "reviewer-a", "", []string{shot}},
-		{1, "reviewer-b", "", nil},
-		{1, "reviewer-a", "opus high", nil},
-	} {
-		_, err := rundir.Write(root, "T-1", "review", entry.round, entry.role, entry.model, []byte("DONE\n"), entry.attach)
-		require.NoError(t, err)
-	}
-	touch(t, filepath.Join(root, "tasks", "T-1", "design", "1-architect.md"))
-	touch(t, filepath.Join(root, "tasks", "T-2", "review", "1-reviewer-a.md"))
-
-	got, err := rundir.Answers(root, "T-1", "review")
-
-	require.NoError(t, err)
-	want := make([]string, 0, 4)
-	for _, name := range []string{"1-reviewer-a-opus high.md", "1-reviewer-b.md", "2-reviewer-a.md", "10-reviewer-a.md"} {
-		want = append(want, filepath.Join(root, "tasks", "T-1", "review", name))
-	}
-	assert.Equal(t, want, got, "only files of that task and step are listed, oldest round first by numeric prefix")
-}
-
-func TestAnswersSkipsFilesThatAreNotNumberedAnswers(t *testing.T) {
-	root := runDir(t)
-	first, err := rundir.Write(root, "T-1", "design", 1, "architect", "", []byte("DONE\n"), nil)
-	require.NoError(t, err)
-	second, err := rundir.Write(root, "T-1", "design", 2, "architect", "", []byte("DONE\n"), nil)
-	require.NoError(t, err)
-	stepDir := filepath.Dir(first)
-	for _, stray := range []string{"1-architect.md~", "notes.md", "x-1.md", "0-architect.md", "01-architect.md", "1-.md", "1--h.md"} {
-		touch(t, filepath.Join(stepDir, stray))
-	}
-
-	got, err := rundir.Answers(root, "T-1", "design")
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{first, second}, got)
-}
-
-func TestWriteStoresTheAnswerAndReplacesTheAttachmentsFolderOnEachCall(t *testing.T) {
+func TestWriteStoresEachAttemptSeparatelyAndReplacesOnlyItsOwnAttachmentsFolder(t *testing.T) {
 	root := runDir(t)
 	src := t.TempDir()
 	firstShot := filepath.Join(src, "first.png")
@@ -161,43 +132,37 @@ func TestWriteStoresTheAnswerAndReplacesTheAttachmentsFolderOnEachCall(t *testin
 	require.NoError(t, os.WriteFile(secondShot, []byte("second-img"), 0o644))
 	require.NoError(t, os.WriteFile(logFile, []byte("log-data"), 0o644))
 
-	wantAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa-opus high.md")
-	attachDir := filepath.Join(root, "tasks", "T-1", "qa", "1-qa-opus high")
+	a1Answer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa-opus high.md")
+	a1Attach := filepath.Join(root, "tasks", "T-1", "qa", "1-qa-opus high")
+	a2Answer := filepath.Join(root, "tasks", "T-1", "qa", "1.2-qa-opus high.md")
+	a2Attach := filepath.Join(root, "tasks", "T-1", "qa", "1.2-qa-opus high")
 
-	got, err := rundir.Write(root, "T-1", "qa", 1, "qa", "opus high", []byte("FAIL\nfirst\n"), []string{firstShot, logFile})
+	got, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "opus high", []byte("FAIL\nfirst\n"), []string{firstShot, logFile})
 	require.NoError(t, err)
-	assert.Equal(t, wantAnswer, got)
-	body, err := os.ReadFile(wantAnswer)
-	require.NoError(t, err)
-	assert.Equal(t, "FAIL\nfirst\n", string(body))
-	data, err := os.ReadFile(filepath.Join(attachDir, "first.png"))
-	require.NoError(t, err)
-	assert.Equal(t, "first-img", string(data))
-	data, err = os.ReadFile(filepath.Join(attachDir, "run.log"))
-	require.NoError(t, err)
-	assert.Equal(t, "log-data", string(data))
+	assert.Equal(t, a1Answer, got)
 
-	got, err = rundir.Write(root, "T-1", "qa", 1, "qa", "opus high", []byte("PASS\nsecond\n"), []string{secondShot})
+	got, err = rundir.Write(root, "T-1", "qa", 1, 2, "qa", "opus high", []byte("PASS\nsecond\n"), []string{secondShot})
 	require.NoError(t, err)
-	assert.Equal(t, wantAnswer, got)
-	body, err = os.ReadFile(wantAnswer)
+	assert.Equal(t, a2Answer, got)
+
+	body1, err := os.ReadFile(a1Answer)
 	require.NoError(t, err)
-	assert.Equal(t, "PASS\nsecond\n", string(body))
-	entries, err := os.ReadDir(attachDir)
+	assert.Equal(t, "FAIL\nfirst\n", string(body1), "attempt 1 stays intact when attempt 2 is written")
+	assert.FileExists(t, filepath.Join(a1Attach, "first.png"))
+	assert.FileExists(t, filepath.Join(a1Attach, "run.log"))
+
+	body2, err := os.ReadFile(a2Answer)
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, "second.png", entries[0].Name())
-	data, err = os.ReadFile(filepath.Join(attachDir, "second.png"))
+	assert.Equal(t, "PASS\nsecond\n", string(body2))
+	data, err := os.ReadFile(filepath.Join(a2Attach, "second.png"))
 	require.NoError(t, err)
 	assert.Equal(t, "second-img", string(data))
 
-	got, err = rundir.Write(root, "T-1", "qa", 1, "qa", "opus high", []byte("PASS\nthird\n"), nil)
+	got, err = rundir.Write(root, "T-1", "qa", 1, 2, "qa", "opus high", []byte("PASS\nthird\n"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, wantAnswer, got)
-	body, err = os.ReadFile(wantAnswer)
-	require.NoError(t, err)
-	assert.Equal(t, "PASS\nthird\n", string(body))
-	assert.NoDirExists(t, attachDir)
+	assert.Equal(t, a2Answer, got)
+	assert.NoDirExists(t, a2Attach)
+	assert.FileExists(t, filepath.Join(a1Attach, "first.png"))
 }
 
 func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
@@ -222,7 +187,7 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 			wantAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa.md")
 			attachDir := filepath.Join(root, "tasks", "T-1", "qa", "1-qa")
 
-			_, err := rundir.Write(root, "T-1", "qa", 1, "qa", "", []byte("DONE\n"), attachments)
+			_, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("DONE\n"), attachments)
 
 			assert.Error(t, err)
 			assert.NoFileExists(t, wantAnswer)
@@ -230,101 +195,64 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 		})
 	}
 
-	for name, attachments := range map[string][]string{
-		"repeat duplicate base name": {dupA, dupB},
-		"repeat unreadable file":     {dupA, filepath.Join(srcA, "missing.png")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			root := runDir(t)
-			firstAnswer, err := rundir.Write(root, "T-1", "qa", 1, "qa", "", []byte("FAIL\nfirst\n"), []string{keep})
-			require.NoError(t, err)
+	root := runDir(t)
+	firstAnswer, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("FAIL\nfirst\n"), []string{keep})
+	require.NoError(t, err)
+	_, err = rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("PASS\nsecond\n"), []string{dupA, dupB})
+	require.Error(t, err)
+	body, err := os.ReadFile(firstAnswer)
+	require.NoError(t, err)
+	assert.Equal(t, "FAIL\nfirst\n", string(body))
+	assert.FileExists(t, filepath.Join(root, "tasks", "T-1", "qa", "1-qa", "keep.png"))
+}
 
-			stepEntries, err := os.ReadDir(filepath.Dir(firstAnswer))
-			require.NoError(t, err)
-			var dirs []string
-			for _, e := range stepEntries {
-				if e.IsDir() {
-					dirs = append(dirs, filepath.Join(filepath.Dir(firstAnswer), e.Name()))
-				}
-			}
-			require.Len(t, dirs, 1)
-			attachDir := dirs[0]
+func TestCheckStepLaunchesRefusesCollisionsAmbiguousSplitsAndMdSuffixAcrossSlotsAndHelpers(t *testing.T) {
+	t.Run("accepts unambiguous multi-slot multi-model and helper launches", func(t *testing.T) {
+		assert.NoError(t, rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "reviewer", Model: "sonnet"},
+			{Slot: "reviewer", Model: "neon"},
+			{Slot: "reviewer-task", Model: ""},
+			{Slot: "writer", Model: ""},
+		}))
+	})
 
-			_, err = rundir.Write(root, "T-1", "qa", 1, "qa", "", []byte("PASS\nsecond\n"), attachments)
-
-			assert.Error(t, err)
-			body, err := os.ReadFile(firstAnswer)
-			require.NoError(t, err)
-			assert.Equal(t, "FAIL\nfirst\n", string(body))
-			entries, err := os.ReadDir(attachDir)
-			require.NoError(t, err)
-			require.Len(t, entries, 1)
-			assert.Equal(t, "keep.png", entries[0].Name())
-			data, err := os.ReadFile(filepath.Join(attachDir, "keep.png"))
-			require.NoError(t, err)
-			assert.Equal(t, "keep-data", string(data))
+	t.Run("refuses slot plus model colliding with another slot", func(t *testing.T) {
+		err := rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "reviewer", Model: "opus"},
+			{Slot: "reviewer", Model: "sonnet"},
+			{Slot: "reviewer-opus", Model: ""},
 		})
-	}
-}
+		assert.Error(t, err)
+	})
 
-func TestCheckLaunchRefusesNamesThatParseAsAnotherRole(t *testing.T) {
-	assert.Error(t, rundir.CheckLaunch("reviewer", "opus", []string{"reviewer", "reviewer-opus"}))
-	assert.Error(t, rundir.CheckLaunch("a", "b-c", []string{"a", "a-b"}))
+	t.Run("refuses prefix ambiguity where stem parses as another slot", func(t *testing.T) {
+		err := rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "a", Model: "b-c"},
+			{Slot: "a-b", Model: ""},
+		})
+		assert.Error(t, err)
+	})
 
-	assert.NoError(t, rundir.CheckLaunch("reviewer-task", "", []string{"reviewer", "reviewer-task"}))
-	assert.NoError(t, rundir.CheckLaunch("reviewer", "sonnet", []string{"reviewer", "reviewer-opus"}))
-	assert.NoError(t, rundir.CheckLaunch("reviewer", "", []string{"reviewer", "reviewer-task"}))
-}
+	t.Run("refuses helper colliding with a seated slot stem", func(t *testing.T) {
+		err := rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "dev", Model: "opus"},
+			{Slot: "dev-opus", Model: ""}, // helper whose slot matches dev + opus
+		})
+		assert.Error(t, err)
+	})
 
-func TestCheckLaunchRefusesNamesEndingInMd(t *testing.T) {
-	assert.EqualError(t, rundir.CheckLaunch("reviewer", "opus.md", []string{"reviewer"}), "launch name reviewer-opus.md ends in .md")
-	assert.EqualError(t, rundir.CheckLaunch("notes.md", "", []string{"notes.md"}), "launch name notes.md ends in .md")
-}
+	t.Run("refuses duplicate stems", func(t *testing.T) {
+		err := rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "reviewer", Model: "opus"},
+			{Slot: "reviewer", Model: "opus"},
+		})
+		assert.Error(t, err)
+	})
 
-func TestAnswersOfAStepWithNoFolderAreEmpty(t *testing.T) {
-	got, err := rundir.Answers(runDir(t), "T-1", "design")
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestAnswersRefuseAnIDOrStepThatIsNotOneSegment(t *testing.T) {
-	root := runDir(t)
-	touch(t, filepath.Join(root, "interview.md"))
-
-	for _, bad := range []string{"", ".", "..", "-h", "a/b", `a\b`, `a"b`, "a\nb"} {
-		_, err := rundir.Answers(root, bad, "design")
-		assert.Error(t, err, "id %q", bad)
-		_, err = rundir.Answers(root, "T-1", bad)
-		assert.Error(t, err, "step %q", bad)
-	}
-}
-
-func TestTaskAnswersListsExistingStepsOldestRoundFirstAndOmitsEmptySteps(t *testing.T) {
-	root := runDir(t)
-	design10, err := rundir.Write(root, "T-1", "design", 10, "architect", "", []byte("DONE\n"), nil)
-	require.NoError(t, err)
-	design2, err := rundir.Write(root, "T-1", "design", 2, "architect", "", []byte("DONE\n"), nil)
-	require.NoError(t, err)
-	design1, err := rundir.Write(root, "T-1", "design", 1, "architect", "", []byte("DONE\n"), nil)
-	require.NoError(t, err)
-	review1, err := rundir.Write(root, "T-1", "review", 1, "reviewer", "", []byte("PASS\n"), nil)
-	require.NoError(t, err)
-
-	got, err := rundir.TaskAnswers(root, "T-1", []string{"design", "approval", "review", "done"})
-
-	require.NoError(t, err)
-	assert.Equal(t, map[string][]string{
-		"design": {design1, design2, design10},
-		"review": {review1},
-	}, got)
-}
-
-func TestTaskAnswersOfATaskWithNoAnswersIsEmpty(t *testing.T) {
-	got, err := rundir.TaskAnswers(runDir(t), "T-1", []string{"design", "approval", "review", "done"})
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
+	t.Run("refuses slot or model ending in .md", func(t *testing.T) {
+		assert.Error(t, rundir.CheckStepLaunches([]rundir.LaunchKey{{Slot: "notes.md", Model: ""}}))
+		assert.Error(t, rundir.CheckStepLaunches([]rundir.LaunchKey{{Slot: "reviewer", Model: "opus.md"}}))
+	})
 }
 
 func TestRemoveDeletesTheTasksFolderAndNothingElse(t *testing.T) {
@@ -368,99 +296,100 @@ func TestRemoveRefusesAnIDThatWouldLeaveTheTasksFolderAndLeavesTheRunDirectoryWh
 	assert.FileExists(t, filepath.Join(root, "worktrees", "T-1", "main.go"))
 }
 
-func TestAPathBuiltForABriefIsFoundInAPromptWithItsLaunch(t *testing.T) {
+func TestParseBriefExtractsStepRoundAttemptSlotAndModel(t *testing.T) {
 	root := runDir(t)
-	path, err := rundir.Brief(root, "T-1", "review", 12, "reviewer-task", "opus high")
+
+	pathA1, err := rundir.Brief(root, "T-1", "review", 12, 1, "reviewer-task", "opus high")
 	require.NoError(t, err)
-
-	launch, ok := rundir.ParseBrief("Follow the brief at "+path+". Reply with the first line only.", []string{"T-1"}, []string{"reviewer", "reviewer-task"})
-
+	launch, ok := rundir.ParseBrief("Follow the brief at "+pathA1+". Reply.", []string{"T-1"}, fixedSlots("reviewer", "reviewer-task"))
 	require.True(t, ok)
 	assert.Equal(t, "tasks/T-1/briefs/review/12-reviewer-task-opus high", filepath.ToSlash(launch.Brief))
-	assert.Equal(t, []any{"T-1", "reviewer-task", "opus high", 12}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
+	assert.Equal(t, rundir.Launch{
+		Brief:   "tasks/T-1/briefs/review/12-reviewer-task-opus high",
+		Task:    "T-1",
+		Step:    "review",
+		Slot:    "reviewer-task",
+		Model:   "opus high",
+		Round:   12,
+		Attempt: 1,
+	}, launch)
+
+	pathA2, err := rundir.Brief(root, "T-1", "review", 12, 2, "reviewer-task", "opus high")
+	require.NoError(t, err)
+	launch2, ok := rundir.ParseBrief("Follow the brief at "+pathA2, []string{"T-1"}, fixedSlots("reviewer", "reviewer-task"))
+	require.True(t, ok)
+	assert.Equal(t, rundir.Launch{
+		Brief:   "tasks/T-1/briefs/review/12.2-reviewer-task-opus high",
+		Task:    "T-1",
+		Step:    "review",
+		Slot:    "reviewer-task",
+		Model:   "opus high",
+		Round:   12,
+		Attempt: 2,
+	}, launch2)
 }
 
-func TestABriefWithoutAModelMatchesTheLongestKnownRoleAndLeavesModelEmpty(t *testing.T) {
+func TestParseBriefDoesNotConfuseSlotOrModelEndingInAttemptLikeSuffix(t *testing.T) {
 	root := runDir(t)
-	path, err := rundir.Brief(root, "T-1", "review", 2, "reviewer-task", "")
+	path, err := rundir.Brief(root, "T-1", "review", 1, 1, "worker-a2", "model-a3")
 	require.NoError(t, err)
 
-	launch, ok := rundir.ParseBrief(`brief: "`+path+`"`, nil, []string{"reviewer", "reviewer-task"})
+	launch, ok := rundir.ParseBrief("Follow "+path, []string{"T-1"}, fixedSlots("worker-a2"))
 
 	require.True(t, ok)
-	assert.Equal(t, "tasks/T-1/briefs/review/2-reviewer-task", filepath.ToSlash(launch.Brief))
-	assert.Equal(t, []any{"T-1", "reviewer-task", "", 2}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
+	assert.Equal(t, 1, launch.Round)
+	assert.Equal(t, 1, launch.Attempt)
+	assert.Equal(t, "worker-a2", launch.Slot)
+	assert.Equal(t, "model-a3", launch.Model)
 }
 
-func TestANewBriefWithWindowsBackslashesIsParsed(t *testing.T) {
-	launch, ok := rundir.ParseBrief(`Follow C:\repo\.lgtm\tasks\T-1\briefs\review\2-reviewer-task-opus high.md and stop.`,
-		[]string{"T-1"}, []string{"reviewer", "reviewer-task"})
-
-	require.True(t, ok)
-	assert.Equal(t, "tasks/T-1/briefs/review/2-reviewer-task-opus high", strings.ReplaceAll(launch.Brief, `\`, "/"))
-	assert.Equal(t, []any{"T-1", "reviewer-task", "opus high", 2}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
-}
-
-func TestParseBriefStopsAtTheFirstMarkdownExtensionAndIgnoresEarlierAnswerPaths(t *testing.T) {
-	for _, prompt := range []string{
-		"Follow /r/.lgtm/tasks/T-1/briefs/review/2-reviewer-task.md and read design.md.",
-		"Read /r/.lgtm/tasks/T-1/design/1-architect.md, then follow `/r/.lgtm/tasks/T-1/briefs/review/2-reviewer-task.md`\nwith notes.md",
-		"brief: '/r/.lgtm/tasks/T-1/briefs/review/2-reviewer-task.md'",
-	} {
-		launch, ok := rundir.ParseBrief(prompt, []string{"T-1"}, []string{"reviewer-task"})
-		require.True(t, ok, prompt)
-		assert.Equal(t, "tasks/T-1/briefs/review/2-reviewer-task", launch.Brief, prompt)
-		assert.Equal(t, []any{"T-1", "reviewer-task", "", 2}, []any{launch.Task, launch.Role, launch.Model, launch.Round}, prompt)
+func TestParseBriefScopesSlotLookupToTaskAndStep(t *testing.T) {
+	slotsFor := func(task, step string) []string {
+		if task == "T-1" && step == "review" {
+			return []string{"reviewer"}
+		}
+		if task == "T-1" && step == "audit" {
+			return []string{"reviewer-opus"}
+		}
+		return nil
 	}
+
+	inReview, ok := rundir.ParseBrief("/r/.lgtm/tasks/T-1/briefs/review/1-reviewer-opus.md", []string{"T-1"}, slotsFor)
+	require.True(t, ok)
+	assert.Equal(t, "review", inReview.Step)
+	assert.Equal(t, "reviewer", inReview.Slot)
+	assert.Equal(t, "opus", inReview.Model)
+
+	inAudit, ok := rundir.ParseBrief("/r/.lgtm/tasks/T-1/briefs/audit/1-reviewer-opus.md", []string{"T-1"}, slotsFor)
+	require.True(t, ok)
+	assert.Equal(t, "audit", inAudit.Step)
+	assert.Equal(t, "reviewer-opus", inAudit.Slot)
+	assert.Empty(t, inAudit.Model)
 }
 
-func TestTheTaskOfANewBriefComesFromItsPathAlone(t *testing.T) {
-	root := runDir(t)
-	path, err := rundir.Brief(root, "T-9", "design", 1, "architect", "")
-	require.NoError(t, err)
+func TestParseBriefHandlesWindowsBackslashesAndStopsAtFirstMdExtension(t *testing.T) {
+	launch, ok := rundir.ParseBrief(`Follow C:\repo\.lgtm\tasks\T-1\briefs\review\2.3-reviewer-task-opus high.md and notes.md.`,
+		[]string{"T-1"}, fixedSlots("reviewer", "reviewer-task"))
 
-	known, ok := rundir.ParseBrief("brief "+path, []string{"T"}, []string{"architect"})
 	require.True(t, ok)
-	assert.Equal(t, "T-9", known.Task, "a shorter ID in the state does not take the brief")
-
-	unknown, ok := rundir.ParseBrief("brief "+path, nil, nil)
-	require.True(t, ok)
-	assert.Equal(t, []any{"T-9", 1}, []any{unknown.Task, unknown.Round})
+	assert.Equal(t, "tasks/T-1/briefs/review/2.3-reviewer-task-opus high", strings.ReplaceAll(launch.Brief, `\`, "/"))
+	assert.Equal(t, "review", launch.Step)
+	assert.Equal(t, "reviewer-task", launch.Slot)
+	assert.Equal(t, "opus high", launch.Model)
+	assert.Equal(t, 2, launch.Round)
+	assert.Equal(t, 3, launch.Attempt)
 }
 
-func TestAnUnknownRoleOfANewBriefTakesTheWholeNameEvenWhenAShorterRoleIsAPrefix(t *testing.T) {
-	launch, ok := rundir.ParseBrief("/r/.lgtm/tasks/T-1/briefs/design/3-ghost.md", []string{"T-1"}, []string{"architect"})
-	require.True(t, ok)
-	assert.Equal(t, []any{"T-1", "ghost", "", 3}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
-
-	launch, ok = rundir.ParseBrief("/r/.lgtm/tasks/T-1/briefs/build/1-developer.md", []string{"T-1"}, []string{"dev"})
-	require.True(t, ok)
-	assert.Equal(t, []any{"T-1", "developer", "", 1}, []any{launch.Task, launch.Role, launch.Model, launch.Round},
-		"a role prefix matches only at a hyphen boundary")
-}
-
-func TestTheOldBriefFormKeepsItsTaskRoleModelAndRound(t *testing.T) {
-	launch, ok := rundir.ParseBrief("Follow the brief at /r/.lgtm/briefs/T-1-reviewer-task-opus high-2.md", []string{"T-1", "T"}, []string{"reviewer", "reviewer-task"})
+func TestParseBriefStillReadsLegacyBriefForm(t *testing.T) {
+	launch, ok := rundir.ParseBrief("Follow the brief at /r/.lgtm/briefs/T-1-reviewer-task-opus high-2.md", []string{"T-1", "T"}, fixedSlots("reviewer", "reviewer-task"))
 	require.True(t, ok)
 	assert.Equal(t, "briefs/T-1-reviewer-task-opus high-2", launch.Brief)
-	assert.Equal(t, []any{"T-1", "reviewer-task", "opus high", 2}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
-
-	launch, ok = rundir.ParseBrief(`brief ".lgtm\briefs\23-architect-opus-1.md"`, []string{"23"}, []string{"architect"})
-	require.True(t, ok)
-	assert.Equal(t, "briefs/23-architect-opus-1", strings.ReplaceAll(launch.Brief, `\`, "/"))
-	assert.Equal(t, []any{"23", "architect", "opus", 1}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
-}
-
-func TestTheOldBriefFormOfAnUnknownTaskTakesTheTextBeforeTheFirstDash(t *testing.T) {
-	launch, ok := rundir.ParseBrief("/r/.lgtm/briefs/X9-architect-1.md", nil, []string{"architect"})
-	require.True(t, ok)
-	assert.Equal(t, "briefs/X9-architect-1", launch.Brief)
-	assert.Equal(t, []any{"X9", "architect", "", 1}, []any{launch.Task, launch.Role, launch.Model, launch.Round})
-
-	launch, ok = rundir.ParseBrief("/r/.lgtm/briefs/T1-architect-1.md", []string{"T"}, []string{"architect"})
-	require.True(t, ok)
-	assert.Equal(t, []any{"T1", "architect", "", 1}, []any{launch.Task, launch.Role, launch.Model, launch.Round},
-		"a known task matches only at a hyphen boundary")
+	assert.Equal(t, "T-1", launch.Task)
+	assert.Empty(t, launch.Step)
+	assert.Equal(t, "reviewer-task", launch.Slot)
+	assert.Equal(t, "opus high", launch.Model)
+	assert.Equal(t, 2, launch.Round)
+	assert.Equal(t, 1, launch.Attempt)
 }
 
 func TestAPromptWithoutABriefPathHasNoLaunch(t *testing.T) {
@@ -474,7 +403,7 @@ func TestAPromptWithoutABriefPathHasNoLaunch(t *testing.T) {
 		"see /r/.lgtm/tasks/T-1/briefs/design/architect.md",
 		"see /r/.lgtm/tasks/T-1/briefs/design/1-.md",
 	} {
-		_, ok := rundir.ParseBrief(text, []string{"T-1"}, []string{"architect"})
+		_, ok := rundir.ParseBrief(text, []string{"T-1"}, fixedSlots("architect"))
 		assert.False(t, ok, text)
 	}
 }

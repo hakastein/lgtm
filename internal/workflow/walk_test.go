@@ -95,7 +95,6 @@ exports.workflow = () => {
 };
 `)
 
-	// With a named step=OUTCOME override, Walk catches the dry-run error, keeps logged sh calls, and follows the outcome.
 	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "check_wt=OK"))
 	require.NoError(t, err)
 	assert.Equal(t, "done", res.Exit)
@@ -104,14 +103,12 @@ exports.workflow = () => {
 	assert.Equal(t, "git", res.Steps[0].Commands[0].Program)
 	assert.NotEmpty(t, res.Steps[0].DryRunError)
 
-	// A bare positional outcome (meant for a later step) must not satisfy a throwing code step.
 	resBare, err := workflow.Walk(context.Background(), snap, walkInputs(t, "OK"))
 	require.Error(t, err)
 	require.NotNil(t, resBare)
 	require.Len(t, resBare.Steps, 1)
 	assert.NotEmpty(t, resBare.Steps[0].Commands)
 
-	// Without a supplied outcome, Walk returns the error alongside the logged sh calls.
 	resErr, err := workflow.Walk(context.Background(), snap, nil)
 	require.Error(t, err)
 	require.NotNil(t, resErr)
@@ -393,4 +390,75 @@ exports.workflow = () => {
 	single, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS"))
 	require.NoError(t, err)
 	assert.Equal(t, "rejected", single.Exit)
+}
+
+func TestWalkRefusesConflictingRerouteTargets(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const dev = new Role("dev");
+exports.description = "conflicting reroute targets";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("work", new State(
+    dev.task("work").addOutcome("DONE", "done").addOutcome(REROUTED, "switch")
+  ));
+  sm.addExit("done");
+  sm.addExit(REROUTED);
+  sm.setStartState("work");
+  sm.addTransition("work", "done", "DONE");
+  sm.addTransition("work", REROUTED, REROUTED);
+  return sm;
+};
+`)
+
+	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "dev=rerouted:alpha,dev=rerouted:beta"))
+	require.Error(t, err, "conflicting reroute targets must be refused")
+	assert.Contains(t, err.Error(), "alpha")
+	assert.Contains(t, err.Error(), "beta")
+
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "dev=rerouted:alpha,dev=rerouted:alpha"))
+	require.NoError(t, err)
+	assert.Equal(t, "rerouted", res.Exit)
+	assert.Equal(t, "alpha", res.Reroute)
+}
+
+func TestWalkNumbersHistoryReportSeqFromOnePerSlot(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+const test = new Role("test");
+const dev = new Role("dev");
+exports.description = "per-slot history report seq";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(
+    rev.task("review").addOutcome("PASS", "ok"),
+    test.task("test").addOutcome("PASS", "ok")
+  ));
+  sm.addState("next", new State(
+    dev.task((b, task) => {
+      const reps = task.history[0].reports;
+      b.say(reps.map((r) => r.slot + ":" + r.seq).join(","));
+    }).addOutcome("DONE", "done")
+  ));
+  sm.addExit("seq_ok");
+  sm.addExit("seq_wrong");
+  sm.setStartState("review");
+  sm.addTransition("review", "next", "PASS");
+  sm.addTransition("next", "seq_ok", "DONE", (task) => {
+    const testRep = task.history[0].reports.find((r) => r.slot === "test");
+    return Boolean(testRep && testRep.seq === 1);
+  });
+  sm.addTransition("next", "seq_wrong", "DONE");
+  return sm;
+};
+`)
+
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "rev=PASS,rev=PASS,test=PASS", "DONE"))
+	require.NoError(t, err)
+	assert.Equal(t, "seq_ok", res.Exit, "each slot's HistoryReport.Seq must start at 1 independently")
+	require.Len(t, res.Steps, 2)
+	require.Len(t, res.Steps[1].Briefs, 1)
+	require.NotEmpty(t, res.Steps[1].Briefs[0].Items)
+	assert.Equal(t, "rev:1,rev:2,test:1", res.Steps[1].Briefs[0].Items[0].Value)
 }

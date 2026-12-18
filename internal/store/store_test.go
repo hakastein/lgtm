@@ -359,26 +359,38 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 	createTask(t, db, run, "T-1", nil)
 
 	g1InTx := make(chan struct{})
+	var g1InTxOnce sync.Once
+	signalG1InTx := func() { g1InTxOnce.Do(func() { close(g1InTx) }) }
+
 	releaseG1 := make(chan struct{})
-	g2Starting := make(chan struct{})
+	var releaseG1Once sync.Once
+	releaseG1Fn := func() { releaseG1Once.Do(func() { close(releaseG1) }) }
+
 	g2InTx := make(chan struct{})
-	var g1Done atomic.Bool
+	var g2InTxOnce sync.Once
+	signalG2InTx := func() { g2InTxOnce.Do(func() { close(g2InTx) }) }
+
+	var g1Wrote atomic.Bool
 	var g2SawCount int
 	var g2AllocatedSeq int
 	var g2EnteredBeforeG1Commit atomic.Bool
 
 	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer releaseG1Fn()
+
 	errs := make([]error, 2)
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer signalG1InTx()
 		errs[0] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
 			visitSeq, v, err := tx.CurrentVisit("T-1")
 			if err != nil {
 				return err
 			}
-			close(g1InTx)
+			signalG1InTx()
 			<-releaseG1
 			maxSeq := 0
 			for _, r := range v.Reports {
@@ -392,22 +404,30 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 			}); err != nil {
 				return err
 			}
-			g1Done.Store(true)
+			g1Wrote.Store(true)
 			return nil
 		})
 	}()
 
 	<-g1InTx
 
+	probe, err := sql.Open("sqlite", "file:"+db.Path+"?_pragma=busy_timeout(0)&_txlock=immediate")
+	require.NoError(t, err)
+	defer probe.Close()
+	probeTx, probeErr := probe.Begin()
+	if probeTx != nil {
+		_ = probeTx.Rollback()
+	}
+	require.Error(t, probeErr, "db.Change must hold SQLite BEGIN IMMEDIATE write lock before writing")
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		close(g2Starting)
 		errs[1] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
-			if !g1Done.Load() {
+			if !g1Wrote.Load() {
 				g2EnteredBeforeG1Commit.Store(true)
 			}
-			close(g2InTx)
+			signalG2InTx()
 			visitSeq, v, err := tx.CurrentVisit("T-1")
 			if err != nil {
 				return err
@@ -427,13 +447,12 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 		})
 	}()
 
-	<-g2Starting
 	select {
 	case <-g2InTx:
-		t.Fatal("second db.Change entered callback while first transaction still held write lock")
-	case <-time.After(30 * time.Millisecond):
+		t.Error("second db.Change entered callback while first transaction still held write lock")
+	default:
 	}
-	close(releaseG1)
+	releaseG1Fn()
 	wg.Wait()
 
 	require.NoError(t, errs[0])

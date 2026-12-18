@@ -253,6 +253,17 @@ func TestCheckStepLaunchesRefusesCollisionsAmbiguousSplitsAndMdSuffixAcrossSlots
 		assert.Error(t, rundir.CheckStepLaunches([]rundir.LaunchKey{{Slot: "notes.md", Model: ""}}))
 		assert.Error(t, rundir.CheckStepLaunches([]rundir.LaunchKey{{Slot: "reviewer", Model: "opus.md"}}))
 	})
+
+	t.Run("refuses case-insensitive stem collisions", func(t *testing.T) {
+		assert.Error(t, rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "review", Model: ""},
+			{Slot: "Review", Model: ""},
+		}))
+		assert.Error(t, rundir.CheckStepLaunches([]rundir.LaunchKey{
+			{Slot: "reviewer", Model: "Opus"},
+			{Slot: "reviewer", Model: "opus"},
+		}))
+	})
 }
 
 func TestRemoveDeletesTheTasksFolderAndNothingElse(t *testing.T) {
@@ -378,6 +389,55 @@ func TestParseBriefHandlesWindowsBackslashesAndStopsAtFirstMdExtension(t *testin
 	assert.Equal(t, "opus high", launch.Model)
 	assert.Equal(t, 2, launch.Round)
 	assert.Equal(t, 3, launch.Attempt)
+}
+
+func TestParseBriefExtractsHelperBriefsUnderParentScopedHelpersSubdir(t *testing.T) {
+	slotsFor := fixedSlots("developer", "writer", "helper-writer")
+
+	singleParent, ok := rundir.ParseBrief(
+		"Follow the brief at /r/.lgtm/tasks/T-1/briefs/review/helpers/task-check/1-helper-writer.md",
+		[]string{"T-1"}, slotsFor,
+	)
+	require.True(t, ok)
+	assert.Equal(t, rundir.Launch{
+		Brief:   "tasks/T-1/briefs/review/helpers/task-check/1-helper-writer",
+		Task:    "T-1",
+		Step:    "review",
+		Slot:    "helper-writer",
+		Model:   "",
+		Round:   1,
+		Attempt: 1,
+	}, singleParent)
+
+	multiParent, ok := rundir.ParseBrief(
+		"Follow the brief at /r/.lgtm/tasks/T-1/briefs/work/helpers/developer-A/1-writer.md",
+		[]string{"T-1"}, slotsFor,
+	)
+	require.True(t, ok)
+	assert.Equal(t, rundir.Launch{
+		Brief:   "tasks/T-1/briefs/work/helpers/developer-A/1-writer",
+		Task:    "T-1",
+		Step:    "work",
+		Slot:    "writer",
+		Model:   "",
+		Round:   1,
+		Attempt: 1,
+	}, multiParent)
+
+	multiHelperAttempt, ok := rundir.ParseBrief(
+		`Follow C:\repo\.lgtm\tasks\T-1\briefs\work\helpers\developer-C\2.3-writer-W1.md`,
+		[]string{"T-1"}, slotsFor,
+	)
+	require.True(t, ok)
+	assert.Equal(t, rundir.Launch{
+		Brief:   "tasks/T-1/briefs/work/helpers/developer-C/2.3-writer-W1",
+		Task:    "T-1",
+		Step:    "work",
+		Slot:    "writer",
+		Model:   "W1",
+		Round:   2,
+		Attempt: 3,
+	}, multiHelperAttempt)
 }
 
 func TestParseBriefStillReadsLegacyBriefForm(t *testing.T) {

@@ -125,7 +125,7 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 
 	parent := 0
 	briefTaskCheck := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "review", "1.2-task-check-opus high.md")
-	briefHelper := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "review", "1-helper-writer.md")
+	briefHelper := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "review", "helpers", "task-check", "1-helper-writer.md")
 	task := &pipeline.Task{
 		Workflow:       "feature",
 		WorkflowFile:   "lgtm/workflows/feature.js",
@@ -300,38 +300,32 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 	}
 
 	parent := 0
-	briefDevA := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-developer-A.md")
-	briefDevB := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-developer-B.md")
-	briefHelper1 := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-writer-1.md")
-	briefHelper2 := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-writer-2.md")
-	briefHelperMulti := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-writer-1-W.md")
+	briefHelperA := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "helpers", "developer-A", "1-writer.md")
+	briefHelperB := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "helpers", "developer-B", "1-writer.md")
+	briefHelperMulti := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "helpers", "developer-A", "1-writer-W.md")
 	briefLegacy := filepath.Join(main, ".lgtm", "briefs", "T-1-test-writer-opus high-2.md")
 
 	task := &pipeline.Task{
 		Workflow:       "feature",
 		WorkflowFile:   "lgtm/workflows/feature.js",
 		WorkflowDigest: "d2",
-		StartState:     "work",
+		StartState:     "tests",
 		Reason:         "helpers and legacy briefs",
 		SDKVersion:     workflow.SDKVersion,
-		Step:           "tests",
-		Round:          2,
+		Step:           "work",
+		Round:          1,
 		Visits: []pipeline.Visit{
 			{
-				Step: "work", Round: 1, Entered: t0, Left: t0.Add(10 * time.Minute), Outcome: "DONE",
+				Step: "tests", Round: 2, Entered: t0, Left: t0.Add(5 * time.Minute), Outcome: "DONE",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "developer", Role: "developer"},
-					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer"},
-				},
-				Reports: []pipeline.LaunchReport{
-					{Seq: 1, Slot: "developer", Attempt: 1, Role: "developer", Model: "A", BriefPath: briefDevA, AnswerPath: "/a/1-dev-A.md", Outcome: "DONE", ReportedAt: t0.Add(5 * time.Minute)},
-					{Seq: 2, Slot: "developer", Attempt: 1, Role: "developer", Model: "B", BriefPath: briefDevB, AnswerPath: "/a/1-dev-B.md", Outcome: "DONE", ReportedAt: t0.Add(6 * time.Minute)},
+					{Seq: 0, Kind: "assignment", Slot: "test-writer", Role: "test-writer"},
 				},
 			},
 			{
-				Step: "tests", Round: 2, Entered: t0.Add(10 * time.Minute),
+				Step: "work", Round: 1, Entered: t0.Add(5 * time.Minute),
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "test-writer", Role: "test-writer"},
+					{Seq: 0, Kind: "assignment", Slot: "developer", Role: "developer"},
+					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer"},
 				},
 			},
 		},
@@ -351,11 +345,11 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 		spawned("orch", 5, "leg"),
 	)
 	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h1.jsonl"),
-		prompt("orch", 2, "Follow the brief at "+briefHelper1),
+		prompt("orch", 2, "Follow the brief at "+briefHelperA),
 		answer("orch", 2.5, "h1a", "claude-opus-5-5", 200, 10),
 	)
 	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h2.jsonl"),
-		prompt("orch", 3, "Follow the brief at "+briefHelper2),
+		prompt("orch", 3, "Follow the brief at "+briefHelperB),
 		answer("orch", 3.5, "h2a", "claude-opus-5-5", 250, 15),
 	)
 	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h3.jsonl"),

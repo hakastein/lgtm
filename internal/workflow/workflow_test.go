@@ -59,8 +59,12 @@ import (
 func main() {
 	out := flag.String("out", "", "")
 	errOut := flag.String("err", "", "")
+	envKey := flag.String("env", "", "")
 	code := flag.Int("exit", 0, "")
 	flag.Parse()
+	if *envKey != "" {
+		fmt.Fprint(os.Stdout, os.Getenv(*envKey))
+	}
 	if *out != "" {
 		fmt.Fprint(os.Stdout, *out)
 	}
@@ -332,19 +336,6 @@ exports.workflow = () => {
   sm.addTransition("a", "done", (res) => res.of("nobody").all("DONE"));
   return sm;
 };`,
-		"unsatisfiable predicate": `
-const { StateMachine, State, Role } = require("lgtm");
-const r = new Role("r");
-exports.description = "x";
-exports.workflow = () => {
-  const sm = new StateMachine("wf");
-  sm.addState("a", new State(r.task().addOutcome("A", "a").addOutcome("B", "b")));
-  sm.addExit("done");
-  sm.setStartState("a");
-  sm.addTransition("a", "done", (res) => res.all("A") && res.all("B"));
-  sm.addTransition("a", "done", (res) => res.any("A") || res.any("B"));
-  return sm;
-};`,
 		"results.none alone does not cover the negated outcome": `
 const { StateMachine, State, Role } = require("lgtm");
 const r = new Role("r");
@@ -379,6 +370,41 @@ exports.workflow = () => {
   sm.addExit(REROUTED);
   sm.setStartState("a");
   sm.addTransition("a", REROUTED, "DONE");
+  return sm;
+};`,
+		"count >= 3 predicate targeting rerouted when REROUTED is not declared": `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit(REROUTED);
+  sm.setStartState("a");
+  sm.addTransition("a", REROUTED, (res) => res.count("PASS") >= 3);
+  sm.addTransition("a", "done", (res) => res.any("PASS") || res.any("FAIL"));
+  return sm;
+};`,
+		"count >= 3 predicate targeting nested rerouted exit when REROUTED is not declared": `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sub = new StateMachine("sub");
+  sub.addState("a", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sub.addExit("ok");
+  sub.addExit(REROUTED);
+  sub.setStartState("a");
+  sub.addTransition("a", REROUTED, (res) => res.count("PASS") >= 3);
+  sub.addTransition("a", "ok", (res) => res.any("PASS") || res.any("FAIL"));
+  const sm = new StateMachine("wf");
+  sm.addState("sub", sub);
+  sm.addExit("done");
+  sm.addExit(REROUTED);
+  sm.setStartState("sub");
+  sm.addTransition("sub", "done", "ok");
+  sm.addTransition("sub", REROUTED, REROUTED);
   return sm;
 };`,
 		"static rerouted transition to non-rerouted exit": `
@@ -686,6 +712,39 @@ exports.workflow = () => {
 		assert.Equal(t, "check", snap.Graph.StartState)
 	})
 
+	t.Run("two-slot mixed split predicate builds and evaluates", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+const test = new Role("test");
+exports.description = "two-slot mixed split";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", new State(
+    rev.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad"),
+    test.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")
+  ));
+  sm.addExit("escalate");
+  sm.addExit("done");
+  sm.setStartState("check");
+  sm.addTransition("check", "escalate", (r) => ["rev", "test"].every((s) => r.of(s).any("PASS") && r.of(s).any("FAIL")));
+  sm.addTransition("check", "done", (r) => r.any("PASS") || r.any("FAIL"));
+  return sm;
+};
+`)
+		assert.Equal(t, "check", snap.Graph.StartState)
+		ev, err := snap.Evaluate(context.Background(), "check", workflow.TaskContext{
+			ID: "T-1", Workflow: "wf", Step: "check", Round: 1,
+		}, []workflow.LaunchOutcome{
+			{Slot: "rev", Role: "rev", Model: "m1", Outcome: "PASS"},
+			{Slot: "rev", Role: "rev", Model: "m2", Outcome: "FAIL"},
+			{Slot: "test", Role: "test", Model: "m1", Outcome: "PASS"},
+			{Slot: "test", Role: "test", Model: "m2", Outcome: "FAIL"},
+		}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "escalate", ev.Next)
+	})
+
 	t.Run("predicate calling outcomes.find after short-circuit guard", func(t *testing.T) {
 		snap := mustBuild(t, `
 const { StateMachine, State, Role } = require("lgtm");
@@ -932,8 +991,8 @@ exports.workflow = () => {
 		assert.Contains(t, negTrans[0].Label, "!")
 		assert.NotContains(t, negTrans[1].Label, "!")
 		negDiagram := negSnap.Graph.Mermaid("", nil)
-		assert.Contains(t, negDiagram, negTrans[0].Label)
-		assert.Contains(t, negDiagram, negTrans[1].Label)
+		assert.Contains(t, negDiagram, `|"!any(FAIL)"|`)
+		assert.Contains(t, negDiagram, `|"any(FAIL)"|`)
 
 		cmpSnap := mustBuild(t, `
 const { StateMachine, State, Role } = require("lgtm");
@@ -958,8 +1017,32 @@ exports.workflow = () => {
 		assert.Contains(t, cmpTrans[0].Label, ">=")
 		assert.Contains(t, cmpTrans[1].Label, "<")
 		cmpDiagram := cmpSnap.Graph.Mermaid("", nil)
-		assert.Contains(t, cmpDiagram, cmpTrans[0].Label)
-		assert.Contains(t, cmpDiagram, cmpTrans[1].Label)
+		assert.Contains(t, cmpDiagram, `|"count(PASS) >= 2"|`)
+		assert.Contains(t, cmpDiagram, `|"count(PASS) < 2"|`)
+
+		factorySnap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+const voted = (o) => (r) => r.any(o);
+exports.description = "factory closure labels";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(rev.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("review");
+  sm.addTransition("review", "done", voted("PASS"));
+  sm.addTransition("review", "failed", voted("FAIL"));
+  return sm;
+};
+`)
+		factoryTrans := factorySnap.Graph.Transitions["review"]
+		require.Len(t, factoryTrans, 2)
+		assert.Equal(t, "any(PASS)", factoryTrans[0].Label)
+		assert.Equal(t, "any(FAIL)", factoryTrans[1].Label)
+		factoryDiagram := factorySnap.Graph.Mermaid("", nil)
+		assert.Contains(t, factoryDiagram, `|"any(PASS)"|`)
+		assert.Contains(t, factoryDiagram, `|"any(FAIL)"|`)
 	})
 }
 
@@ -1288,6 +1371,20 @@ exports.workflow = () => {
     return "OK";
   }).addOutcome("OK", "never"));
 
+  sm.addState("env_step", State.code(async (task, sh) => {
+    const out = await sh.must(HELPER, ["-env", "LGTM_TEST_INJECTED_ENV"], { env: { LGTM_TEST_INJECTED_ENV: "injected" } });
+    task.set("injected", out.stdout);
+    return "OK";
+  }).addOutcome("OK", "checked"));
+
+  sm.addState("swallow_denied", State.code(async (task, sh) => {
+    try {
+      await sh(HELPER, ["-out", "should not run\n"]);
+    } catch (_e) {
+    }
+    return "OK";
+  }).addOutcome("OK", "swallowed"));
+
   sm.addExit("done");
   sm.addExit(REROUTED);
   sm.setStartState("echo_step");
@@ -1295,7 +1392,9 @@ exports.workflow = () => {
   sm.addTransition("echo_step", "fail_step", "TO_FAIL");
   sm.addTransition("git_step", "reroute_step", "OK");
   sm.addTransition("reroute_step", REROUTED, REROUTED);
-  sm.addTransition("fail_step", "done", "OK");
+  sm.addTransition("fail_step", "env_step", "OK");
+  sm.addTransition("env_step", "swallow_denied", "OK");
+  sm.addTransition("swallow_denied", "done", "OK");
   return sm;
 };
 `)
@@ -1336,6 +1435,70 @@ exports.workflow = () => {
 		require.NoError(t, err)
 		assert.Equal(t, "rerouted", res.Outcome)
 		assert.Equal(t, "other-wf", res.Reroute)
+	})
+
+	t.Run("ShOptions.env is ignored or unsupported and never injected into child process", func(t *testing.T) {
+		t.Setenv("LGTM_TEST_INJECTED_ENV", "")
+		res, err := snap.RunCode(ctx, "env_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir(), Data: map[string]string{}}, []string{helper})
+		if err != nil {
+			assert.Contains(t, strings.ToLower(err.Error()), "env", "unexpected error: %v", err)
+			return
+		}
+		assert.Empty(t, res.Data["injected"], "workflow-supplied ShOptions.env must not reach child process")
+	})
+
+	t.Run("catching allowed-programs denial in JS still fails RunCode", func(t *testing.T) {
+		res, err := snap.RunCode(ctx, "swallow_denied", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{"git"})
+		require.Error(t, err, "caught allowed-programs refusal must still fail RunCode")
+		assert.Contains(t, err.Error(), "allowed-programs")
+		assert.Empty(t, res.Commands)
+	})
+
+	t.Run("git.checkWorktree refuses wrong branch, other repo, and subdirectory", func(t *testing.T) {
+		main, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		runGit(t, main, "init", "-q", "-b", "main")
+		runGit(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+		wt := filepath.Join(main, ".wt", "T-1")
+		runGit(t, main, "worktree", "add", "-q", "-b", "feat-1", wt)
+
+		checkSnap := mustBuild(t, `
+const { StateMachine, State, git } = require("lgtm");
+exports.description = "checkWorktree negative cases";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", State.code(async (task, sh) => {
+    await git.checkWorktree(sh, task.worktree, task.repo, task.get("want_branch"));
+    return "OK";
+  }).addOutcome("OK", "ok"));
+  sm.addExit("done");
+  sm.setStartState("check");
+  sm.addTransition("check", "done", "OK");
+  return sm;
+};
+`)
+		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
+			ID: "T-1", Repo: main, Worktree: wt, Data: map[string]string{"want_branch": "other-branch"},
+		}, []string{"git"})
+		require.Error(t, err, "wrong branch must be refused")
+		assert.Contains(t, err.Error(), "feat-1")
+		assert.Contains(t, err.Error(), "other-branch")
+
+		otherRepo, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		runGit(t, otherRepo, "init", "-q", "-b", "feat-1")
+		runGit(t, otherRepo, "commit", "-q", "--allow-empty", "-m", "other")
+		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
+			ID: "T-1", Repo: main, Worktree: otherRepo, Data: map[string]string{"want_branch": "feat-1"},
+		}, []string{"git"})
+		require.Error(t, err, "different repository must be refused")
+
+		subDir := filepath.Join(wt, "nested")
+		require.NoError(t, os.MkdirAll(subDir, 0o755))
+		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
+			ID: "T-1", Repo: main, Worktree: subDir, Data: map[string]string{"want_branch": "feat-1"},
+		}, []string{"git"})
+		require.Error(t, err, "subdirectory of worktree must be refused")
 	})
 
 	t.Run("git SDK helpers work with symlinked worktree, exported GIT_DIR, and verifyCommit drift", func(t *testing.T) {
@@ -1390,44 +1553,6 @@ exports.workflow = () => {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), wantHead)
 		assert.Contains(t, err.Error(), newHead)
-
-		checkSnap := mustBuild(t, `
-const { StateMachine, State, git } = require("lgtm");
-exports.description = "checkWorktree negative cases";
-exports.workflow = () => {
-  const sm = new StateMachine("wf");
-  sm.addState("check", State.code(async (task, sh) => {
-    await git.checkWorktree(sh, task.worktree, task.repo, task.get("want_branch"));
-    return "OK";
-  }).addOutcome("OK", "ok"));
-  sm.addExit("done");
-  sm.setStartState("check");
-  sm.addTransition("check", "done", "OK");
-  return sm;
-};
-`)
-		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
-			ID: "T-1", Repo: main, Worktree: wt, Data: map[string]string{"want_branch": "other-branch"},
-		}, []string{"git"})
-		require.Error(t, err, "wrong branch must be refused")
-		assert.Contains(t, err.Error(), "feat-1")
-		assert.Contains(t, err.Error(), "other-branch")
-
-		otherRepo, err := filepath.EvalSymlinks(t.TempDir())
-		require.NoError(t, err)
-		runGit(t, otherRepo, "init", "-q", "-b", "feat-1")
-		runGit(t, otherRepo, "commit", "-q", "--allow-empty", "-m", "other")
-		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
-			ID: "T-1", Repo: main, Worktree: otherRepo, Data: map[string]string{"want_branch": "feat-1"},
-		}, []string{"git"})
-		require.Error(t, err, "different repository must be refused")
-
-		subDir := filepath.Join(wt, "nested")
-		require.NoError(t, os.MkdirAll(subDir, 0o755))
-		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
-			ID: "T-1", Repo: main, Worktree: subDir, Data: map[string]string{"want_branch": "feat-1"},
-		}, []string{"git"})
-		require.Error(t, err, "subdirectory of worktree must be refused")
 	})
 }
 

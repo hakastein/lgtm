@@ -106,18 +106,23 @@ pipeline:
       states:
         qa:
           meta: {roles: [qa]}
+          on: {PASS: verified, FAIL: qa-triage}
+        qa-triage:
+          meta: {roles: [architect], persistent: task, file: qa-triage.md}
           on:
             PASS: verified
-            FAIL:
+            NEEDS_FIX:
               - {target: failed, guard: {type: limit, params: {max: 3}}}
               - qa-gate
+            NEEDS_DECISION: qa-gate
         qa-gate:
           meta: {by: owner}
-          on: {PASS: verified, NEEDS_FIX: failed, ABANDONED: abandoned}
+          on: {PASS: verified, NEEDS_FIX: failed, REDESIGN: redesign, ABANDONED: abandoned}
         verified: {type: final}
         failed: {type: final}
+        redesign: {type: final}
         abandoned: {type: final}
-      on: {verified: release, failed: build, abandoned: abandoned}
+      on: {verified: release, failed: build, redesign: plan, abandoned: abandoned}
     release:
       initial: ci
       meta: {branch: true}

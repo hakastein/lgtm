@@ -51,7 +51,7 @@ Every step `lgtm` prints has one performer:
 - Pass `answers` as `lgtm task show` prints them into every brief; a role reads the answers its role file names.
 - Findings that contradict an earlier approved artifact escalate through the workflow's escalation event or to the owner rather than being patched around.
 - Handle `CANNOT`: supply missing context and relaunch; if it matches an escalation event of the current step, advance with that event; otherwise bring a **Decision** to the owner.
-- Have a subagent record non-blocking findings set aside (such as minor findings remaining when a loop limit runs out, or findings outside the current fix) in `interview.md` for the end-of-run report.
+- Have a subagent record non-blocking findings set aside (such as minor findings remaining when a loop limit runs out, or findings outside the current fix) and findings a role dropped, with their reason, in `interview.md`; name them in the task's next owner gate and in the end-of-run report.
 
 ### Subscription limits
 
@@ -117,7 +117,7 @@ Every gate message carries everything the owner needs to decide from that messag
 - **Acceptance** — for the interview's **Acceptance** tasks: take the newest QA answer from `answers` and its folder beside it, plus a way for the owner to inspect the result directly.
 - **Owner action** — for an **Owner-only** action: what to do, where, and what it unblocks.
 
-Batch gates that are ready into one message. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).
+Batch gates that are ready into one message. Once the owner decides at a gate, have a subagent record the decision (task, step, round, outcome, and each finding or scenario decided) in `interview.md` before launching the task's next role. While a gate waits on the owner, advance other tasks in the queue (when `worktree` is the same path for every task, only up to the first step that requires a branch).
 
 ## End of run
 

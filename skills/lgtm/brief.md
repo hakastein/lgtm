@@ -5,7 +5,7 @@ Assignment: <the role's `assignment`, and what this launch is for>
 Task: <the ID in the tracker, or the task-file path> — read it yourself, with all its comments
 Answers: <answers as task show prints them> — read those your role file names; the newest answer of design is the design in force
 Continues: <the launch's `continues`> — you did that launch. What you read and did there stands; read what is new: this brief, the answers and the commits since. Omit it for a new agent
-Material: <run-wide records or logs, when relevant — omit if none>
+Material: <run-wide records or logs, when relevant — include `interview.md` when the owner has decided something on this task at a gate; omit if none>
 Commits: <base>..<head> — for roles judging a branch diff; omit otherwise
 Run directory: <path>
 Worktree: <the task's `worktree` as `lgtm` prints it, when on a branch>

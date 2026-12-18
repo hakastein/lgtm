@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,14 +75,17 @@ exports.workflow = () => {
 		},
 		Graph: workflow.Graph{
 			StartState:  "write",
-			Order:       []string{"write", "gate", "done"},
+			Order:       []string{"build", "write", "review", "build/passed", "gate", "done"},
 			HasWorktree: true,
 			Checks: []workflow.CheckSpec{
 				{Name: "git", Program: "git", Args: []string{"--version"}},
 			},
 			States: map[string]workflow.StateSpec{
+				"build": {
+					Name: "build", Kind: workflow.KindMachine, Initial: "write",
+				},
 				"write": {
-					Name: "write", Kind: workflow.KindAgent,
+					Name: "write", Parent: "build", Kind: workflow.KindAgent,
 					Assignments: []workflow.AssignmentSpec{
 						{
 							Slot: "dev", Role: "developer",
@@ -89,6 +93,16 @@ exports.workflow = () => {
 						},
 					},
 				},
+				"review": {
+					Name: "review", Parent: "build", Kind: workflow.KindAgent,
+					Assignments: []workflow.AssignmentSpec{
+						{
+							Slot: "rev", Role: "reviewer",
+							Outcomes: []workflow.OutcomeSpec{{Name: "PASS", Meaning: "ok"}, {Name: "FAIL", Meaning: "fix"}},
+						},
+					},
+				},
+				"build/passed": {Name: "build/passed", Parent: "build", Kind: workflow.KindExit},
 				"gate": {
 					Name: "gate", Kind: workflow.KindOwner,
 					Outcomes: []workflow.OutcomeSpec{{Name: "PASS", Meaning: "ship"}, {Name: "FIX", Meaning: "rework"}},
@@ -96,10 +110,15 @@ exports.workflow = () => {
 				"done": {Name: "done", Kind: workflow.KindExit},
 			},
 			Transitions: map[string][]workflow.TransitionSpec{
-				"write": {{From: "write", Idx: 0, To: "gate", Outcome: "DONE"}},
+				"write": {{From: "write", Idx: 0, To: "review", Outcome: "DONE"}},
+				"review": {
+					{From: "review", Idx: 0, To: "write", Label: "any(FAIL)", LimitMax: 2, HasPredicate: true},
+					{From: "review", Idx: 1, To: "build/passed", Outcome: "PASS", HasPredicate: false},
+				},
+				"build": {{From: "build", Idx: 0, To: "gate", Outcome: "passed"}},
 				"gate": {
 					{From: "gate", Idx: 0, To: "done", Outcome: "PASS"},
-					{From: "gate", Idx: 1, To: "write", Outcome: "FIX"},
+					{From: "gate", Idx: 1, To: "build", Outcome: "FIX"},
 				},
 			},
 		},
@@ -264,15 +283,73 @@ func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *
 	require.NoError(t, err)
 	assert.Equal(t, snap.Modules, gotSnap.Modules)
 	assert.Equal(t, "write", gotSnap.Graph.StartState)
+	assert.Equal(t, snap.Graph.Order, gotSnap.Graph.Order)
 	assert.True(t, gotSnap.Graph.HasWorktree, "TaskSnapshot must preserve HasWorktree")
 	wt, err := gotSnap.Worktree(context.Background(), "/repo", workflow.TaskContext{ID: "T-1"})
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("/repo", ".wt", "T-1"), wt)
 	assert.Equal(t, snap.Graph.Checks, gotSnap.Graph.Checks, "TaskSnapshot must preserve Checks")
+	assert.Equal(t, workflow.KindMachine, gotSnap.Graph.States["build"].Kind)
+	assert.Equal(t, "write", gotSnap.Graph.States["build"].Initial)
+	assert.Equal(t, "build", gotSnap.Graph.States["write"].Parent)
+	assert.Equal(t, "build", gotSnap.Graph.States["review"].Parent)
+	assert.Equal(t, "build", gotSnap.Graph.States["build/passed"].Parent)
+	assert.True(t, gotSnap.Graph.InMachine("write", "build"))
 	assert.Equal(t, workflow.KindOwner, gotSnap.Graph.States["gate"].Kind)
 	require.Len(t, gotSnap.Graph.States["write"].Assignments, 1)
 	assert.Equal(t, "DONE", gotSnap.Graph.States["write"].Assignments[0].Outcomes[0].Name)
 	assert.Len(t, gotSnap.Graph.States["gate"].Outcomes, 2)
+	assert.Equal(t, snap.Graph.Transitions, gotSnap.Graph.Transitions,
+		"TaskSnapshot must preserve task_transitions order, targets, outcomes, labels, predicates, and limits")
+}
+
+func TestRelaunchUpsertKeepsSupersededAttempt1AlongsideAttempt2InHistory(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	createTask(t, db, run, "T-1", nil)
+
+	require.NoError(t, db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
+		visitSeq, v, err := tx.CurrentVisit("T-1")
+		if err != nil {
+			return err
+		}
+		require.NotNil(t, v)
+		return tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
+			Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus",
+			BriefPath: "/b/1-dev.md", AnswerPath: "/a/1-dev.md", Outcome: "DONE", ReportedAt: now,
+		})
+	}))
+
+	require.NoError(t, db.Change(run, callAt("task relaunch", "T-1"), func(tx *store.Tx) error {
+		visitSeq, v, err := tx.CurrentVisit("T-1")
+		if err != nil {
+			return err
+		}
+		require.Len(t, v.Reports, 1)
+		sup := v.Reports[0]
+		sup.Superseded = true
+		if err := tx.UpsertLaunchReport("T-1", visitSeq, sup); err != nil {
+			return err
+		}
+		return tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
+			Seq: 2, Slot: "dev", Attempt: 2, Role: "developer", Model: "opus",
+			BriefPath: "/b/1.2-dev.md", AnswerPath: "/a/1.2-dev.md", Outcome: "",
+		})
+	}))
+
+	reloaded, err := db.State(run)
+	require.NoError(t, err)
+	reports := reloaded.Tasks["T-1"].Visits[0].Reports
+	require.Len(t, reports, 2)
+	assert.Equal(t, 1, reports[0].Attempt)
+	assert.True(t, reports[0].Superseded)
+	assert.Equal(t, "DONE", reports[0].Outcome)
+	assert.Equal(t, "/a/1-dev.md", reports[0].AnswerPath)
+	assert.Equal(t, 2, reports[1].Attempt)
+	assert.False(t, reports[1].Superseded)
+	assert.Empty(t, reports[1].Outcome)
+	assert.Equal(t, "/a/1.2-dev.md", reports[1].AnswerPath)
 }
 
 func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.T) {
@@ -281,40 +358,89 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	createTask(t, db, run, "T-1", nil)
 
-	start := make(chan struct{})
+	g1InTx := make(chan struct{})
+	releaseG1 := make(chan struct{})
+	g2Starting := make(chan struct{})
+	g2InTx := make(chan struct{})
+	var g1Done atomic.Bool
+	var g2SawCount int
+	var g2AllocatedSeq int
+	var g2EnteredBeforeG1Commit atomic.Bool
+
 	var wg sync.WaitGroup
-	errs := make(chan error, 2)
-	for _, model := range []string{"opus", "neon"} {
-		wg.Add(1)
-		go func(m string) {
-			defer wg.Done()
-			<-start
-			errs <- db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
-				st, err := db.State(run)
-				if err != nil {
-					return err
+	errs := make([]error, 2)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs[0] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
+			visitSeq, v, err := tx.CurrentVisit("T-1")
+			if err != nil {
+				return err
+			}
+			close(g1InTx)
+			<-releaseG1
+			maxSeq := 0
+			for _, r := range v.Reports {
+				if r.Slot == "dev" && r.Seq > maxSeq {
+					maxSeq = r.Seq
 				}
-				tk := st.Tasks["T-1"]
-				maxSeq := 0
-				for _, r := range tk.Visits[0].Reports {
-					if r.Slot == "dev" && r.Seq > maxSeq {
-						maxSeq = r.Seq
-					}
+			}
+			if err := tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
+				Seq: maxSeq + 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus",
+				BriefPath: "/b/1-dev-opus.md", AnswerPath: "/a/1-dev-opus.md", Outcome: "DONE", ReportedAt: now,
+			}); err != nil {
+				return err
+			}
+			g1Done.Store(true)
+			return nil
+		})
+	}()
+
+	<-g1InTx
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		close(g2Starting)
+		errs[1] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
+			if !g1Done.Load() {
+				g2EnteredBeforeG1Commit.Store(true)
+			}
+			close(g2InTx)
+			visitSeq, v, err := tx.CurrentVisit("T-1")
+			if err != nil {
+				return err
+			}
+			g2SawCount = len(v.Reports)
+			maxSeq := 0
+			for _, r := range v.Reports {
+				if r.Slot == "dev" && r.Seq > maxSeq {
+					maxSeq = r.Seq
 				}
-				tk.Visits[0].Reports = append(tk.Visits[0].Reports, pipeline.LaunchReport{
-					Seq: maxSeq + 1, Slot: "dev", Attempt: 1, Role: "developer", Model: m,
-					BriefPath: "/b/1-dev-" + m + ".md", AnswerPath: "/a/1-dev-" + m + ".md", Outcome: "DONE", ReportedAt: now,
-				})
-				return tx.SaveTask("T-1", tk)
+			}
+			g2AllocatedSeq = maxSeq + 1
+			return tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
+				Seq: g2AllocatedSeq, Slot: "dev", Attempt: 1, Role: "developer", Model: "neon",
+				BriefPath: "/b/1-dev-neon.md", AnswerPath: "/a/1-dev-neon.md", Outcome: "DONE", ReportedAt: now,
 			})
-		}(model)
+		})
+	}()
+
+	<-g2Starting
+	select {
+	case <-g2InTx:
+		t.Fatal("second db.Change entered callback while first transaction still held write lock")
+	case <-time.After(30 * time.Millisecond):
 	}
-	close(start)
+	close(releaseG1)
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		require.NoError(t, err)
-	}
+
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	assert.False(t, g2EnteredBeforeG1Commit.Load(), "second transaction must serialize after first commits")
+	assert.Equal(t, 1, g2SawCount, "second CurrentVisit inside db.Change must see first transaction's committed report")
+	assert.Equal(t, 2, g2AllocatedSeq)
 
 	reloaded, err := db.State(run)
 	require.NoError(t, err)

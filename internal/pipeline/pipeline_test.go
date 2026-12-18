@@ -140,6 +140,20 @@ func TestMatchLaunchReportsHandlesSingleMultiModelLiveSwitchesAndSuperseding(t *
 		assert.Equal(t, 1, shrunk[0].Report.Seq, "surviving model opus is preferred over dropped neon")
 	})
 
+	t.Run("shrinking 2-to-1 prefers reported surviving model over open dropped model", func(t *testing.T) {
+		reports := []pipeline.LaunchReport{
+			{Seq: 1, Slot: "dev", Attempt: 2, Role: "developer", Model: "B", Outcome: ""},
+			{Seq: 2, Slot: "dev", Attempt: 1, Role: "developer", Model: "A", Outcome: "PASS"},
+		}
+
+		shrunk := pipeline.MatchLaunchReports(reports, "dev", []string{"A"})
+		require.Len(t, shrunk, 1)
+		assert.Equal(t, "A", shrunk[0].Model)
+		require.NotNil(t, shrunk[0].Report)
+		assert.Equal(t, 2, shrunk[0].Report.Seq, "surviving model A's PASS must win over dropped model B's open row")
+		assert.Equal(t, "PASS", shrunk[0].Report.Outcome)
+	})
+
 	t.Run("command role with no live models returns one empty-model slot", func(t *testing.T) {
 		reports := []pipeline.LaunchReport{
 			{Seq: 1, Slot: "ci", Attempt: 1, Role: "ci", Model: "", Outcome: "PASS"},
@@ -260,7 +274,6 @@ func TestTaskLastBriefMatchesExactAndWildcardModelsIgnoresUnkeptAndStopsAtGroupB
 	assert.Empty(t, task.LastBrief("developer", "sonnet", true, g), "live model switch starts fresh")
 	assert.Equal(t, "/b/1-dev-neon.md", task.LastBrief("developer", "", true, g), "wildcard empty model returns newest kept brief across models")
 
-	// A group-exit edge on visit 0 blocks inGroup continuation while allowing non-inGroup continuation.
 	task.Visits[0].Edges = []pipeline.VisitEdge{
 		{From: "work", TransitionIdx: 1, To: "g/reset"},
 		{From: "g", TransitionIdx: 0, To: "g"},

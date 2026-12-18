@@ -95,14 +95,21 @@ exports.workflow = () => {
 };
 `)
 
-	// With a supplied outcome, Walk catches the dry-run error, keeps logged sh calls, and follows the outcome.
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "OK"))
+	// With a named step=OUTCOME override, Walk catches the dry-run error, keeps logged sh calls, and follows the outcome.
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "check_wt=OK"))
 	require.NoError(t, err)
 	assert.Equal(t, "done", res.Exit)
 	require.Len(t, res.Steps, 1)
 	assert.NotEmpty(t, res.Steps[0].Commands)
 	assert.Equal(t, "git", res.Steps[0].Commands[0].Program)
 	assert.NotEmpty(t, res.Steps[0].DryRunError)
+
+	// A bare positional outcome (meant for a later step) must not satisfy a throwing code step.
+	resBare, err := workflow.Walk(context.Background(), snap, walkInputs(t, "OK"))
+	require.Error(t, err)
+	require.NotNil(t, resBare)
+	require.Len(t, resBare.Steps, 1)
+	assert.NotEmpty(t, resBare.Steps[0].Commands)
 
 	// Without a supplied outcome, Walk returns the error alongside the logged sh calls.
 	resErr, err := workflow.Walk(context.Background(), snap, nil)
@@ -192,9 +199,8 @@ exports.workflow = () => {
 	require.Len(t, res.Steps, 3)
 
 	require.Len(t, res.Steps[0].Commands, 1)
-	wtArg := filepath.ToSlash(res.Steps[0].Commands[0].Args[0])
-	assert.True(t, wtArg == ".wt/WALK" || filepath.Base(filepath.Dir(wtArg)) == ".wt",
-		"walk must resolve worktree template instead of '.', got %q", wtArg)
+	assert.Equal(t, filepath.Join(".wt", "WALK"), res.Steps[0].Commands[0].Args[0],
+		"walk must resolve worktree template against repo '.' with task ID WALK")
 	assert.Equal(t, "work", res.Steps[0].Next, "task.set inside State.code must be visible to its own transition guard")
 
 	require.Len(t, res.Steps[1].Briefs, 1)
@@ -286,4 +292,105 @@ exports.workflow = () => {
 	assert.Contains(t, string(ownerYAML), "ship it")
 	assert.Contains(t, string(ownerYAML), "REJECT")
 	assert.Contains(t, string(ownerYAML), "rework")
+}
+
+func TestWalkCurrentStepAnswersVisibleToTransitionGuard(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const dev = new Role("dev");
+exports.description = "current-step answers visible to guard";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("work", new State(dev.task("do it").addOutcome("DONE", "done")));
+  sm.addExit("with_answer");
+  sm.addExit("fallback");
+  sm.setStartState("work");
+  sm.addTransition("work", "with_answer", "DONE", (task) => task.answers("work").length > 0);
+  sm.addTransition("work", "fallback", "DONE");
+  return sm;
+};
+`)
+
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "DONE"))
+	require.NoError(t, err)
+	assert.Equal(t, "with_answer", res.Exit, "walk must expose current step's synthetic answers to its transition guard")
+	require.Len(t, res.Steps, 1)
+	assert.Equal(t, "with_answer", res.Steps[0].Next)
+}
+
+func TestWalkLastBriefInGroupReturnsEmptyAfterUnkeptStepExitsGroup(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role, limit } = require("lgtm");
+const dev = new Role("dev");
+const rev = new Role("rev");
+exports.description = "lastBrief inGroup across unkept group exit";
+exports.workflow = () => {
+  const g = new StateMachine("g");
+  g.addState("a", new State(
+    dev.task((b, task) => {
+      const prev = task.lastBrief(dev, { inGroup: true });
+      b.continue(prev);
+      b.say("prev=" + String(prev));
+    }).addOutcome("TO_B", "review").addOutcome("DONE", "ok")
+  ));
+  g.addState("b", new State(
+    rev.task("unkept check").addOutcome("RESET", "exit group").addOutcome("DONE", "ok")
+  ));
+  g.addExit("ok");
+  g.addExit("reset");
+  g.setStartState("a");
+  g.addTransition("a", "b", "TO_B");
+  g.addTransition("a", "ok", "DONE");
+  g.addTransition("b", "reset", "RESET");
+  g.addTransition("b", "ok", "DONE");
+
+  const sm = new StateMachine("wf");
+  sm.addState("g", g);
+  sm.addExit("done");
+  sm.setStartState("g");
+  sm.addTransition("g", "g", "reset", limit(1));
+  sm.addTransition("g", "done", "reset");
+  sm.addTransition("g", "done", "ok");
+  return sm;
+};
+`)
+
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "TO_B", "RESET", "DONE"))
+	require.NoError(t, err)
+	assert.Equal(t, "done", res.Exit)
+	require.Len(t, res.Steps, 3)
+	require.Len(t, res.Steps[2].Briefs, 1)
+	require.NotEmpty(t, res.Steps[2].Briefs[0].Items)
+	assert.Equal(t, "prev=", res.Steps[2].Briefs[0].Items[0].Value,
+		"re-entering group after an unkept step exited it must reset lastBrief(..., { inGroup: true }) to empty")
+}
+
+func TestWalkSupportsRepeatedOutcomesForMultiModelConsensusPredicate(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("reviewer");
+exports.description = "walk multi-model consensus";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(rev.task("review").addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("approved");
+  sm.addExit("rejected");
+  sm.setStartState("review");
+  sm.addTransition("review", "approved", (r) => r.count("PASS") >= 2);
+  sm.addTransition("review", "rejected", (r) => r.any("FAIL") || r.count("PASS") < 2);
+  return sm;
+};
+`)
+
+	pos, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
+	require.NoError(t, err)
+	assert.Equal(t, "approved", pos.Exit, "positional PASS,PASS on a 1-assignment step must satisfy count(PASS) >= 2")
+
+	bySlot, err := workflow.Walk(context.Background(), snap, walkInputs(t, "reviewer=PASS,reviewer=PASS"))
+	require.NoError(t, err)
+	assert.Equal(t, "approved", bySlot.Exit, "repeated slot=PASS,slot=PASS must satisfy count(PASS) >= 2")
+
+	single, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS"))
+	require.NoError(t, err)
+	assert.Equal(t, "rejected", single.Exit)
 }

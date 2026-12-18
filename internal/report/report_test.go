@@ -246,3 +246,170 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 	assert.NotContains(t, byRole, "task-check")
 	assert.NotContains(t, byRole, "helper-writer")
 }
+
+func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndParsesLegacyBrief(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
+	main, err := repo.Main(dir)
+	require.NoError(t, err)
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("APPDATA", config)
+	t.Setenv("HOME", config)
+	priceList := filepath.Join(t.TempDir(), "prices.json")
+	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
+		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(main, "lgtm.yaml"), []byte(
+		"prices: "+strconv.Quote(priceList)+"\nmodels:\n  default: [m]\n"), 0o644))
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	run, err := db.StartRun(main, store.Call{Time: t0, Command: "run start", Driver: "claude", Session: "orch", Actor: store.ActorOrchestrator})
+	require.NoError(t, err)
+
+	snap := &workflow.Snapshot{
+		Name:       "feature",
+		EntryFile:  "lgtm/workflows/feature.js",
+		SDKVersion: workflow.SDKVersion,
+		Digest:     "d2",
+		Modules:    map[string]string{"feature.js": "exports.description='f';"},
+		Graph: workflow.Graph{
+			StartState: "work",
+			Order:      []string{"work", "tests", "done"},
+			States: map[string]workflow.StateSpec{
+				"work": {
+					Name: "work", Kind: workflow.KindAgent,
+					Assignments: []workflow.AssignmentSpec{
+						{Slot: "developer", Role: "developer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
+					},
+				},
+				"tests": {
+					Name: "tests", Kind: workflow.KindAgent,
+					Assignments: []workflow.AssignmentSpec{
+						{Slot: "test-writer", Role: "test-writer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
+					},
+				},
+				"done": {Name: "done", Kind: workflow.KindExit},
+			},
+			Transitions: map[string][]workflow.TransitionSpec{
+				"work":  {{From: "work", Idx: 0, To: "tests", Outcome: "DONE"}},
+				"tests": {{From: "tests", Idx: 0, To: "done", Outcome: "DONE"}},
+			},
+		},
+	}
+
+	parent := 0
+	briefDevA := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-developer-A.md")
+	briefDevB := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-developer-B.md")
+	briefHelper1 := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-writer-1.md")
+	briefHelper2 := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-writer-2.md")
+	briefHelperMulti := filepath.Join(main, ".lgtm", "tasks", "T-1", "briefs", "work", "1-writer-1-W.md")
+	briefLegacy := filepath.Join(main, ".lgtm", "briefs", "T-1-test-writer-opus high-2.md")
+
+	task := &pipeline.Task{
+		Workflow:       "feature",
+		WorkflowFile:   "lgtm/workflows/feature.js",
+		WorkflowDigest: "d2",
+		StartState:     "work",
+		Reason:         "helpers and legacy briefs",
+		SDKVersion:     workflow.SDKVersion,
+		Step:           "tests",
+		Round:          2,
+		Visits: []pipeline.Visit{
+			{
+				Step: "work", Round: 1, Entered: t0, Left: t0.Add(10 * time.Minute), Outcome: "DONE",
+				Briefs: []pipeline.VisitBrief{
+					{Seq: 0, Kind: "assignment", Slot: "developer", Role: "developer"},
+					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer"},
+				},
+				Reports: []pipeline.LaunchReport{
+					{Seq: 1, Slot: "developer", Attempt: 1, Role: "developer", Model: "A", BriefPath: briefDevA, AnswerPath: "/a/1-dev-A.md", Outcome: "DONE", ReportedAt: t0.Add(5 * time.Minute)},
+					{Seq: 2, Slot: "developer", Attempt: 1, Role: "developer", Model: "B", BriefPath: briefDevB, AnswerPath: "/a/1-dev-B.md", Outcome: "DONE", ReportedAt: t0.Add(6 * time.Minute)},
+				},
+			},
+			{
+				Step: "tests", Round: 2, Entered: t0.Add(10 * time.Minute),
+				Briefs: []pipeline.VisitBrief{
+					{Seq: 0, Kind: "assignment", Slot: "test-writer", Role: "test-writer"},
+				},
+			},
+		},
+	}
+	require.NoError(t, db.Change(run, store.Call{Time: t0, Command: "task create", Task: "T-1", Driver: "claude", Session: "orch", Actor: store.ActorOrchestrator}, func(tx *store.Tx) error {
+		return tx.CreateTask("T-1", task, snap, nil)
+	}))
+
+	projects := t.TempDir()
+	orchJournal := filepath.Join(projects, "orch.jsonl")
+	writeJournal(t, orchJournal,
+		prompt("orch", 0, "run the queue"),
+		answer("orch", 1, "o1", "claude-opus-5-5", 100, 10),
+		spawned("orch", 2, "h1"),
+		spawned("orch", 3, "h2"),
+		spawned("orch", 4, "h3"),
+		spawned("orch", 5, "leg"),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h1.jsonl"),
+		prompt("orch", 2, "Follow the brief at "+briefHelper1),
+		answer("orch", 2.5, "h1a", "claude-opus-5-5", 200, 10),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h2.jsonl"),
+		prompt("orch", 3, "Follow the brief at "+briefHelper2),
+		answer("orch", 3.5, "h2a", "claude-opus-5-5", 250, 15),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h3.jsonl"),
+		prompt("orch", 4, "Follow the brief at "+briefHelperMulti),
+		answer("orch", 4.5, "h3a", "claude-opus-5-5", 150, 5),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-leg.jsonl"),
+		prompt("orch", 5, "Follow the brief at "+briefLegacy),
+		answer("orch", 5.5, "lega", "claude-opus-5-5", 400, 20),
+	)
+
+	rec, err := usage.Hook(db.Cache, "claude", []byte(toJSON(line{
+		"hook_event_name": "UserPromptSubmit", "session_id": "orch", "transcript_path": orchJournal, "cwd": main,
+	})), t0)
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	require.NoError(t, usage.Ingest(db.Cache, true))
+
+	r, err := report.Build(db.Reader, main, t0.Add(time.Hour))
+	require.NoError(t, err)
+
+	byFile := map[string]report.Session{}
+	for _, s := range r.Sessions {
+		byFile[filepath.Base(s.Journal)] = s
+	}
+
+	for _, name := range []string{"agent-h1.jsonl", "agent-h2.jsonl"} {
+		s := byFile[name]
+		assert.Equal(t, report.Role, s.Kind, name)
+		assert.Equal(t, "T-1", s.Task, name)
+		assert.Equal(t, "writer", s.Role, name)
+		assert.Empty(t, s.Model, "%s must not invent parent model A/B or slot suffix as model", name)
+		assert.Equal(t, 1, s.Round, name)
+	}
+	assert.Equal(t, "writer", byFile["agent-h3.jsonl"].Role)
+	assert.Equal(t, "W", byFile["agent-h3.jsonl"].Model, "multi-model helper keeps only helper's real model, never A-W")
+
+	leg := byFile["agent-leg.jsonl"]
+	assert.Equal(t, report.Role, leg.Kind)
+	assert.Equal(t, "T-1", leg.Task)
+	assert.Equal(t, "test-writer", leg.Role)
+	assert.Equal(t, "opus high", leg.Model)
+	assert.Equal(t, 2, leg.Round)
+
+	byRole := map[string]report.Group{}
+	for _, g := range r.Roles {
+		byRole[g.Name] = g
+	}
+	require.Contains(t, byRole, "writer")
+	assert.Equal(t, 3, byRole["writer"].Requests)
+	assert.NotContains(t, byRole, "writer-1")
+	assert.NotContains(t, byRole, "writer-2")
+	require.Contains(t, byRole, "test-writer")
+	assert.Equal(t, 1, byRole["test-writer"].Requests)
+	assert.Equal(t, int64(400), byRole["test-writer"].Tokens.Input)
+	assert.Equal(t, int64(20), byRole["test-writer"].Tokens.Output)
+}

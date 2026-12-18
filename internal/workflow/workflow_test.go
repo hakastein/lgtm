@@ -357,6 +357,18 @@ exports.workflow = () => {
   sm.addTransition("a", "done", (res) => res.none("FOUND"));
   return sm;
 };`,
+		"results.any alone does not cover other declared outcomes via mixed multiplicity-2 pairs": `
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", (res) => res.any("PASS"));
+  return sm;
+};`,
 		"path to rerouted exit without rerouted outcome": `
 const { StateMachine, State, Role, REROUTED } = require("lgtm");
 const r = new Role("r");
@@ -631,6 +643,67 @@ exports.workflow = () => {
 `)
 		assert.Equal(t, "review", snap.Graph.StartState)
 	})
+
+	t.Run("multi-model consensus predicate count >= 3", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("reviewer");
+exports.description = "consensus-3";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("review");
+  sm.addTransition("review", "done", (res) => res.count("PASS") >= 3);
+  sm.addTransition("review", "failed", (res) => res.any("FAIL") || res.count("PASS") < 3);
+  return sm;
+};
+`)
+		assert.Equal(t, "review", snap.Graph.StartState)
+	})
+
+	t.Run("cross-slot mixed-pair predicate with split rev and all-FAIL test", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+const test = new Role("test");
+exports.description = "cross-slot mixed pair";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", new State(
+    rev.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad"),
+    test.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")
+  ));
+  sm.addExit("escalate");
+  sm.addExit("done");
+  sm.setStartState("check");
+  sm.addTransition("check", "escalate", (r) => r.of("rev").any("PASS") && r.of("rev").any("FAIL") && r.of("test").all("FAIL"));
+  sm.addTransition("check", "done", (r) => r.any("PASS") || r.any("FAIL"));
+  return sm;
+};
+`)
+		assert.Equal(t, "check", snap.Graph.StartState)
+	})
+
+	t.Run("predicate calling outcomes.find after short-circuit guard", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const dev = new Role("dev");
+exports.description = "find after any guard";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("work", new State(dev.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("work");
+  sm.addTransition("work", "failed", (r) => r.any("FAIL") && r.outcomes.find((o) => o.outcome === "FAIL").slot === "dev");
+  sm.addTransition("work", "done", (r) => r.all("PASS"));
+  return sm;
+};
+`)
+		assert.Equal(t, "work", snap.Graph.StartState)
+	})
 }
 
 func TestBuildAcceptsRuntimeTaskGuardWithoutExecutingItAtBuildTime(t *testing.T) {
@@ -833,6 +906,60 @@ exports.workflow = () => {
 		assert.Contains(t, diagram, "CLEAN")
 		assert.Contains(t, diagram, "FOUND")
 		assert.NotContains(t, diagram, `"cond"`)
+	})
+
+	t.Run("unlabeled negated and comparison predicates preserve operators and stay distinct", func(t *testing.T) {
+		negSnap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "negated labels";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(rev.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("review");
+  sm.addTransition("review", "done", (r) => !r.any("FAIL"));
+  sm.addTransition("review", "failed", (r) => r.any("FAIL"));
+  return sm;
+};
+`)
+		negTrans := negSnap.Graph.Transitions["review"]
+		require.Len(t, negTrans, 2)
+		assert.NotEmpty(t, negTrans[0].Label)
+		assert.NotEmpty(t, negTrans[1].Label)
+		assert.NotEqual(t, negTrans[0].Label, negTrans[1].Label, "!r.any(FAIL) and r.any(FAIL) must have distinct labels")
+		assert.Contains(t, negTrans[0].Label, "!")
+		assert.NotContains(t, negTrans[1].Label, "!")
+		negDiagram := negSnap.Graph.Mermaid("", nil)
+		assert.Contains(t, negDiagram, negTrans[0].Label)
+		assert.Contains(t, negDiagram, negTrans[1].Label)
+
+		cmpSnap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "comparison labels";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(rev.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("review");
+  sm.addTransition("review", "done", (r) => r.count("PASS") >= 2);
+  sm.addTransition("review", "failed", (r) => r.count("PASS") < 2);
+  return sm;
+};
+`)
+		cmpTrans := cmpSnap.Graph.Transitions["review"]
+		require.Len(t, cmpTrans, 2)
+		assert.NotEmpty(t, cmpTrans[0].Label)
+		assert.NotEmpty(t, cmpTrans[1].Label)
+		assert.NotEqual(t, cmpTrans[0].Label, cmpTrans[1].Label, "count(PASS) >= 2 and count(PASS) < 2 must have distinct labels")
+		assert.Contains(t, cmpTrans[0].Label, ">=")
+		assert.Contains(t, cmpTrans[1].Label, "<")
+		cmpDiagram := cmpSnap.Graph.Mermaid("", nil)
+		assert.Contains(t, cmpDiagram, cmpTrans[0].Label)
+		assert.Contains(t, cmpDiagram, cmpTrans[1].Label)
 	})
 }
 
@@ -1178,7 +1305,8 @@ exports.workflow = () => {
 	t.Run("refuses program not in allowed-programs naming program and key", func(t *testing.T) {
 		_, err := snap.RunCode(ctx, "echo_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{"git"})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), helper)
+		assert.True(t, strings.Contains(err.Error(), helper) || strings.Contains(err.Error(), strconv.Quote(helper)),
+			"error must name denied program %s: %s", helper, err.Error())
 		assert.Contains(t, err.Error(), "allowed-programs")
 	})
 
@@ -1240,7 +1368,6 @@ exports.workflow = () => {
 		assert.Equal(t, "feat-1", res.Data["branch"])
 		assert.Equal(t, wantHead, res.Data["verified_commit"])
 
-		// Repeating verifyCommit with matching HEAD succeeds.
 		resRepeat, err := snap.RunCode(ctx, "git_step", workflow.TaskContext{
 			ID:       "T-1",
 			Repo:     main,
@@ -1250,7 +1377,6 @@ exports.workflow = () => {
 		require.NoError(t, err)
 		assert.Equal(t, wantHead, resRepeat.Data["verified_commit"])
 
-		// Advancing HEAD after verifyCommit recorded wantHead must refuse naming both SHAs.
 		runGit(t, wt, "commit", "-q", "--allow-empty", "-m", "drift")
 		newHead := runGit(t, wt, "rev-parse", "HEAD")
 		require.NotEqual(t, wantHead, newHead)
@@ -1264,6 +1390,44 @@ exports.workflow = () => {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), wantHead)
 		assert.Contains(t, err.Error(), newHead)
+
+		checkSnap := mustBuild(t, `
+const { StateMachine, State, git } = require("lgtm");
+exports.description = "checkWorktree negative cases";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", State.code(async (task, sh) => {
+    await git.checkWorktree(sh, task.worktree, task.repo, task.get("want_branch"));
+    return "OK";
+  }).addOutcome("OK", "ok"));
+  sm.addExit("done");
+  sm.setStartState("check");
+  sm.addTransition("check", "done", "OK");
+  return sm;
+};
+`)
+		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
+			ID: "T-1", Repo: main, Worktree: wt, Data: map[string]string{"want_branch": "other-branch"},
+		}, []string{"git"})
+		require.Error(t, err, "wrong branch must be refused")
+		assert.Contains(t, err.Error(), "feat-1")
+		assert.Contains(t, err.Error(), "other-branch")
+
+		otherRepo, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		runGit(t, otherRepo, "init", "-q", "-b", "feat-1")
+		runGit(t, otherRepo, "commit", "-q", "--allow-empty", "-m", "other")
+		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
+			ID: "T-1", Repo: main, Worktree: otherRepo, Data: map[string]string{"want_branch": "feat-1"},
+		}, []string{"git"})
+		require.Error(t, err, "different repository must be refused")
+
+		subDir := filepath.Join(wt, "nested")
+		require.NoError(t, os.MkdirAll(subDir, 0o755))
+		_, err = checkSnap.RunCode(ctx, "check", workflow.TaskContext{
+			ID: "T-1", Repo: main, Worktree: subDir, Data: map[string]string{"want_branch": "feat-1"},
+		}, []string{"git"})
+		require.Error(t, err, "subdirectory of worktree must be refused")
 	})
 }
 

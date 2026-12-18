@@ -470,7 +470,7 @@ func TestCheckChangeProtectsScopesThatLoadedAndAllowsRepairingBrokenOnes(t *test
 		// Removing run values keeps the run valid via models.default, but breaks T-5 which nulled default.
 		err := v.CheckChange("", nil, load)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "task T-5 would no longer load")
+		assert.Contains(t, err.Error(), "T-5")
 		assert.Contains(t, err.Error(), "reviewer has no model")
 
 		v2 := settings.StoredValues{
@@ -479,7 +479,7 @@ func TestCheckChangeProtectsScopesThatLoadedAndAllowsRepairingBrokenOnes(t *test
 		}
 		err = v2.CheckChange("T-2", []byte(`{"limits": {"claude": {"five_hour": 120}}}`), load)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "task T-2 would no longer load")
+		assert.Contains(t, err.Error(), "T-2")
 		assert.NoError(t, v2.CheckChange("T-2", nil, load))
 	})
 

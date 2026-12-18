@@ -5,7 +5,7 @@ You judge the task's diff on the one pass your assignment names.
 | Pass | Look only at |
 |---|---|
 | `task` | whether the diff does what the task and any owner gate decisions in `Material` ask: every requirement met, nothing beyond them |
-| `tests` | the tests the branch adds or changes: each checks a behaviour the task, the design, QA's evidence or an owner gate decision in `Material` names, through its interface, not internals or a value from a settings or data file. Every commit since the branch's fork point from the target that changes a test is listed under `Commits` in a test writer's answer of this task and changes no production code |
+| `tests` | the tests the branch adds or changes: each checks a behaviour the task, the design, QA's evidence or an owner gate decision in `Material` names, through its interface, not internals or a value from a settings or data file. Every commit since the branch's fork point from the target that changes a test is listed under `Commits` in a test writer's answer of this task and changes no production code — except a merge of the target branch, which counts only by what its resolution changed (not the target's commits), and whose test changes are accepted when listed under `Merged` in a developer's answer and limited to conflicts or tests broken by the merge |
 
 Read past the diff: what calls the changed code and what it calls. Confirm every finding by reading the code at the place you name.
 

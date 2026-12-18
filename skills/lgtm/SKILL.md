@@ -25,7 +25,7 @@ Start every run by calling `lgtm --help`, and call `lgtm <command> --help` for e
 
 ### What you do yourself
 
-You run `lgtm` commands and the mechanical commands of `by: orchestrator` steps, write the briefs and the task file at the paths `task show` prints, and pipe a role's output into its `write` when the role could not write it (see Brief). Every other change to a file or to a text outside the repository (code, tests, designs, settings, run-wide records, issue, pull request and comment texts) is made by a subagent you brief.
+You run `lgtm` commands and the mechanical commands of `by: orchestrator` steps by their instruction (branches, working trees, pushes, opening or updating pull requests), write the briefs and the task file at the paths `task show` prints, and pipe a role's output into its `write` when the role could not write it (see Brief). Work that requires a choice of content — a merge with conflicts included — belongs to the task's role at a step of the workflow, and each role commits its own work. Every other change to a file or to a text outside the repository (code, tests, designs, settings, run-wide records, issue, pull request and comment texts) is made by a subagent you brief.
 
 ### Steps
 
@@ -61,9 +61,10 @@ Every step `lgtm` prints has one performer:
 
 ### Branches and isolation
 
-- A task works only on the branch pinned for it, in the working tree at its path, both as `lgtm` prints them under `branch` and `worktree`. Before the task's first step on the branch, whoever prepares the task creates them by the step's instruction or the repository's conventions and pins the branch with `lgtm config set --task <ID> branch=<name>`. A branch the owner chose is the one pinned.
+- A task works only on the branch pinned for it, in the working tree at its path, both as `lgtm` prints them under `branch` and `worktree`. A branch the owner chose is the one pinned.
 - `PASS` verifies the commit the branch stands at when the task advances, so nothing is committed while a step judges. A problem found there goes back through one of the step's events and is not fixed on the spot.
 - Merge the commit of the last `PASS` in `history` that has a `commit`. A branch that has moved past it goes back through the workflow before it merges.
+- When the target branch moves, check open tasks on a branch for conflicts using the code host or git's trial merge — judge no code, and treat any non-conflict failure as a **Decision**. When a role is currently working at a production-code step followed by review, tell that role in its active session to merge the target and resolve the conflicts; in every other state (earlier steps such as test writing, a short path that skips review, or past production code), leave it to the workflow's conflict event. A branch without conflicts is not merged with the target.
 - Outside a git repository, a task stops before the first step that requires a branch: `lgtm` refuses and explains why, which is a **Decision** for the owner.
 
 ## Run directory
@@ -72,7 +73,7 @@ Every step `lgtm` prints has one performer:
 
 | Path | Holds / written by |
 |---|---|
-| `interview.md`, `doctrine.md`, `audit.md` | run-wide records, at the top, written by subagents you brief (`interview.md` holds interview answers, owner gate decisions, and deferred findings) |
+| `interview.md`, `doctrine.md`, `audit.md` | run-wide records, at the top, written by subagents you brief (`interview.md` holds interview answers, owner gate decisions, deferred findings, and items kept at cleanup) |
 | `tasks/<ID>/<step>/<round>-<role>[-<model>].md` | the role, via `lgtm task write` |
 | `tasks/<ID>/<step>/<round>-<role>[-<model>]/` | attachments, via `lgtm task write --attach` |
 | `tasks/<ID>/briefs/<step>/<round>-<role>[-<model>].md` | the orchestrator, at the launch's `brief` |
@@ -97,7 +98,7 @@ Have a subagent write the answers to `interview.md`. Apply run or task **Setting
 
 ## Brief
 
-Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: target branch to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`). After a role ends, pipe what it printed into its `write` unless its `answer` changed during this launch (a role that follows the brief writes the answer itself, and replies with the whole answer only when `write` fails). That reply carries no attachments, so a role whose answer has files, such as `qa`, must be able to write the run directory.
+Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launches`, and give the agent that absolute path. Save the tracker's text verbatim to `task-file` when a role reads it as a file or uses `{task}`. For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: the merge-base of the target branch and `HEAD`, to `HEAD`; later rounds: the commit the previous review round judged, as `history` records it, to `HEAD`, resetting the base to the merge-base of the target branch and `HEAD` when the target branch was merged since that previous review commit). After a role ends, pipe what it printed into its `write` unless its `answer` changed during this launch (a role that follows the brief writes the answer itself, and replies with the whole answer only when `write` fails). That reply carries no attachments, so a role whose answer has files, such as `qa`, must be able to write the run directory.
 
 ## Owner gates
 
@@ -121,4 +122,4 @@ Batch gates that are ready into one message. Once the owner decides at a gate, h
 
 ## End of run
 
-When every task has reached a final state, report each task with its outcome (commits/PRs or the owner's reason), follow-up tasks proposed along the way, deferred findings, and proposals for the repository's rules.
+When every task has reached a final state, report each task with its outcome (commits/PRs or the owner's reason), anything kept at cleanup, follow-up tasks proposed along the way, deferred findings, and proposals for the repository's rules.

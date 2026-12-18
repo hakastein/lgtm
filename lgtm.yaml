@@ -56,11 +56,11 @@ pipeline:
           meta: {by: owner}
           on: {APPROVED: prepare, CHANGES_REQUESTED: design, REJECTED: rejected}
         prepare:
-          meta: {by: orchestrator}
+          meta: {by: orchestrator, file: prepare.md}
           on: {DONE: approved}
         approved: {type: final}
         rejected: {type: final}
-      on: {approved: build, rejected: rejected}
+      on: {approved: build, rejected: cleanup-rejected}
     build:
       initial: tests
       meta: {branch: true}
@@ -99,7 +99,7 @@ pipeline:
         redesign: {type: final}
         rejected: {type: final}
         abandoned: {type: final}
-      on: {reviewed: verify, redesign: plan, rejected: rejected, abandoned: abandoned}
+      on: {reviewed: verify, redesign: plan, rejected: cleanup-rejected, abandoned: cleanup-abandoned}
     verify:
       initial: qa
       meta: {branch: true}
@@ -122,7 +122,7 @@ pipeline:
         failed: {type: final}
         redesign: {type: final}
         abandoned: {type: final}
-      on: {verified: release, failed: build, redesign: plan, abandoned: abandoned}
+      on: {verified: release, failed: build, redesign: plan, abandoned: cleanup-abandoned}
     release:
       initial: ci
       meta: {branch: true}
@@ -137,17 +137,33 @@ pipeline:
             MINOR_FIX:
               - {target: minor-fix, guard: {type: limit, params: {max: 2}}}
               - landing
+            CONFLICT:
+              - {target: resolve-conflicts, guard: {type: limit, params: {max: 3}}}
+              - landing
         landing:
           meta: {by: owner, file: minor-fix.md}
-          on: {LANDED: landed, MINOR_FIX: minor-fix, NEEDS_FIX: failed, REDESIGN: redesign, ABANDONED: abandoned}
+          on: {LANDED: landed, MINOR_FIX: minor-fix, CONFLICT: resolve-conflicts, NEEDS_FIX: failed, REDESIGN: redesign, ABANDONED: abandoned}
         minor-fix:
           meta: {roles: [developer], file: minor-fix.md}
           on: {DONE: ci, NEEDS_FIX: failed}
+        resolve-conflicts:
+          meta: {roles: [developer]}
+          on: {DONE: resolved}
         landed: {type: final}
+        resolved: {type: final}
         failed: {type: final}
         redesign: {type: final}
         abandoned: {type: final}
-      on: {landed: done, failed: build, redesign: plan, abandoned: abandoned}
+      on: {landed: cleanup, resolved: build, failed: build, redesign: plan, abandoned: cleanup-abandoned}
+    cleanup:
+      meta: {by: orchestrator, file: cleanup.md}
+      on: {DONE: done}
+    cleanup-rejected:
+      meta: {by: orchestrator, file: cleanup.md}
+      on: {DONE: rejected}
+    cleanup-abandoned:
+      meta: {by: orchestrator, file: cleanup.md}
+      on: {DONE: abandoned}
     done: {type: final}
     rejected: {type: final}
     abandoned: {type: final}

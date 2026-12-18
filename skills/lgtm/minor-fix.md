@@ -16,7 +16,7 @@ The owner's explicit choice of this path stands above this definition, a change 
 
 ## Choosing (for the orchestrator)
 
-Where you conduct the step yourself, conduct it as before (such as pushing the branch and reading the checks), then choose. A check failure caused outside the branch is re-run rather than an event; a remark on pull request text alone changes no commit and is edited in place.
+Where you conduct the step yourself, conduct it as before (such as pushing the branch and reading the checks), checking for a conflict with the target branch before waiting on or re-running checks when the step takes `CONFLICT`, then choose. A check failure caused outside the branch is re-run rather than an event; a remark on pull request text alone changes no commit and is edited in place.
 
 Several remarks, failures or conflicts go together by the first rule that holds — one event leaves the step:
 

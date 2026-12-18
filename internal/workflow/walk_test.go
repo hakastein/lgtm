@@ -486,5 +486,33 @@ exports.workflow = () => {
 	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
 	require.Error(t, err, "reaching top-level rerouted exit without a reroute target must be refused")
 	assert.Contains(t, err.Error(), "rerouted")
-	assert.Contains(t, err.Error(), "target")
+}
+
+func TestWalkAllowsNonExitStepNamedRerouted(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State } = require("lgtm");
+exports.description = "non-exit step named rerouted";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("start", State.owner("begin").addOutcome("GO", "continue"));
+  sm.addState("rerouted", State.owner("second owner step").addOutcome("END", "finish"));
+  sm.addExit("done");
+  sm.setStartState("start");
+  sm.addTransition("start", "rerouted", "GO");
+  sm.addTransition("rerouted", "done", "END");
+  return sm;
+};
+`)
+
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "GO", "END"))
+	require.NoError(t, err)
+	assert.Equal(t, "done", res.Exit)
+	assert.Empty(t, res.Reroute)
+	require.Len(t, res.Steps, 2)
+	assert.Equal(t, "start", res.Steps[0].Step)
+	assert.Equal(t, "rerouted", res.Steps[0].Next)
+	assert.Equal(t, "rerouted", res.Steps[1].Step)
+	assert.Equal(t, "done", res.Steps[1].Next)
+	require.Len(t, res.Steps[1].Briefs, 1)
+	assert.Contains(t, res.Steps[1].Briefs[0].Items, workflow.BriefItem{Kind: "say", Value: "second owner step"})
 }

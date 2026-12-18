@@ -370,7 +370,10 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 	var g2InTxOnce sync.Once
 	signalG2InTx := func() { g2InTxOnce.Do(func() { close(g2InTx) }) }
 
+	var g1Acquired atomic.Bool
 	var g1Wrote atomic.Bool
+	var g1AllocatedSeq int
+	var g2PreTxCount int
 	var g2SawCount int
 	var g2AllocatedSeq int
 	var g2EnteredBeforeG1Commit atomic.Bool
@@ -386,30 +389,32 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 		defer wg.Done()
 		defer signalG1InTx()
 		errs[0] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
-			visitSeq, v, err := tx.CurrentVisit("T-1")
+			visitSeq, _, err := tx.CurrentVisit("T-1")
 			if err != nil {
 				return err
 			}
+			g1Acquired.Store(true)
 			signalG1InTx()
 			<-releaseG1
-			maxSeq := 0
-			for _, r := range v.Reports {
-				if r.Slot == "dev" && r.Seq > maxSeq {
-					maxSeq = r.Seq
-				}
-			}
-			if err := tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
-				Seq: maxSeq + 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus",
+			seq, err := tx.RecordLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
+				Slot: "dev", Attempt: 1, Role: "developer", Model: "opus",
 				BriefPath: "/b/1-dev-opus.md", AnswerPath: "/a/1-dev-opus.md", Outcome: "DONE", ReportedAt: now,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
 			}
+			g1AllocatedSeq = seq
 			g1Wrote.Store(true)
 			return nil
 		})
 	}()
 
 	<-g1InTx
+	if !g1Acquired.Load() {
+		wg.Wait()
+		require.NoError(t, errs[0])
+		require.Fail(t, "first db.Change exited without entering transaction callback")
+	}
 
 	probe, err := sql.Open("sqlite", "file:"+db.Path+"?_pragma=busy_timeout(0)&_txlock=immediate")
 	require.NoError(t, err)
@@ -428,6 +433,13 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		preState, err := db2.State(run)
+		if err != nil {
+			errs[1] = err
+			close(g2Started)
+			return
+		}
+		g2PreTxCount = len(preState.Tasks["T-1"].Visits[0].Reports)
 		close(g2Started)
 		errs[1] = db2.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
 			if !g1Wrote.Load() {
@@ -439,17 +451,15 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 				return err
 			}
 			g2SawCount = len(v.Reports)
-			maxSeq := 0
-			for _, r := range v.Reports {
-				if r.Slot == "dev" && r.Seq > maxSeq {
-					maxSeq = r.Seq
-				}
-			}
-			g2AllocatedSeq = maxSeq + 1
-			return tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
-				Seq: g2AllocatedSeq, Slot: "dev", Attempt: 1, Role: "developer", Model: "neon",
+			seq, err := tx.RecordLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
+				Slot: "dev", Attempt: 1, Role: "developer", Model: "neon",
 				BriefPath: "/b/1-dev-neon.md", AnswerPath: "/a/1-dev-neon.md", Outcome: "DONE", ReportedAt: now,
 			})
+			if err != nil {
+				return err
+			}
+			g2AllocatedSeq = seq
+			return nil
 		})
 	}()
 
@@ -464,7 +474,9 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
+	assert.Equal(t, 0, g2PreTxCount, "concurrent WAL reader sees 0 reports before first transaction commits")
 	assert.False(t, g2EnteredBeforeG1Commit.Load(), "second transaction must serialize after first commits")
+	assert.Equal(t, 1, g1AllocatedSeq)
 	assert.Equal(t, 1, g2SawCount, "second CurrentVisit inside db.Change must see first transaction's committed report")
 	assert.Equal(t, 2, g2AllocatedSeq)
 

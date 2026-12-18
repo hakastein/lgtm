@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -566,6 +567,9 @@ exports.workflow = () => {
 		require.NoError(t, err)
 
 		lockHeld := make(chan struct{})
+		var lockHeldOnce sync.Once
+		signalLockHeld := func() { lockHeldOnce.Do(func() { close(lockHeld) }) }
+		var lockAcquired atomic.Bool
 		releaseLock := make(chan struct{})
 		var releaseOnce sync.Once
 		release := func() { releaseOnce.Do(func() { close(releaseLock) }) }
@@ -582,14 +586,20 @@ exports.workflow = () => {
 			})
 		}
 		go func() {
+			defer signalLockHeld()
 			lockDone <- db.Change(runID, store.Call{Time: time.Now(), Command: "hold", Task: "T-MULTI", Actor: store.ActorOrchestrator}, func(tx *store.Tx) error {
-				close(lockHeld)
+				lockAcquired.Store(true)
+				signalLockHeld()
 				<-releaseLock
 				return errRelease
 			})
 		}()
 		defer waitLock()
 		<-lockHeld
+		if !lockAcquired.Load() {
+			waitLock()
+			require.Failf(t, "hold lock transaction failed before acquiring write lock", "err=%v", lockErr)
+		}
 
 		type reportResult struct {
 			out string
@@ -625,8 +635,8 @@ exports.workflow = () => {
 		res1Ch := startReport("m1", "answer m1\n")
 		res2Ch := startReport("m2", "answer m2\n")
 
-		// Hold the SQLite write lock long enough for both processes to finish reading pre-transaction
-		// state in WAL mode and contend on db.Change's BEGIN IMMEDIATE lock.
+		// Hold the SQLite write lock briefly to give both subprocesses an opportunity to contend
+		// on db.Change's BEGIN IMMEDIATE lock (deterministic serialization is verified in internal/store).
 		select {
 		case r := <-res1Ch:
 			require.Failf(t, "m1 report exited while SQLite write lock was held", "err=%v out=%s", r.err, r.out)
@@ -1119,6 +1129,43 @@ exports.workflow = () => {
 		require.NoError(t, err, showOut)
 		assert.Contains(t, showOut, "step: start")
 	})
+}
+
+func TestTaskAdvanceAllowsNonExitOwnerStepNamedRerouted(t *testing.T) {
+	w := workspace(t, "", "")
+	writeWorkflow(t, w.repo, "named-rr", `
+const { StateMachine, State } = require("lgtm");
+exports.description = "Non-exit owner step named rerouted";
+exports.workflow = () => {
+  const sm = new StateMachine("named-rr");
+  sm.addState("start", State.owner("begin").addOutcome("GO", "continue"));
+  sm.addState("rerouted", State.owner("second owner step").addOutcome("END", "finish"));
+  sm.addExit("done");
+  sm.setStartState("start");
+  sm.addTransition("start", "rerouted", "GO");
+  sm.addTransition("rerouted", "done", "END");
+  return sm;
+};
+`)
+
+	out, err := w.run(w.repo, "run", "start")
+	require.NoError(t, err, out)
+	out, err = w.run(w.repo, "task", "create", "T-RR-STEP", "--workflow", "named-rr", "--reason", "step named rerouted")
+	require.NoError(t, err, out)
+
+	out, err = w.run(w.repo, "task", "advance", "T-RR-STEP", "GO")
+	require.NoError(t, err, "advancing into a non-exit owner step named rerouted must not require a reroute workflow:\n%s", out)
+	var stepView parsedTaskView
+	require.NoError(t, yaml.Unmarshal([]byte(out), &stepView), out)
+	assert.Equal(t, "rerouted", stepView.Step)
+	assert.Nil(t, stepView.Reroute)
+
+	out, err = w.run(w.repo, "task", "advance", "T-RR-STEP", "END")
+	require.NoError(t, err, out)
+	var doneView parsedTaskView
+	require.NoError(t, yaml.Unmarshal([]byte(out), &doneView), out)
+	assert.Equal(t, "done", doneView.Step)
+	assert.Nil(t, doneView.Reroute)
 }
 
 func TestTaskShowCachesEntryInstructionsAdvanceRefusesFalsePredicateAndLiveContinuesAndLimitsWork(t *testing.T) {

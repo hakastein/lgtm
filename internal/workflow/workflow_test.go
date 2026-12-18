@@ -453,6 +453,19 @@ exports.workflow = () => {
   sm.addTransition("a", "done", (res) => res.all("DONE"));
   return sm;
 };`,
+		"outcomes-array predicate rerouted transition to non-rerouted exit": `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok").addOutcome(REROUTED, "switch")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", (res) => res.outcomes.some((o) => o.outcome === REROUTED));
+  sm.addTransition("a", "done", (res) => res.all("DONE"));
+  return sm;
+};`,
 		"owner state with limit guard": `
 const { StateMachine, State, limit } = require("lgtm");
 exports.description = "x";
@@ -650,6 +663,24 @@ exports.workflow = () => {
 			assert.NotContains(t, err.Error(), "wf.js: wf.js:", "filename prefix must not be duplicated")
 		})
 	}
+
+	t.Run("location/undeclared transition target state names missing state and line", func(t *testing.T) {
+		_, err := buildInline(t, `const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "missing", "DONE");
+  return sm;
+};`)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "missing")
+		assert.Regexp(t, regexp.MustCompile(`wf\.js:9\b`), err.Error())
+		assert.NotContains(t, err.Error(), "__lgtm_driver__")
+	})
 }
 
 func TestBuildAcceptsIndexedOutcomesAndMultiModelConsensusPredicates(t *testing.T) {
@@ -1168,6 +1199,18 @@ exports.workflow = () => {
 	assert.NotContains(t, byName, "roles")
 	assert.Equal(t, "repo task workflow", byName["task"].Description, "repository workflow wins on name clash")
 	assert.Equal(t, "personal hotfix workflow", byName["hotfix"].Description)
+
+	foundTask, err := workflow.Find(configDir, repo, "task")
+	require.NoError(t, err)
+	assert.Equal(t, "repo task workflow", foundTask.Description, "Find must obey repository-over-personal precedence")
+	assert.Equal(t, "repo", foundTask.Source)
+	assert.Equal(t, filepath.Join(repoDir, "task.js"), foundTask.File)
+
+	foundHotfix, err := workflow.Find(configDir, repo, "hotfix")
+	require.NoError(t, err)
+	assert.Equal(t, "personal hotfix workflow", foundHotfix.Description)
+	assert.Equal(t, "personal", foundHotfix.Source)
+	assert.Equal(t, filepath.Join(personalDir, "hotfix.js"), foundHotfix.File)
 
 	writeJS(filepath.Join(repoDir, "half.js"), `exports.description = "missing workflow export";`)
 	_, err = workflow.Discover(configDir, repo)

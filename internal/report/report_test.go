@@ -208,11 +208,13 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 	}
 	assert.Equal(t, report.Orchestrator, byFile["orch.jsonl"].Kind)
 	assert.Equal(t, report.Role, byFile["agent-r1.jsonl"].Kind)
+	assert.Equal(t, "T-1", byFile["agent-r1.jsonl"].Task, "exact brief match attributes session to T-1")
 	assert.Equal(t, "reviewer", byFile["agent-r1.jsonl"].Role, "slot task-check maps back to role reviewer")
 	assert.Equal(t, "opus high", byFile["agent-r1.jsonl"].Model)
 	assert.Equal(t, 1, byFile["agent-r1.jsonl"].Round)
 
 	assert.Equal(t, report.Role, byFile["agent-h1.jsonl"].Kind)
+	assert.Equal(t, "T-1", byFile["agent-h1.jsonl"].Task)
 	assert.Equal(t, "writer", byFile["agent-h1.jsonl"].Role, "helper slot helper-writer maps back to role writer")
 
 	assert.Equal(t, report.Unbriefed, byFile["agent-direct.jsonl"].Kind,
@@ -227,6 +229,13 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 	assert.Equal(t, "feature", byTask["T-1"].Workflow)
 	assert.Equal(t, "add new workflow engine", byTask["T-1"].Reason)
 	assert.Equal(t, 50*time.Minute.Milliseconds(), byTask["T-1"].OwnerMs, "OwnerMs derived from stored task_states KindOwner")
+	assert.Equal(t, 2, byTask["T-1"].Sessions)
+	assert.Equal(t, 2, byTask["T-1"].Requests)
+	assert.Equal(t, int64(800), byTask["T-1"].Tokens.Input)
+	assert.Equal(t, int64(30), byTask["T-1"].Tokens.Output)
+	assert.Equal(t, int64(200), byTask["T-1"].Tokens.CacheRead)
+	assert.Equal(t, int64(20), byTask["T-1"].Tokens.CacheWrite)
+	assert.InDelta(t, (800+200+20)*4e-6+30*2e-5, byTask["T-1"].Cost, 1e-9)
 
 	byRole := map[string]int{}
 	for _, g := range r.Roles {

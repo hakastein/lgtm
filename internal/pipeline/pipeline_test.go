@@ -223,3 +223,48 @@ func TestFindCheckIDUntouchedAndHistory(t *testing.T) {
 	assert.False(t, known.Untouched())
 	assert.Len(t, known.History(), 1)
 }
+
+func TestTaskLastBriefMatchesExactAndWildcardModelsIgnoresUnkeptAndStopsAtGroupBoundary(t *testing.T) {
+	g := sampleGraph()
+	task := &pipeline.Task{
+		Step:  "work",
+		Round: 3,
+		Visits: []pipeline.Visit{
+			{
+				Step: "work", Round: 1, Outcome: "RETRY",
+				Briefs: []pipeline.VisitBrief{
+					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", Keep: true},
+				},
+				Reports: []pipeline.LaunchReport{
+					{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/1-dev-opus.md", Outcome: "RETRY"},
+					{Seq: 2, Slot: "dev", Attempt: 1, Role: "developer", Model: "neon", BriefPath: "/b/1-dev-neon.md", Outcome: "RETRY"},
+				},
+				Edges: []pipeline.VisitEdge{{From: "work", TransitionIdx: 0, To: "work"}},
+			},
+			{
+				Step: "work", Round: 2, Outcome: "RETRY",
+				Briefs: []pipeline.VisitBrief{
+					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", Keep: false},
+				},
+				Reports: []pipeline.LaunchReport{
+					{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/2-dev-opus.md", Outcome: "RETRY"},
+				},
+				Edges: []pipeline.VisitEdge{{From: "work", TransitionIdx: 0, To: "work"}},
+			},
+			{Step: "work", Round: 3},
+		},
+	}
+
+	assert.Equal(t, "/b/1-dev-opus.md", task.LastBrief("developer", "opus", true, g), "unkept visit 2 does not hijack kept chain")
+	assert.Equal(t, "/b/1-dev-neon.md", task.LastBrief("developer", "neon", true, g), "multi-model kept role continues its own model")
+	assert.Empty(t, task.LastBrief("developer", "sonnet", true, g), "live model switch starts fresh")
+	assert.Equal(t, "/b/1-dev-neon.md", task.LastBrief("developer", "", true, g), "wildcard empty model returns newest kept brief across models")
+
+	// A group-exit edge on visit 0 blocks inGroup continuation while allowing non-inGroup continuation.
+	task.Visits[0].Edges = []pipeline.VisitEdge{
+		{From: "work", TransitionIdx: 1, To: "g/reset"},
+		{From: "g", TransitionIdx: 0, To: "g"},
+	}
+	assert.Empty(t, task.LastBrief("developer", "opus", true, g), "group re-entry breaks inGroup continuation")
+	assert.Equal(t, "/b/1-dev-opus.md", task.LastBrief("developer", "opus", false, g))
+}

@@ -161,7 +161,9 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), repoFile)
-			assert.Contains(t, err.Error(), "allowed-programs may only be set in personal or local settings")
+			assert.Contains(t, err.Error(), "allowed-programs")
+			assert.Contains(t, err.Error(), "personal")
+			assert.Contains(t, err.Error(), "local")
 		})
 
 		t.Run("run layer refused with "+name, func(t *testing.T) {
@@ -172,7 +174,9 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "run")
-			assert.Contains(t, err.Error(), "allowed-programs may only be set in personal or local settings")
+			assert.Contains(t, err.Error(), "allowed-programs")
+			assert.Contains(t, err.Error(), "personal")
+			assert.Contains(t, err.Error(), "local")
 		})
 
 		t.Run("task layer refused with "+name, func(t *testing.T) {
@@ -183,7 +187,9 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "task T-1")
-			assert.Contains(t, err.Error(), "allowed-programs may only be set in personal or local settings")
+			assert.Contains(t, err.Error(), "allowed-programs")
+			assert.Contains(t, err.Error(), "personal")
+			assert.Contains(t, err.Error(), "local")
 		})
 	}
 
@@ -444,17 +450,29 @@ func TestCheckChangeProtectsScopesThatLoadedAndAllowsRepairingBrokenOnes(t *test
 	})
 
 	t.Run("run change refused when it breaks a task with values", func(t *testing.T) {
-		load := loadWith(t, minimalSettings)
+		configDir, repo := dirs(t)
+		write(t, filepath.Join(repo, settings.FileName), minimalSettings)
+		load := func(layers ...settings.Layer) error {
+			s, err := settings.Load(configDir, repo, layers...)
+			if err != nil {
+				return err
+			}
+			if len(s.ResolveModels("task", "review", "rev", "reviewer")) == 0 {
+				return errors.New("reviewer has no model")
+			}
+			return nil
+		}
 		v := settings.StoredValues{
-			Run:   []byte(`{"prices": "run.json"}`),
-			Tasks: map[string][]byte{"T-5": []byte(`{"limits": {"claude": {"five_hour": 80}}}`)},
+			Run:   []byte(`{"models": {"reviewer": ["opus"]}}`),
+			Tasks: map[string][]byte{"T-5": []byte(`{"models": {"default": null}}`)},
 		}
 
-		err := v.CheckChange("", []byte(`{"prices": ""}`), load)
+		// Removing run values keeps the run valid via models.default, but breaks T-5 which nulled default.
+		err := v.CheckChange("", nil, load)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "the run would no longer load")
+		assert.Contains(t, err.Error(), "task T-5 would no longer load")
+		assert.Contains(t, err.Error(), "reviewer has no model")
 
-		// A task that overrides prices to "" fails only on T-2 when run loses prices? Test task-only failure:
 		v2 := settings.StoredValues{
 			Run:   []byte(`{"models": {"default": ["ok"]}}`),
 			Tasks: map[string][]byte{"T-5": []byte(`{"models": {"default": ["t5"]}}`), "T-2": []byte(`{"models": {"default": ["t2"]}}`)},

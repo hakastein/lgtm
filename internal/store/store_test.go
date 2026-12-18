@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,12 +53,32 @@ func sampleSnapshot() *workflow.Snapshot {
 		SDKVersion:  workflow.SDKVersion,
 		Digest:      "abc12345",
 		Modules: map[string]string{
-			"feature.js": "exports.description = 'sample';",
-			"roles.js":   "exports.dev = {};",
+			"feature.js": `
+const { StateMachine, State, Role } = require("lgtm");
+const dev = new Role("developer");
+exports.description = "sample feature workflow";
+exports.workflow = () => {
+  const sm = new StateMachine("feature");
+  sm.setWorktree(".wt/{id}");
+  sm.addCheck("git", "git", ["--version"]);
+  sm.addState("write", new State(dev.task().as("dev").addOutcome("DONE", "ready")));
+  sm.addState("gate", State.owner("approve").addOutcome("PASS", "ship").addOutcome("FIX", "rework"));
+  sm.addExit("done");
+  sm.setStartState("write");
+  sm.addTransition("write", "gate", "DONE");
+  sm.addTransition("gate", "done", "PASS");
+  sm.addTransition("gate", "write", "FIX");
+  return sm;
+};`,
+			"roles.js": "exports.dev = {};",
 		},
 		Graph: workflow.Graph{
-			StartState: "write",
-			Order:      []string{"write", "gate", "done"},
+			StartState:  "write",
+			Order:       []string{"write", "gate", "done"},
+			HasWorktree: true,
+			Checks: []workflow.CheckSpec{
+				{Name: "git", Program: "git", Args: []string{"--version"}},
+			},
 			States: map[string]workflow.StateSpec{
 				"write": {
 					Name: "write", Kind: workflow.KindAgent,
@@ -186,16 +207,18 @@ func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *
 		return tx.SaveTask("T-1", task)
 	}))
 
-	// Report on seq 3 and advance to gate; SaveTask must preserve visit 0's edges, briefs, and all launch_reports.
+	// Report on seq 3 (including a live model update) and advance to gate; SaveTask must preserve visit 0's edges, briefs, and all launch_reports.
+	reportedAt := now.Add(time.Minute)
+	task.Visits[0].Reports[2].Model = "neon"
 	task.Visits[0].Reports[2].Outcome = "DONE"
-	task.Visits[0].Reports[2].ReportedAt = now.Add(time.Minute)
-	task.Visits[0].Left = now.Add(time.Minute)
+	task.Visits[0].Reports[2].ReportedAt = reportedAt
+	task.Visits[0].Left = reportedAt
 	task.Visits[0].Outcome = "DONE"
 	task.Visits[0].Edges = []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}
 	task.Step, task.Round = "gate", 1
 	task.Data["checked"] = "1"
 	task.Visits = append(task.Visits, pipeline.Visit{
-		Step: "gate", Round: 1, Entered: now.Add(time.Minute),
+		Step: "gate", Round: 1, Entered: reportedAt,
 		Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "owner", Items: []pipeline.BriefItem{{Kind: "say", Value: "approve?"}}}},
 	})
 	require.NoError(t, db.Change(run, callAt("task advance", "T-1"), func(tx *store.Tx) error {
@@ -224,17 +247,83 @@ func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *
 	assert.Equal(t, 0, *got.Visits[0].Briefs[1].ParentSeq)
 	require.Len(t, got.Visits[0].Reports, 3, "all three launch attempts on visit 0 survive SaveTask upsert")
 	assert.True(t, got.Visits[0].Reports[0].Superseded)
+	assert.Equal(t, "opus", got.Visits[0].Reports[0].Model)
+	assert.Equal(t, "DONE", got.Visits[0].Reports[0].Outcome)
+	assert.False(t, got.Visits[0].Reports[1].Superseded)
+	assert.Equal(t, "neon", got.Visits[0].Reports[1].Model)
+	assert.Equal(t, "DONE", got.Visits[0].Reports[1].Outcome)
+	assert.False(t, got.Visits[0].Reports[2].Superseded)
 	assert.Equal(t, 2, got.Visits[0].Reports[2].Attempt)
+	assert.Equal(t, "neon", got.Visits[0].Reports[2].Model)
+	assert.Equal(t, "DONE", got.Visits[0].Reports[2].Outcome)
 	assert.Equal(t, "/b/1.2-dev-opus.md", got.Visits[0].Reports[2].BriefPath)
+	assert.Equal(t, "/a/1.2-dev-opus.md", got.Visits[0].Reports[2].AnswerPath)
+	assert.True(t, got.Visits[0].Reports[2].ReportedAt.Equal(reportedAt), "updated open row persists ReportedAt")
 
 	gotSnap, err := db.TaskSnapshot(run, "T-1")
 	require.NoError(t, err)
 	assert.Equal(t, snap.Modules, gotSnap.Modules)
 	assert.Equal(t, "write", gotSnap.Graph.StartState)
+	assert.True(t, gotSnap.Graph.HasWorktree, "TaskSnapshot must preserve HasWorktree")
+	wt, err := gotSnap.Worktree(context.Background(), "/repo", workflow.TaskContext{ID: "T-1"})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join("/repo", ".wt", "T-1"), wt)
+	assert.Equal(t, snap.Graph.Checks, gotSnap.Graph.Checks, "TaskSnapshot must preserve Checks")
 	assert.Equal(t, workflow.KindOwner, gotSnap.Graph.States["gate"].Kind)
 	require.Len(t, gotSnap.Graph.States["write"].Assignments, 1)
 	assert.Equal(t, "DONE", gotSnap.Graph.States["write"].Assignments[0].Outcomes[0].Name)
 	assert.Len(t, gotSnap.Graph.States["gate"].Outcomes, 2)
+}
+
+func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	createTask(t, db, run, "T-1", nil)
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, model := range []string{"opus", "neon"} {
+		wg.Add(1)
+		go func(m string) {
+			defer wg.Done()
+			<-start
+			errs <- db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
+				st, err := db.State(run)
+				if err != nil {
+					return err
+				}
+				tk := st.Tasks["T-1"]
+				maxSeq := 0
+				for _, r := range tk.Visits[0].Reports {
+					if r.Slot == "dev" && r.Seq > maxSeq {
+						maxSeq = r.Seq
+					}
+				}
+				tk.Visits[0].Reports = append(tk.Visits[0].Reports, pipeline.LaunchReport{
+					Seq: maxSeq + 1, Slot: "dev", Attempt: 1, Role: "developer", Model: m,
+					BriefPath: "/b/1-dev-" + m + ".md", AnswerPath: "/a/1-dev-" + m + ".md", Outcome: "DONE", ReportedAt: now,
+				})
+				return tx.SaveTask("T-1", tk)
+			})
+		}(model)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	reloaded, err := db.State(run)
+	require.NoError(t, err)
+	reports := reloaded.Tasks["T-1"].Visits[0].Reports
+	require.Len(t, reports, 2)
+	assert.Equal(t, []int{1, 2}, []int{reports[0].Seq, reports[1].Seq})
+	assert.ElementsMatch(t, []string{"opus", "neon"}, []string{reports[0].Model, reports[1].Model})
+	assert.Equal(t, "DONE", reports[0].Outcome)
+	assert.Equal(t, "DONE", reports[1].Outcome)
 }
 
 func TestActorFiltersAgentCallsOutOfCallerAndCallerSessions(t *testing.T) {
@@ -263,9 +352,24 @@ func TestActorFiltersAgentCallsOutOfCallerAndCallerSessions(t *testing.T) {
 func TestDeleteTaskCascadesHelpersOutcomesModulesDataAndReportsUnderForeignKeys(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
+	now := time.Now().UTC().Truncate(time.Millisecond)
 	setValues(t, db, run, "", []byte(`{"models": {"default": ["run"]}}`))
-	createTask(t, db, run, "T-1", []byte(`{"models": {"default": ["x"]}}`))
+	t1 := firstStep(now)
+	t1.Visits[0].Edges = []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}
+	t1.Visits[0].Reports = []pipeline.LaunchReport{
+		{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/1-dev.md", AnswerPath: "/a/1-dev.md", Outcome: "DONE", ReportedAt: now},
+	}
+	change(t, db, run, func(tx *store.Tx) error {
+		return tx.CreateTask("T-1", t1, sampleSnapshot(), []byte(`{"models": {"default": ["x"]}}`))
+	})
 	createTask(t, db, run, "T-2", []byte(`{"models": {"default": ["y"]}}`))
+
+	conn := raw(t, db)
+	for _, seeded := range []string{"settings_values", "launch_reports", "visit_edges"} {
+		var n int
+		require.NoError(t, conn.QueryRow("SELECT count(*) FROM "+seeded+" WHERE task = 'T-1'").Scan(&n), seeded)
+		require.Greater(t, n, 0, "%s must be seeded before DeleteTask", seeded)
+	}
 
 	require.NoError(t, db.Change(run, callAt("task delete", "T-1"), func(tx *store.Tx) error {
 		return tx.DeleteTask("T-1")
@@ -275,16 +379,27 @@ func TestDeleteTaskCascadesHelpersOutcomesModulesDataAndReportsUnderForeignKeys(
 	require.NoError(t, err)
 	assert.Equal(t, []string{"T-2"}, st.IDs())
 
-	conn := raw(t, db)
 	for _, table := range []string{
 		"visits", "visit_briefs", "visit_brief_items", "visit_edges", "launch_reports",
 		"task_workflow_modules", "task_states", "task_assignments", "task_outcomes", "task_transitions", "task_data",
+		"settings_values",
 	} {
 		var n int
 		require.NoError(t, conn.QueryRow("SELECT count(*) FROM "+table+" WHERE task = 'T-1'").Scan(&n), table)
 		assert.Zero(t, n, "all child rows of deleted task removed from %s", table)
 	}
+
+	vals, err := db.StoredValues(run)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"models": {"default": ["run"]}}`, string(vals.Run), "run values survive sibling task deletion")
+	assert.NotContains(t, vals.Tasks, "T-1")
+	require.Contains(t, vals.Tasks, "T-2")
+	assert.JSONEq(t, `{"models": {"default": ["y"]}}`, string(vals.Tasks["T-2"]), "sibling task values survive")
+
 	createTask(t, db, run, "T-1", nil)
+	valsAfter, err := db.StoredValues(run)
+	require.NoError(t, err)
+	assert.NotContains(t, valsAfter.Tasks, "T-1", "recreating T-1 with nil values must not inherit stale settings")
 }
 
 func TestARunBelongsToOneRepository(t *testing.T) {

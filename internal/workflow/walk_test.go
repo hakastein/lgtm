@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/workflow"
 )
@@ -145,4 +146,144 @@ exports.workflow = () => {
 	assert.Len(t, res.Steps[0].Edges, 1, "first RETRY takes in-group edge")
 	assert.Len(t, res.Steps[1].Edges, 2, "second RETRY takes exit + parent group re-entry")
 	assert.Len(t, res.Steps[2].Edges, 2, "third RETRY takes exit + parent fallback to stopped")
+}
+
+func TestWalkResolvesWorktreeCarriesHistoryAnswersAndDataAcrossSteps(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const dev = new Role("dev");
+const rev = new Role("rev");
+exports.description = "walk carries worktree, data, history, answers";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.setWorktree(".wt/{id}");
+  sm.addState("prep", State.code(async (task, sh) => {
+    await sh("echo-wt", [task.worktree]);
+    task.set("flag", "yes");
+    return "OK";
+  }).addOutcome("OK", "ready"));
+  sm.addState("work", new State(
+    dev.task((b, task) => {
+      const prev = task.history.length > 0 ? task.history[0].step + "=" + task.history[0].outcome : "none";
+      b.say("prev:" + prev + " flag:" + task.get("flag") + " wt:" + task.worktree);
+    }).addOutcome("DONE", "work done")
+  ));
+  sm.addState("fallback", new State(dev.task("fallback").addOutcome("DONE", "done")));
+  sm.addState("review", new State(
+    rev.task((b, task) => {
+      b.attach(task.answers("work"));
+      b.say("history:" + task.history.length);
+    }).addOutcome("PASS", "ship")
+  ));
+  sm.addExit("done");
+  sm.setStartState("prep");
+  sm.addTransition("prep", "work", "OK", (task) => task.get("flag") === "yes");
+  sm.addTransition("prep", "fallback", "OK");
+  sm.addTransition("work", "review", "DONE");
+  sm.addTransition("fallback", "done", "DONE");
+  sm.addTransition("review", "done", "PASS");
+  return sm;
+};
+`)
+
+	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "DONE", "PASS"))
+	require.NoError(t, err)
+	assert.Equal(t, "done", res.Exit)
+	require.Len(t, res.Steps, 3)
+
+	require.Len(t, res.Steps[0].Commands, 1)
+	wtArg := filepath.ToSlash(res.Steps[0].Commands[0].Args[0])
+	assert.True(t, wtArg == ".wt/WALK" || filepath.Base(filepath.Dir(wtArg)) == ".wt",
+		"walk must resolve worktree template instead of '.', got %q", wtArg)
+	assert.Equal(t, "work", res.Steps[0].Next, "task.set inside State.code must be visible to its own transition guard")
+
+	require.Len(t, res.Steps[1].Briefs, 1)
+	require.NotEmpty(t, res.Steps[1].Briefs[0].Items)
+	assert.Contains(t, res.Steps[1].Briefs[0].Items[0].Value, "prev:prep=OK")
+	assert.Contains(t, res.Steps[1].Briefs[0].Items[0].Value, "flag:yes")
+
+	require.Len(t, res.Steps[2].Briefs, 1)
+	hasAttach := false
+	hasHistory := false
+	for _, it := range res.Steps[2].Briefs[0].Items {
+		if it.Kind == "attach" && it.Value != "" {
+			hasAttach = true
+		}
+		if it.Kind == "say" && it.Value == "history:2" {
+			hasHistory = true
+		}
+	}
+	assert.True(t, hasAttach, "walk must carry prior step answers into task.answers")
+	assert.True(t, hasHistory, "walk must carry history across steps")
+}
+
+func TestWalkRefusesUndeclaredAgentOutcome(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "undeclared walk outcome";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", new State(
+    rev.task("check").addOutcome("PASS", "ok").addOutcome("FAIL", "bad")
+  ));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("check");
+  sm.addTransition("check", "done", (r) => r.none("FAIL"));
+  sm.addTransition("check", "failed", (r) => r.any("FAIL"));
+  return sm;
+};
+`)
+
+	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "TYPO"))
+	require.Error(t, err, "walk must refuse undeclared agent outcome TYPO even against r.none(FAIL)")
+	assert.Contains(t, err.Error(), "TYPO")
+}
+
+func TestWalkIncludesDeclaredOutcomesOnStoppedAgentAndOwnerSteps(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "declared outcomes in walk";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(
+    rev.task("check").addOutcome("CLEAN", "looks good").addOutcome("FOUND", "defect found")
+  ));
+  sm.addState("gate", State.owner("decide")
+    .addOutcome("APPROVE", "ship it")
+    .addOutcome("REJECT", "rework")
+  );
+  sm.addExit("done");
+  sm.setStartState("review");
+  sm.addTransition("review", "gate", (r) => r.all("CLEAN"));
+  sm.addTransition("review", "done", (r) => r.any("FOUND"));
+  sm.addTransition("gate", "done", "APPROVE");
+  sm.addTransition("gate", "review", "REJECT");
+  return sm;
+};
+`)
+
+	atAgent, err := workflow.Walk(context.Background(), snap, nil)
+	require.NoError(t, err)
+	require.Len(t, atAgent.Steps, 1)
+	agentYAML, err := yaml.Marshal(atAgent.Steps[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(agentYAML), "outcomes:")
+	assert.Contains(t, string(agentYAML), "CLEAN")
+	assert.Contains(t, string(agentYAML), "looks good")
+	assert.Contains(t, string(agentYAML), "FOUND")
+	assert.Contains(t, string(agentYAML), "defect found")
+
+	atOwner, err := workflow.Walk(context.Background(), snap, walkInputs(t, "CLEAN"))
+	require.NoError(t, err)
+	require.Len(t, atOwner.Steps, 2)
+	ownerYAML, err := yaml.Marshal(atOwner.Steps[1])
+	require.NoError(t, err)
+	assert.Contains(t, string(ownerYAML), "outcomes:")
+	assert.Contains(t, string(ownerYAML), "APPROVE")
+	assert.Contains(t, string(ownerYAML), "ship it")
+	assert.Contains(t, string(ownerYAML), "REJECT")
+	assert.Contains(t, string(ownerYAML), "rework")
 }

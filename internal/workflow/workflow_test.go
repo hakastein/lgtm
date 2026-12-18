@@ -5,6 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -12,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
@@ -34,10 +38,47 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(repo.CleanGitEnv(os.Environ()), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	return strings.TrimRight(string(out), "\r\n")
+}
+
+func buildTestCmd(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	const code = `package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+)
+
+func main() {
+	out := flag.String("out", "", "")
+	errOut := flag.String("err", "", "")
+	code := flag.Int("exit", 0, "")
+	flag.Parse()
+	if *out != "" {
+		fmt.Fprint(os.Stdout, *out)
+	}
+	if *errOut != "" {
+		fmt.Fprint(os.Stderr, *errOut)
+	}
+	os.Exit(*code)
+}
+`
+	require.NoError(t, os.WriteFile(src, []byte(code), 0o644))
+	bin := filepath.Join(dir, "testcmd")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("go", "build", "-o", bin, src)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return bin
 }
 
 func TestCheckSDKVersionRefusesLegacyAndUnsupportedVersions(t *testing.T) {
@@ -154,10 +195,20 @@ exports.workflow = () => ({ not: "a machine" });
 	t.Run("node fs is not available in workflow sandbox", func(t *testing.T) {
 		_, err := buildInline(t, `
 const fs = require("fs");
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
 exports.description = "tries node fs";
-exports.workflow = () => fs.readFileSync("/etc/passwd");
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", "DONE");
+  return sm;
+};
 `)
 		require.Error(t, err)
+		assert.Contains(t, err.Error(), "fs")
 		assert.NotContains(t, err.Error(), "__lgtm_driver__")
 	})
 }
@@ -330,6 +381,19 @@ exports.workflow = () => {
   sm.addTransition("a", "done", REROUTED);
   return sm;
 };`,
+		"predicate rerouted transition to non-rerouted exit": `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok").addOutcome(REROUTED, "switch")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", (res) => res.any(REROUTED));
+  sm.addTransition("a", "done", (res) => res.all("DONE"));
+  return sm;
+};`,
 		"owner state with limit guard": `
 const { StateMachine, State, limit } = require("lgtm");
 exports.description = "x";
@@ -433,6 +497,140 @@ exports.workflow = () => {
 			assert.Error(t, err)
 		})
 	}
+
+	for name, tc := range map[string]struct {
+		src      string
+		wantLine bool
+	}{
+		"unreachable step": {
+			src: `const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok")));
+  sm.addState("orphan", new State(r.task().addOutcome("DONE", "ok")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", "DONE");
+  sm.addTransition("orphan", "done", "DONE");
+  return sm;
+};`,
+			wantLine: true,
+		},
+		"step reaching no exit": {
+			src: `const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok").addOutcome("TRAP", "stuck")));
+  sm.addState("trap", new State(r.task().addOutcome("STAY", "forever")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", "DONE");
+  sm.addTransition("a", "trap", "TRAP");
+  sm.addTransition("trap", "trap", "STAY");
+  return sm;
+};`,
+			wantLine: true,
+		},
+		"no start state": {
+			src: `const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("DONE", "ok")));
+  sm.addExit("done");
+  sm.addTransition("a", "done", "DONE");
+  return sm;
+};`,
+			wantLine: true,
+		},
+		"no exit": {
+			src: `const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("LOOP", "again")));
+  sm.setStartState("a");
+  sm.addTransition("a", "a", "LOOP");
+  return sm;
+};`,
+			wantLine: true,
+		},
+		"duplicate state name across nested machines": {
+			src: `const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sub = new StateMachine("sub");
+  sub.addState("dup", new State(r.task().addOutcome("DONE", "ok")));
+  sub.addExit("out");
+  sub.setStartState("dup");
+  sub.addTransition("dup", "out", "DONE");
+  const sm = new StateMachine("wf");
+  sm.addState("dup", new State(r.task().addOutcome("DONE", "ok")));
+  sm.addState("sub", sub);
+  sm.addExit("done");
+  sm.setStartState("dup");
+  sm.addTransition("dup", "sub", "DONE");
+  sm.addTransition("sub", "done", "out");
+  return sm;
+};`,
+			wantLine: true,
+		},
+	} {
+		t.Run("location/"+name, func(t *testing.T) {
+			_, err := buildInline(t, tc.src)
+			require.Error(t, err)
+			assert.Regexp(t, regexp.MustCompile(`wf\.js:[1-9][0-9]*`), err.Error(), "error must report workflow file and line")
+			assert.NotContains(t, err.Error(), "__lgtm_driver__")
+			assert.NotContains(t, err.Error(), "wf.js: wf.js:", "filename prefix must not be duplicated")
+		})
+	}
+}
+
+func TestBuildAcceptsIndexedOutcomesAndMultiModelConsensusPredicates(t *testing.T) {
+	t.Run("predicate indexing results.outcomes[0]", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "indexed outcomes";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("check");
+  sm.addTransition("check", "done", (res) => res.outcomes[0].outcome === "PASS");
+  sm.addTransition("check", "failed", (res) => res.outcomes[0].outcome === "FAIL");
+  return sm;
+};
+`)
+		assert.Equal(t, "check", snap.Graph.StartState)
+	})
+
+	t.Run("multi-model consensus predicate count >= 2", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("reviewer");
+exports.description = "consensus";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("review");
+  sm.addTransition("review", "done", (res) => res.count("PASS") >= 2);
+  sm.addTransition("review", "failed", (res) => res.any("FAIL") || res.count("PASS") < 2);
+  return sm;
+};
+`)
+		assert.Equal(t, "review", snap.Graph.StartState)
+	})
 }
 
 func TestBuildAcceptsRuntimeTaskGuardWithoutExecutingItAtBuildTime(t *testing.T) {
@@ -458,6 +656,43 @@ exports.workflow = () => {
 `)
 
 	assert.Equal(t, "check", snap.Graph.StartState)
+	ctx := context.Background()
+	clean := []workflow.LaunchOutcome{{Slot: "r", Role: "r", Model: "m", Outcome: "CLEAN"}}
+
+	withSkip, err := snap.Evaluate(ctx, "check", workflow.TaskContext{
+		ID: "T-1", Workflow: "wf", Step: "check", Round: 1, Data: map[string]string{"skip": "1"},
+	}, clean, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "fast", withSkip.Next)
+	require.Len(t, withSkip.Edges, 1)
+	assert.Equal(t, 0, withSkip.Edges[0].TransitionIdx)
+
+	withoutSkip, err := snap.Evaluate(ctx, "check", workflow.TaskContext{
+		ID: "T-1", Workflow: "wf", Step: "check", Round: 1, Data: map[string]string{},
+	}, clean, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "done", withoutSkip.Next)
+	require.Len(t, withoutSkip.Edges, 1)
+	assert.Equal(t, 1, withoutSkip.Edges[0].TransitionIdx)
+
+	noFallback := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "guarded with no fallback";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", new State(r.task().addOutcome("CLEAN", "ok")));
+  sm.addExit("done");
+  sm.setStartState("check");
+  sm.addTransition("check", "done", "CLEAN", (task) => task.get("allow") === "1");
+  return sm;
+};
+`)
+	_, err = noFallback.Evaluate(ctx, "check", workflow.TaskContext{
+		ID: "T-1", Workflow: "wf", Step: "check", Round: 1, Data: map[string]string{},
+	}, clean, nil)
+	require.Error(t, err, "unmatched guarded transition with no fallback must refuse with a reason")
+	assert.Contains(t, err.Error(), "check")
 }
 
 func TestUnlimitedLoopBuildsIsReportedAndMarkedOnDiagram(t *testing.T) {
@@ -528,6 +763,77 @@ exports.workflow = () => {
 	active := snap.Graph.Mermaid("review", taken)
 	assert.Contains(t, active, "2/3")
 	assert.Contains(t, active, "current")
+}
+
+func TestMermaidLinkStyleMatchesEmittedSubgraphEdgeOrderAndDrawsDescriptivePredicateLabels(t *testing.T) {
+	t.Run("linkStyle index points at unlimited subgraph edge, not top-level exit edge", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const dev = new Role("dev");
+exports.description = "subgraph unlimited loop";
+exports.workflow = () => {
+  const sub = new StateMachine("sub");
+  sub.addState("work", new State(dev.task().addOutcome("LOOP", "again").addOutcome("DONE", "ok")));
+  sub.addExit("out");
+  sub.setStartState("work");
+  sub.addTransition("work", "work", "LOOP");
+  sub.addTransition("work", "out", "DONE");
+
+  const sm = new StateMachine("wf");
+  sm.addState("sub", sub);
+  sm.addExit("done");
+  sm.setStartState("sub");
+  sm.addTransition("sub", "done", "out");
+  return sm;
+};
+`)
+		diagram := snap.Graph.Mermaid("", nil)
+		var edges []string
+		var linkIndices []int
+		linkRe := regexp.MustCompile(`^\s*linkStyle\s+(\d+)\b`)
+		for _, line := range strings.Split(diagram, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.Contains(trimmed, "==>") ||
+				strings.Contains(trimmed, "-->") ||
+				strings.Contains(trimmed, "<---") ||
+				strings.Contains(trimmed, "-.->") ||
+				strings.Contains(trimmed, "<-.-") {
+				edges = append(edges, trimmed)
+			}
+			if m := linkRe.FindStringSubmatch(line); m != nil {
+				idx, err := strconv.Atoi(m[1])
+				require.NoError(t, err)
+				linkIndices = append(linkIndices, idx)
+			}
+		}
+		require.NotEmpty(t, linkIndices, "unlimited loop must emit linkStyle:\n%s", diagram)
+		for _, idx := range linkIndices {
+			require.Less(t, idx, len(edges), "linkStyle index %d out of range:\n%s", idx, diagram)
+			assert.Contains(t, edges[idx], "LOOP", "linkStyle %d highlighted wrong edge %q:\n%s", idx, edges[idx], diagram)
+		}
+	})
+
+	t.Run("unlabeled predicates draw descriptive labels instead of cond", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "predicate labels";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(rev.task().addOutcome("CLEAN", "ok").addOutcome("FOUND", "bug")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("review");
+  sm.addTransition("review", "done", (r) => r.all("CLEAN"));
+  sm.addTransition("review", "failed", (r) => r.any("FOUND"));
+  return sm;
+};
+`)
+		diagram := snap.Graph.Mermaid("", nil)
+		assert.Contains(t, diagram, "CLEAN")
+		assert.Contains(t, diagram, "FOUND")
+		assert.NotContains(t, diagram, `"cond"`)
+	})
 }
 
 func TestDiscoverPrecedenceSharedModulesAndInvalidFiles(t *testing.T) {
@@ -817,14 +1123,18 @@ exports.workflow = () => {
 }
 
 func TestRunCodeAllowedProgramsDataPersistenceAndGitHelpers(t *testing.T) {
+	helper := buildTestCmd(t)
+	helperJS := strconv.Quote(helper)
+
 	snap := mustBuild(t, `
 const { StateMachine, State, reroute, REROUTED, git } = require("lgtm");
+const HELPER = `+helperJS+`;
 
 exports.description = "code step tests";
 exports.workflow = () => {
   const sm = new StateMachine("wf");
   sm.addState("echo_step", State.code(async (task, sh) => {
-    const out = await sh.must("printf", ["  hello world  \r\n"]);
+    const out = await sh.must(HELPER, ["-out", "  hello world  \r\n"]);
     task.set("greeting", out.stdout);
     task.set("temp", "drop-me");
     task.set("temp", null);
@@ -836,7 +1146,6 @@ exports.workflow = () => {
     const br = await git.branch(sh, task.worktree);
     await git.checkWorktree(sh, task.worktree, task.repo, br);
     await git.verifyCommit(sh, task, task.worktree);
-    await git.verifyCommit(sh, task, task.worktree);
     task.set("head", head);
     task.set("branch", br);
     return "OK";
@@ -847,8 +1156,8 @@ exports.workflow = () => {
   }).addOutcome(REROUTED, "switch"));
 
   sm.addState("fail_step", State.code(async (task, sh) => {
-    await sh("printf", ["before failure\n"]);
-    await sh.must("sh", ["-c", "echo boom >&2; exit 7"]);
+    await sh(HELPER, ["-out", "before failure\n"]);
+    await sh.must(HELPER, ["-err", "boom\n", "-exit", "7"]);
     return "OK";
   }).addOutcome("OK", "never"));
 
@@ -869,24 +1178,24 @@ exports.workflow = () => {
 	t.Run("refuses program not in allowed-programs naming program and key", func(t *testing.T) {
 		_, err := snap.RunCode(ctx, "echo_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{"git"})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "printf")
+		assert.Contains(t, err.Error(), helper)
 		assert.Contains(t, err.Error(), "allowed-programs")
 	})
 
 	t.Run("strips only trailing newlines and persists task.set mutations", func(t *testing.T) {
-		res, err := snap.RunCode(ctx, "echo_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir(), Data: map[string]string{}}, []string{"printf"})
+		res, err := snap.RunCode(ctx, "echo_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir(), Data: map[string]string{}}, []string{helper})
 		require.NoError(t, err)
 		assert.Equal(t, "OK", res.Outcome)
 		assert.Equal(t, "  hello world  ", res.Data["greeting"], "leading and trailing spaces are preserved")
 		assert.NotContains(t, res.Data, "temp", "setting null deletes key")
 		require.Len(t, res.Commands, 1)
-		assert.Equal(t, "printf", res.Commands[0].Program)
+		assert.Equal(t, helper, res.Commands[0].Program)
 		assert.Equal(t, "  hello world  ", res.Commands[0].Stdout)
 		assert.Equal(t, 0, res.Commands[0].ExitCode)
 	})
 
 	t.Run("failing sh.must returns error alongside commands already executed", func(t *testing.T) {
-		res, err := snap.RunCode(ctx, "fail_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{"printf", "sh"})
+		res, err := snap.RunCode(ctx, "fail_step", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{helper})
 		require.Error(t, err)
 		require.Len(t, res.Commands, 2)
 		assert.Equal(t, "before failure", res.Commands[0].Stdout)
@@ -901,7 +1210,7 @@ exports.workflow = () => {
 		assert.Equal(t, "other-wf", res.Reroute)
 	})
 
-	t.Run("git SDK helpers work with symlinked worktree and exported GIT_DIR", func(t *testing.T) {
+	t.Run("git SDK helpers work with symlinked worktree, exported GIT_DIR, and verifyCommit drift", func(t *testing.T) {
 		main, err := filepath.EvalSymlinks(t.TempDir())
 		require.NoError(t, err)
 		runGit(t, main, "init", "-q", "-b", "main")
@@ -930,6 +1239,31 @@ exports.workflow = () => {
 		assert.Equal(t, wantHead, res.Data["head"])
 		assert.Equal(t, "feat-1", res.Data["branch"])
 		assert.Equal(t, wantHead, res.Data["verified_commit"])
+
+		// Repeating verifyCommit with matching HEAD succeeds.
+		resRepeat, err := snap.RunCode(ctx, "git_step", workflow.TaskContext{
+			ID:       "T-1",
+			Repo:     main,
+			Worktree: linkDir,
+			Data:     res.Data,
+		}, []string{"git"})
+		require.NoError(t, err)
+		assert.Equal(t, wantHead, resRepeat.Data["verified_commit"])
+
+		// Advancing HEAD after verifyCommit recorded wantHead must refuse naming both SHAs.
+		runGit(t, wt, "commit", "-q", "--allow-empty", "-m", "drift")
+		newHead := runGit(t, wt, "rev-parse", "HEAD")
+		require.NotEqual(t, wantHead, newHead)
+
+		_, err = snap.RunCode(ctx, "git_step", workflow.TaskContext{
+			ID:       "T-1",
+			Repo:     main,
+			Worktree: linkDir,
+			Data:     res.Data,
+		}, []string{"git"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), wantHead)
+		assert.Contains(t, err.Error(), newHead)
 	})
 }
 

@@ -324,6 +324,27 @@ exports.workflow = () => {
   sm.addTransition("a", "done", (res) => res.all("CLEAN") || res.any("BOGUS"));
   return sm;
 };`,
+		"predicate catching SDK validation error for undeclared outcome": `
+const { StateMachine, State, Role } = require("lgtm");
+const r = new Role("r");
+exports.description = "x";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(r.task().addOutcome("PASS", "ok").addOutcome("FAIL", "bad")));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", (res) => {
+    try {
+      return res.any("PASSED");
+    } catch (_e) {
+      return false;
+    }
+  });
+  sm.addTransition("a", "done", "PASS");
+  sm.addTransition("a", "failed", "FAIL");
+  return sm;
+};`,
 		"predicate referencing unknown slot or role": `
 const { StateMachine, State, Role } = require("lgtm");
 const r = new Role("r");
@@ -763,6 +784,42 @@ exports.workflow = () => {
 `)
 		assert.Equal(t, "work", snap.Graph.StartState)
 	})
+
+	t.Run("split escalation alongside rerouted builds without falsely flagging escalation as reroute", func(t *testing.T) {
+		snap := mustBuild(t, `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "split escalation alongside rerouted";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("review", new State(
+    rev.task()
+      .addOutcome("PASS", "ok")
+      .addOutcome("FAIL", "bad")
+      .addOutcome(REROUTED, "switch")
+  ));
+  sm.addExit("done");
+  sm.addExit("failed");
+  sm.addExit("escalation");
+  sm.addExit(REROUTED);
+  sm.setStartState("review");
+  sm.addTransition("review", REROUTED, (r) => r.any(REROUTED));
+  sm.addTransition("review", "escalation", (r) => !r.all("PASS") && !r.all("FAIL"));
+  sm.addTransition("review", "done", "PASS");
+  sm.addTransition("review", "failed", "FAIL");
+  return sm;
+};
+`)
+		assert.Equal(t, "review", snap.Graph.StartState)
+		ev, err := snap.Evaluate(context.Background(), "review", workflow.TaskContext{
+			ID: "T-1", Workflow: "wf", Step: "review", Round: 1,
+		}, []workflow.LaunchOutcome{
+			{Slot: "rev", Role: "rev", Model: "m1", Outcome: "PASS"},
+			{Slot: "rev", Role: "rev", Model: "m2", Outcome: "FAIL"},
+		}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "escalation", ev.Next)
+	})
 }
 
 func TestBuildAcceptsRuntimeTaskGuardWithoutExecutingItAtBuildTime(t *testing.T) {
@@ -1118,6 +1175,46 @@ exports.workflow = () => {
 	assert.Contains(t, err.Error(), "half.js")
 }
 
+func TestDiscoverAndFindRefuseSymlinkEscapingWorkflowDirectory(t *testing.T) {
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "outside.js")
+	require.NoError(t, os.WriteFile(outsideFile, []byte(`
+const { Role } = require("lgtm");
+exports.dev = new Role("dev");
+`), 0o644))
+
+	configDir, repoDir := t.TempDir(), t.TempDir()
+	wfDir := filepath.Join(repoDir, "lgtm", "workflows")
+	libDir := filepath.Join(wfDir, "lib")
+	require.NoError(t, os.MkdirAll(libDir, 0o755))
+
+	relTarget, err := filepath.Rel(libDir, outsideFile)
+	require.NoError(t, err)
+	if err := os.Symlink(relTarget, filepath.Join(libDir, "escaped.js")); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(wfDir, "wf.js"), []byte(`
+const { StateMachine, State } = require("lgtm");
+const { dev } = require("./lib/escaped");
+exports.description = "symlink escape";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("a", new State(dev.task().addOutcome("DONE", "ok")));
+  sm.addExit("done");
+  sm.setStartState("a");
+  sm.addTransition("a", "done", "DONE");
+  return sm;
+};
+`), 0o644))
+
+	_, err = workflow.Find(configDir, repoDir, "wf")
+	require.Error(t, err, "Find must refuse requiring a relative symlink pointing outside the workflow directory")
+
+	_, err = workflow.Discover(configDir, repoDir)
+	require.Error(t, err, "Discover must refuse requiring a relative symlink pointing outside the workflow directory")
+}
+
 func TestSnapshotIsIsolatedFromLaterDiskEdits(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "roles.js"), []byte(`
@@ -1385,6 +1482,15 @@ exports.workflow = () => {
     return "OK";
   }).addOutcome("OK", "swallowed"));
 
+  sm.addState("rethrow_denied", State.code(async (task, sh) => {
+    try {
+      await sh("git", ["status"]);
+    } catch (_e) {
+      throw new Error("check failed");
+    }
+    return "OK";
+  }).addOutcome("OK", "rethrew"));
+
   sm.addExit("done");
   sm.addExit(REROUTED);
   sm.setStartState("echo_step");
@@ -1394,7 +1500,8 @@ exports.workflow = () => {
   sm.addTransition("reroute_step", REROUTED, REROUTED);
   sm.addTransition("fail_step", "env_step", "OK");
   sm.addTransition("env_step", "swallow_denied", "OK");
-  sm.addTransition("swallow_denied", "done", "OK");
+  sm.addTransition("swallow_denied", "rethrow_denied", "OK");
+  sm.addTransition("rethrow_denied", "done", "OK");
   return sm;
 };
 `)
@@ -1451,6 +1558,15 @@ exports.workflow = () => {
 		res, err := snap.RunCode(ctx, "swallow_denied", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{"git"})
 		require.Error(t, err, "caught allowed-programs refusal must still fail RunCode")
 		assert.Contains(t, err.Error(), "allowed-programs")
+		assert.Empty(t, res.Commands)
+	})
+
+	t.Run("catching allowed-programs denial and throwing replacement error still reports allowed-programs refusal", func(t *testing.T) {
+		res, err := snap.RunCode(ctx, "rethrow_denied", workflow.TaskContext{ID: "T-1", Repo: t.TempDir()}, []string{helper})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "git")
+		assert.Contains(t, err.Error(), "allowed-programs")
+		assert.NotContains(t, err.Error(), "check failed")
 		assert.Empty(t, res.Commands)
 	})
 

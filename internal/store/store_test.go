@@ -420,10 +420,16 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 	}
 	require.Error(t, probeErr, "db.Change must hold SQLite BEGIN IMMEDIATE write lock before writing")
 
+	db2, err := store.Open(db.Path)
+	require.NoError(t, err)
+	defer db2.Close()
+
+	g2Started := make(chan struct{})
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		errs[1] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
+		close(g2Started)
+		errs[1] = db2.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
 			if !g1Wrote.Load() {
 				g2EnteredBeforeG1Commit.Store(true)
 			}
@@ -447,10 +453,11 @@ func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.
 		})
 	}()
 
+	<-g2Started
 	select {
 	case <-g2InTx:
-		t.Error("second db.Change entered callback while first transaction still held write lock")
-	default:
+		require.Fail(t, "second db.Change entered callback while first transaction still held write lock")
+	case <-time.After(50 * time.Millisecond):
 	}
 	releaseG1Fn()
 	wg.Wait()

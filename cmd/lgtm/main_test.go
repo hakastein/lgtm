@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +50,7 @@ type env struct {
 	data     string
 	prices   string
 	skills   string
+	cmd      func(dir string, args ...string) *exec.Cmd
 	run      func(dir string, args ...string) (string, error)
 	runSplit func(dir string, args ...string) (stdout, stderr string, err error)
 }
@@ -105,6 +108,12 @@ func workspaceWithPersonal(t *testing.T, repoYAML, localYAML, personalOverride s
 		data:   data,
 		prices: prices,
 		skills: skills,
+		cmd: func(workdir string, args ...string) *exec.Cmd {
+			cmd := exec.Command(lgtm, args...)
+			cmd.Dir = workdir
+			cmd.Env = makeEnv()
+			return cmd
+		},
 		run: func(workdir string, args ...string) (string, error) {
 			cmd := exec.Command(lgtm, args...)
 			cmd.Dir = workdir
@@ -542,7 +551,7 @@ exports.workflow = () => {
 		assert.Equal(t, "pending", byModel["m1"].Status)
 	})
 
-	t.Run("two models of the same slot both report and advance cleanly", func(t *testing.T) {
+	t.Run("two models of the same slot both report concurrently and advance cleanly", func(t *testing.T) {
 		w := workspace(t, "", "models:\n  dev: [m1, m2]\n")
 		writeWorkflow(t, w.repo, "live", wfSrc)
 		out, err := w.run(w.repo, "run", "start")
@@ -550,14 +559,147 @@ exports.workflow = () => {
 		out, err = w.run(w.repo, "task", "create", "T-MULTI", "--workflow", "live", "--reason", "two models")
 		require.NoError(t, err, out)
 
-		out, err = w.run(w.repo, "task", "report", "T-MULTI", "dev", "DONE", "--model", "m1", "--file", writeAnswerFile(t, "answer m1\n"))
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", "T-MULTI", "dev", "DONE", "--model", "m2", "--file", writeAnswerFile(t, "answer m2\n"))
-		require.NoError(t, err, out)
+		db, err := store.Open(filepath.Join(w.data, "lgtm", "lgtm.db"))
+		require.NoError(t, err)
+		defer db.Close()
+		runID, err := db.Run(w.repo)
+		require.NoError(t, err)
+
+		lockHeld := make(chan struct{})
+		releaseLock := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseLock) }) }
+		defer release()
+
+		errRelease := errors.New("release hold lock")
+		lockDone := make(chan error, 1)
+		var lockErr error
+		var waitLockOnce sync.Once
+		waitLock := func() {
+			waitLockOnce.Do(func() {
+				release()
+				lockErr = <-lockDone
+			})
+		}
+		go func() {
+			lockDone <- db.Change(runID, store.Call{Time: time.Now(), Command: "hold", Task: "T-MULTI", Actor: store.ActorOrchestrator}, func(tx *store.Tx) error {
+				close(lockHeld)
+				<-releaseLock
+				return errRelease
+			})
+		}()
+		defer waitLock()
+		<-lockHeld
+
+		type reportResult struct {
+			out string
+			err error
+		}
+		startReport := func(model, body string) <-chan reportResult {
+			cmd := w.cmd(w.repo, "task", "report", "T-MULTI", "dev", "DONE", "--model", model, "--file", writeAnswerFile(t, body))
+			var buf bytes.Buffer
+			cmd.Stdout = &buf
+			cmd.Stderr = &buf
+			require.NoError(t, cmd.Start())
+			ch := make(chan reportResult, 1)
+			done := make(chan struct{})
+			go func() {
+				err := cmd.Wait()
+				ch <- reportResult{out: buf.String(), err: err}
+				close(done)
+			}()
+			t.Cleanup(func() {
+				waitLock()
+				select {
+				case <-done:
+				default:
+					if cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					<-done
+				}
+			})
+			return ch
+		}
+
+		res1Ch := startReport("m1", "answer m1\n")
+		res2Ch := startReport("m2", "answer m2\n")
+
+		// Hold the SQLite write lock long enough for both processes to finish reading pre-transaction
+		// state in WAL mode and contend on db.Change's BEGIN IMMEDIATE lock.
+		select {
+		case r := <-res1Ch:
+			require.Failf(t, "m1 report exited while SQLite write lock was held", "err=%v out=%s", r.err, r.out)
+		case r := <-res2Ch:
+			require.Failf(t, "m2 report exited while SQLite write lock was held", "err=%v out=%s", r.err, r.out)
+		case <-time.After(400 * time.Millisecond):
+		}
+
+		waitLock()
+		require.ErrorIs(t, lockErr, errRelease)
+
+		res1 := <-res1Ch
+		res2 := <-res2Ch
+		require.NoError(t, res1.err, res1.out)
+		require.NoError(t, res2.err, res2.out)
+
+		st, err := db.State(runID)
+		require.NoError(t, err)
+		reports := st.Tasks["T-MULTI"].Visits[0].Reports
+		require.Len(t, reports, 2, "concurrent reports for m1 and m2 must both persist without overwriting seq 1")
+		assert.Equal(t, []int{1, 2}, []int{reports[0].Seq, reports[1].Seq})
+		assert.ElementsMatch(t, []string{"m1", "m2"}, []string{reports[0].Model, reports[1].Model})
 
 		advOut, err := w.run(w.repo, "task", "advance", "T-MULTI")
 		require.NoError(t, err, advOut)
 		assert.Contains(t, advOut, "step: done")
+	})
+
+	t.Run("case-insensitive same-slot model switch assigns attempt 2 without overwriting prior answer or attachments", func(t *testing.T) {
+		w := workspace(t, "", "models:\n  dev: [Opus, B]\n")
+		writeWorkflow(t, w.repo, "live", wfSrc)
+		out, err := w.run(w.repo, "run", "start")
+		require.NoError(t, err, out)
+		out, err = w.run(w.repo, "task", "create", "T-CASE", "--workflow", "live", "--reason", "case switch")
+		require.NoError(t, err, out)
+
+		att1 := filepath.Join(t.TempDir(), "note.txt")
+		require.NoError(t, os.WriteFile(att1, []byte("attach-Opus"), 0o644))
+		stdout, stderr, err := w.runSplit(w.repo, "task", "report", "T-CASE", "dev", "DONE",
+			"--model", "Opus", "--file", writeAnswerFile(t, "by Opus\n"), "--attach", att1)
+		require.NoError(t, err, stdout+stderr)
+		var rep1 map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(stdout), &rep1), stdout)
+		ans1Path, _ := rep1["answer"].(string)
+		require.NotEmpty(t, ans1Path)
+		assert.Equal(t, "1-dev-Opus.md", filepath.Base(ans1Path))
+
+		require.NoError(t, os.WriteFile(filepath.Join(w.repo, "lgtm.local.yaml"), []byte("models:\n  dev: [opus, B]\n"), 0o644))
+		att2 := filepath.Join(t.TempDir(), "note.txt")
+		require.NoError(t, os.WriteFile(att2, []byte("attach-opus"), 0o644))
+		stdout, stderr, err = w.runSplit(w.repo, "task", "report", "T-CASE", "dev", "DONE",
+			"--model", "opus", "--file", writeAnswerFile(t, "by opus\n"), "--attach", att2)
+		require.NoError(t, err, stdout+stderr)
+		var rep2 map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(stdout), &rep2), stdout)
+		assert.Equal(t, 2, rep2["attempt"], "case-insensitive same-slot model switch must advance to attempt 2")
+		ans2Path, _ := rep2["answer"].(string)
+		require.NotEmpty(t, ans2Path)
+		assert.Equal(t, "1.2-dev-opus.md", filepath.Base(ans2Path))
+
+		got1, err := os.ReadFile(ans1Path)
+		require.NoError(t, err)
+		assert.Equal(t, "by Opus\n", string(got1), "Opus answer must remain untouched")
+		gotAtt1, err := os.ReadFile(filepath.Join(strings.TrimSuffix(ans1Path, ".md"), "note.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "attach-Opus", string(gotAtt1), "Opus attachment must remain untouched")
+
+		got2, err := os.ReadFile(ans2Path)
+		require.NoError(t, err)
+		assert.Equal(t, "by opus\n", string(got2))
+		gotAtt2, err := os.ReadFile(filepath.Join(strings.TrimSuffix(ans2Path, ".md"), "note.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "attach-opus", string(gotAtt2))
 	})
 }
 
@@ -1223,7 +1365,85 @@ exports.workflow = () => {
 		single := showByModel()
 		require.Len(t, single, 1)
 		require.Len(t, single["A"].Helpers, 1)
-		assert.Equal(t, filepath.Join(helpersDir, "developer", "1-writer.md"), single["A"].Helpers[0].Brief)
+		assert.Equal(t, filepath.Join(helpersDir, "developer-A", "1-writer.md"), single["A"].Helpers[0].Brief,
+			"shrinking to [A] when A already has a stored 1-developer-A.md brief must preserve developer-A helper scope")
+
+		out, err = w.run(w.repo, "task", "create", "T-HELP-SINGLE", "--workflow", "helpers", "--reason", "single model helper")
+		require.NoError(t, err, out)
+		stdout, stderr, err := w.runSplit(w.repo, "task", "show", "T-HELP-SINGLE")
+		require.NoError(t, err, stdout+stderr)
+		var singleTaskView parsedTaskView
+		require.NoError(t, yaml.Unmarshal([]byte(stdout), &singleTaskView), stdout)
+		require.Len(t, singleTaskView.Launches, 1)
+		require.Len(t, singleTaskView.Launches[0].Helpers, 1)
+		singleHelpersDir := filepath.Join(w.repo, ".lgtm", "tasks", "T-HELP-SINGLE", "briefs", "work", "helpers")
+		assert.Equal(t, filepath.Join(singleHelpersDir, "developer", "1-writer.md"), singleTaskView.Launches[0].Helpers[0].Brief)
+	})
+
+	t.Run("helper briefs preserve parent model scope across relaunch shrink and switch", func(t *testing.T) {
+		w := workspace(t, "", "models:\n  developer: [A, B]\n  writer: [W]\n")
+		writeWorkflow(t, w.repo, "helpers", `
+const { StateMachine, State, Role } = require("lgtm");
+const writer = new Role("writer", (b) => b.say("write prose"));
+const dev = new Role("developer", (b) => {
+  b.say("implement");
+  b.helper(writer, "polish");
+});
+exports.description = "Relaunch shrink and switch helper paths";
+exports.workflow = () => {
+  const sm = new StateMachine("helpers");
+  sm.addState("work", new State(dev.task("go").addOutcome("DONE", "done")));
+  sm.addExit("done");
+  sm.setStartState("work");
+  sm.addTransition("work", "done", "DONE");
+  return sm;
+};
+`)
+		out, err := w.run(w.repo, "run", "start")
+		require.NoError(t, err, out)
+		out, err = w.run(w.repo, "task", "create", "T-HELP-REL", "--workflow", "helpers", "--reason", "relaunch shrink switch")
+		require.NoError(t, err, out)
+
+		out, err = w.run(w.repo, "task", "report", "T-HELP-REL", "developer", "DONE", "--model", "A", "--file", writeAnswerFile(t, "A v1\n"))
+		require.NoError(t, err, out)
+		out, err = w.run(w.repo, "task", "report", "T-HELP-REL", "developer", "DONE", "--model", "B", "--file", writeAnswerFile(t, "B v1\n"))
+		require.NoError(t, err, out)
+
+		out, err = w.run(w.repo, "task", "relaunch", "T-HELP-REL", "developer", "--model", "A")
+		require.NoError(t, err, out)
+		out, err = w.run(w.repo, "task", "relaunch", "T-HELP-REL", "developer", "--model", "B")
+		require.NoError(t, err, out)
+
+		helpersDir := filepath.Join(w.repo, ".lgtm", "tasks", "T-HELP-REL", "briefs", "work", "helpers")
+		showFirst := func() parsedLaunch {
+			stdout, stderr, err := w.runSplit(w.repo, "task", "show", "T-HELP-REL")
+			require.NoError(t, err, stdout+stderr)
+			var view parsedTaskView
+			require.NoError(t, yaml.Unmarshal([]byte(stdout), &view), stdout)
+			require.Len(t, view.Launches, 1)
+			return view.Launches[0]
+		}
+
+		require.NoError(t, os.WriteFile(filepath.Join(w.repo, "lgtm.local.yaml"), []byte(
+			"models:\n  developer: [A]\n  writer: [W]\n",
+		), 0o644))
+		launchA := showFirst()
+		require.Len(t, launchA.Helpers, 1)
+		wantA := filepath.Join(helpersDir, "developer-A", "1.2-writer.md")
+		assert.Equal(t, wantA, launchA.Helpers[0].Brief)
+
+		out, err = w.run(w.repo, "task", "report", "T-HELP-REL", "developer", "DONE", "--file", writeAnswerFile(t, "A v2\n"))
+		require.NoError(t, err, out)
+
+		require.NoError(t, os.WriteFile(filepath.Join(w.repo, "lgtm.local.yaml"), []byte(
+			"models:\n  developer: [B]\n  writer: [W]\n",
+		), 0o644))
+		launchB := showFirst()
+		require.Len(t, launchB.Helpers, 1)
+		wantB := filepath.Join(helpersDir, "developer-B", "1.2-writer.md")
+		assert.Equal(t, wantB, launchB.Helpers[0].Brief)
+		assert.NotEqual(t, launchA.Helpers[0].Brief, launchB.Helpers[0].Brief,
+			"shrinking [A,B] to [A] then switching to [B] must keep helper briefs distinct")
 	})
 }
 

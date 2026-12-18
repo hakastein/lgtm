@@ -462,3 +462,29 @@ exports.workflow = () => {
 	require.NotEmpty(t, res.Steps[1].Briefs[0].Items)
 	assert.Equal(t, "rev:1,rev:2,test:1", res.Steps[1].Briefs[0].Items[0].Value)
 }
+
+func TestWalkRefusesReroutedExitWithoutTargetWorkflow(t *testing.T) {
+	snap := mustBuild(t, `
+const { StateMachine, State, Role, REROUTED } = require("lgtm");
+const rev = new Role("rev");
+exports.description = "walk empty reroute target";
+exports.workflow = () => {
+  const sm = new StateMachine("wf");
+  sm.addState("check", new State(
+    rev.task("check").addOutcome("PASS", "ok").addOutcome(REROUTED, "switch")
+  ));
+  sm.addExit("done");
+  sm.addExit(REROUTED);
+  sm.setStartState("check");
+  sm.addTransition("check", REROUTED, (r) => r.count("PASS") >= 2);
+  sm.addTransition("check", "done", "PASS");
+  sm.addTransition("check", REROUTED, REROUTED);
+  return sm;
+};
+`)
+
+	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
+	require.Error(t, err, "reaching top-level rerouted exit without a reroute target must be refused")
+	assert.Contains(t, err.Error(), "rerouted")
+	assert.Contains(t, err.Error(), "target")
+}

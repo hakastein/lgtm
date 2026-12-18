@@ -275,26 +275,26 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 		Digest:     "d2",
 		Modules:    map[string]string{"feature.js": "exports.description='f';"},
 		Graph: workflow.Graph{
-			StartState: "work",
-			Order:      []string{"work", "tests", "done"},
+			StartState: "tests",
+			Order:      []string{"tests", "work", "done"},
 			States: map[string]workflow.StateSpec{
-				"work": {
-					Name: "work", Kind: workflow.KindAgent,
-					Assignments: []workflow.AssignmentSpec{
-						{Slot: "developer", Role: "developer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
-					},
-				},
 				"tests": {
 					Name: "tests", Kind: workflow.KindAgent,
 					Assignments: []workflow.AssignmentSpec{
 						{Slot: "test-writer", Role: "test-writer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
 					},
 				},
+				"work": {
+					Name: "work", Kind: workflow.KindAgent,
+					Assignments: []workflow.AssignmentSpec{
+						{Slot: "developer", Role: "developer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
+					},
+				},
 				"done": {Name: "done", Kind: workflow.KindExit},
 			},
 			Transitions: map[string][]workflow.TransitionSpec{
-				"work":  {{From: "work", Idx: 0, To: "tests", Outcome: "DONE"}},
-				"tests": {{From: "tests", Idx: 0, To: "done", Outcome: "DONE"}},
+				"tests": {{From: "tests", Idx: 0, To: "work", Outcome: "DONE"}},
+				"work":  {{From: "work", Idx: 0, To: "done", Outcome: "DONE"}},
 			},
 		},
 	}
@@ -316,13 +316,13 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 		Round:          1,
 		Visits: []pipeline.Visit{
 			{
-				Step: "tests", Round: 2, Entered: t0, Left: t0.Add(5 * time.Minute), Outcome: "DONE",
+				Step: "tests", Round: 2, Entered: t0, Left: t0.Add(2 * time.Minute), Outcome: "DONE",
 				Briefs: []pipeline.VisitBrief{
 					{Seq: 0, Kind: "assignment", Slot: "test-writer", Role: "test-writer"},
 				},
 			},
 			{
-				Step: "work", Round: 1, Entered: t0.Add(5 * time.Minute),
+				Step: "work", Round: 1, Entered: t0.Add(2 * time.Minute),
 				Briefs: []pipeline.VisitBrief{
 					{Seq: 0, Kind: "assignment", Slot: "developer", Role: "developer"},
 					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer"},
@@ -338,27 +338,27 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 	orchJournal := filepath.Join(projects, "orch.jsonl")
 	writeJournal(t, orchJournal,
 		prompt("orch", 0, "run the queue"),
-		answer("orch", 1, "o1", "claude-opus-5-5", 100, 10),
-		spawned("orch", 2, "h1"),
-		spawned("orch", 3, "h2"),
-		spawned("orch", 4, "h3"),
-		spawned("orch", 5, "leg"),
-	)
-	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h1.jsonl"),
-		prompt("orch", 2, "Follow the brief at "+briefHelperA),
-		answer("orch", 2.5, "h1a", "claude-opus-5-5", 200, 10),
-	)
-	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h2.jsonl"),
-		prompt("orch", 3, "Follow the brief at "+briefHelperB),
-		answer("orch", 3.5, "h2a", "claude-opus-5-5", 250, 15),
-	)
-	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h3.jsonl"),
-		prompt("orch", 4, "Follow the brief at "+briefHelperMulti),
-		answer("orch", 4.5, "h3a", "claude-opus-5-5", 150, 5),
+		answer("orch", 0.5, "o1", "claude-opus-5-5", 100, 10),
+		spawned("orch", 1, "leg"),
+		spawned("orch", 3, "h1"),
+		spawned("orch", 4, "h2"),
+		spawned("orch", 5, "h3"),
 	)
 	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-leg.jsonl"),
-		prompt("orch", 5, "Follow the brief at "+briefLegacy),
-		answer("orch", 5.5, "lega", "claude-opus-5-5", 400, 20),
+		prompt("orch", 1, "Follow the brief at "+briefLegacy),
+		answer("orch", 1.5, "lega", "claude-opus-5-5", 400, 20),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h1.jsonl"),
+		prompt("orch", 3, "Follow the brief at "+briefHelperA),
+		answer("orch", 3.5, "h1a", "claude-opus-5-5", 200, 10),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h2.jsonl"),
+		prompt("orch", 4, "Follow the brief at "+briefHelperB),
+		answer("orch", 4.5, "h2a", "claude-opus-5-5", 250, 15),
+	)
+	writeJournal(t, filepath.Join(projects, "orch", "subagents", "agent-h3.jsonl"),
+		prompt("orch", 5, "Follow the brief at "+briefHelperMulti),
+		answer("orch", 5.5, "h3a", "claude-opus-5-5", 150, 5),
 	)
 
 	rec, err := usage.Hook(db.Cache, "claude", []byte(toJSON(line{

@@ -15,7 +15,7 @@ The brief's helpers do the parts of the work their role files cover; the result 
 
 When your assignment is to resolve conflicts with the target branch, or the orchestrator tells you during development that the target branch moved and conflicts (when this launch's assignment is only conflict resolution, this section replaces steps 1–5 above — do not act on earlier review or triage answers in `answers`, because tests and development follow):
 
-1. Check whether merging the current target branch still produces a conflict. If it does not, abort without committing and answer with `Merged: none` and why.
+1. Check whether merging the current target branch still produces a conflict. If it does not, leave the target unmerged and report `Merged: none` and why in your answer — stop here only when this launch's assignment is conflict resolution alone; otherwise continue steps 1–5.
 2. Merge the target branch and resolve every conflict so the intent of both sides holds — this task's design, answers and owner gate decisions in `Material` on one side, and the target's commits on the other.
 3. Test changes are limited to conflicts in tests and tests broken by the merge; touch no other test.
 4. Run the brief's checks and commit.

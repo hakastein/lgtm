@@ -137,7 +137,7 @@ flowchart LR
   %% review-triage FIX_TESTS → tests ≤ 3 caps 2 loops through tests, review-gate, development, review, review-triage
 ```
 
-A minor fix found by CI or on the pull request goes to the developer and back to CI, and everything larger goes the whole way. When the branch conflicts with the target branch, the developer merges the target branch and resolves the conflicts at `resolve-conflicts`, and the task runs through tests, development, review, QA and CI again.
+A minor fix found by CI or on the pull request goes to the developer and back to CI, and everything larger goes the whole way. When the branch conflicts with the target branch, an active developer at `development` merges it into the work in progress; otherwise the developer merges the target branch and resolves the conflicts at `resolve-conflicts`, and the task runs through tests, development, review, QA and CI again.
 
 ## Why
 
@@ -248,7 +248,7 @@ To share a setup, commit `lgtm.yaml` to the repository, or hand someone your fil
 | [`developer`](skills/lgtm/developer.md) | development, minor-fix, resolve-conflicts | production code until the test writer's tests pass; at `minor-fix`, makes a minor fix found at CI or on the pull request using [minor-fix.md](skills/lgtm/minor-fix.md); at `resolve-conflicts`, merges the target branch and resolves conflicts |
 | [`writer`](skills/lgtm/writer.md) | the developer's helper | the documents, comments and messages for people the developer asks for, true to the code and in the form of their genre |
 | [`reviewer-task`](skills/lgtm/reviewer.md) | review | does the diff do what the task asks, and nothing beyond |
-| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour, and did only a test writer change them |
+| [`reviewer-tests`](skills/lgtm/reviewer.md) | review | do the tests check the task's behaviour, and were test changes made only by a test writer (or by a developer resolving a target-branch merge) |
 | [`security-check`](skills/lgtm/security.md) | review | are the measures in the diff |
 | [`architect-check`](skills/lgtm/architect.md) | review | does the diff follow the design, module boundaries and the repository's rules |
 | [`qa`](skills/lgtm/qa.md) | qa | uses the result the way its consumer will |

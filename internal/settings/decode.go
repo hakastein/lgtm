@@ -12,8 +12,6 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
-
-	"github.com/hakastein/lgtm/internal/machine"
 )
 
 func decode(source string, doc map[string]any) (*Settings, error) {
@@ -21,7 +19,7 @@ func decode(source string, doc map[string]any) (*Settings, error) {
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		Result: &s, TagName: "json", ErrorUnused: true, RootName: root,
 		MatchName:  func(key, field string) bool { return key == field },
-		DecodeHook: mapstructure.ComposeDecodeHookFunc(machine.TransitionForms, strict),
+		DecodeHook: strict,
 	})
 	if err != nil {
 		return nil, err

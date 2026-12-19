@@ -1,5 +1,5 @@
-// Package rundir owns the file layout of a run's .lgtm directory: building and validating task paths, listing a
-// step's answers, removing a task's folder, and parsing brief paths back out of session prompts.
+// Package rundir owns the file layout of a run's .lgtm directory: building and validating task paths, writing answers
+// and attachments, checking step launch collisions, removing a task's folder, and parsing brief paths out of prompts.
 package rundir
 
 import (
@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,16 +15,25 @@ import (
 const (
 	dirName      = ".lgtm"
 	briefsDir    = "briefs"
+	helpersDir   = "helpers"
 	taskFileName = "task.md"
 )
 
 // Launch is what a brief path in a session's prompt names.
 type Launch struct {
-	Brief string
-	Task  string
-	Role  string
+	Brief   string
+	Task    string
+	Step    string
+	Slot    string
+	Model   string
+	Round   int
+	Attempt int
+}
+
+// LaunchKey identifies one launch (assignment or helper) at a step for collision checking.
+type LaunchKey struct {
+	Slot  string
 	Model string
-	Round int
 }
 
 // Root returns the run directory under main.
@@ -62,31 +70,51 @@ func Step(name string) error {
 }
 
 // Brief returns the path of a launch's brief under root.
-func Brief(root, id, step string, round int, role, model string) (string, error) {
-	stem, err := launchStem(id, step, round, role, model)
+func Brief(root, id, step string, round, attempt int, slot, model string) (string, error) {
+	stem, err := launchStem(id, step, round, attempt, slot, model)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(root, "tasks", id, briefsDir, step, stem+".md"), nil
 }
 
+// HelperBrief scopes a helper brief under its parent's slot and optional model
+// suffix so distinct parent brief stems (by model suffix or attempt) do not collide.
+func HelperBrief(root, id, step, parentSlot, parentModel string, round, attempt int, helperSlot, helperModel string) (string, error) {
+	if err := Segment(parentSlot); err != nil {
+		return "", err
+	}
+	parentDir := parentSlot
+	if parentModel != "" {
+		if err := Segment(parentModel); err != nil {
+			return "", err
+		}
+		parentDir = parentSlot + "-" + parentModel
+	}
+	stem, err := launchStem(id, step, round, attempt, helperSlot, helperModel)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "tasks", id, briefsDir, step, helpersDir, parentDir, stem+".md"), nil
+}
+
 // Answer returns the path of a launch's answer under root.
-func Answer(root, id, step string, round int, role, model string) (string, error) {
-	stem, err := launchStem(id, step, round, role, model)
+func Answer(root, id, step string, round, attempt int, slot, model string) (string, error) {
+	stem, err := launchStem(id, step, round, attempt, slot, model)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(root, "tasks", id, step, stem+".md"), nil
 }
 
-func launchStem(id, step string, round int, role, model string) (string, error) {
+func launchStem(id, step string, round, attempt int, slot, model string) (string, error) {
 	if err := Segment(id); err != nil {
 		return "", err
 	}
 	if err := Step(step); err != nil {
 		return "", err
 	}
-	if err := Segment(role); err != nil {
+	if err := Segment(slot); err != nil {
 		return "", err
 	}
 	if model != "" {
@@ -97,10 +125,17 @@ func launchStem(id, step string, round int, role, model string) (string, error) 
 	if round < 1 {
 		return "", fmt.Errorf("round %d must be at least 1", round)
 	}
-	if model == "" {
-		return fmt.Sprintf("%d-%s", round, role), nil
+	if attempt < 1 {
+		return "", fmt.Errorf("attempt %d must be at least 1", attempt)
 	}
-	return fmt.Sprintf("%d-%s-%s", round, role, model), nil
+	prefix := strconv.Itoa(round)
+	if attempt > 1 {
+		prefix = fmt.Sprintf("%d.%d", round, attempt)
+	}
+	if model == "" {
+		return fmt.Sprintf("%s-%s", prefix, slot), nil
+	}
+	return fmt.Sprintf("%s-%s-%s", prefix, slot, model), nil
 }
 
 // TaskFile returns the path of the task file under root.
@@ -113,11 +148,34 @@ func TaskFile(root, id string) (string, error) {
 
 // Write stores a launch's answer and replaces its attachments folder with attachments, returning the answer's path.
 // All paths and attachments are validated and read before anything is written.
-func Write(root, id, step string, round int, role, model string, answer []byte, attachments []string) (string, error) {
-	stem, err := launchStem(id, step, round, role, model)
+func Write(root, id, step string, round, attempt int, slot, model string, answer []byte, attachments []string) (string, error) {
+	stem, err := launchStem(id, step, round, attempt, slot, model)
 	if err != nil {
 		return "", err
 	}
+	stepDir := filepath.Join(root, "tasks", id, step)
+	return writeAnswerFiles(filepath.Join(stepDir, stem+".md"), filepath.Join(stepDir, stem), answer, attachments)
+}
+
+// WriteAt stores a launch's answer at answerPath (which must reside under root and end in .md)
+// and replaces its sibling attachments folder with attachments.
+func WriteAt(root, answerPath string, answer []byte, attachments []string) (string, error) {
+	if root == "" || answerPath == "" {
+		return "", errors.New("answer path is empty")
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanAns := filepath.Clean(answerPath)
+	rel, err := filepath.Rel(cleanRoot, cleanAns)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("answer path %q is outside run directory %q", answerPath, root)
+	}
+	if !strings.HasSuffix(cleanAns, ".md") {
+		return "", fmt.Errorf("answer path %q must end in .md", answerPath)
+	}
+	return writeAnswerFiles(cleanAns, strings.TrimSuffix(cleanAns, ".md"), answer, attachments)
+}
+
+func writeAnswerFiles(answerPath, attachDir string, answer []byte, attachments []string) (string, error) {
 	type fileData struct {
 		name string
 		data []byte
@@ -142,10 +200,7 @@ func Write(root, id, step string, round int, role, model string, answer []byte, 
 		}
 		files = append(files, fileData{name: base, data: data})
 	}
-	stepDir := filepath.Join(root, "tasks", id, step)
-	answerPath := filepath.Join(stepDir, stem+".md")
-	attachDir := filepath.Join(stepDir, stem)
-	if err := os.MkdirAll(stepDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(answerPath), 0o755); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(answerPath, answer, 0o644); err != nil {
@@ -167,83 +222,6 @@ func Write(root, id, step string, round int, role, model string, answer []byte, 
 	return answerPath, nil
 }
 
-// Answers lists the existing answer files of step for task id under root, oldest round first by the numeric round
-// prefix. Only files named <n>-<name>.md with n >= 1 and a valid segment name are listed; a missing step folder
-// returns an empty list.
-func Answers(root, id, step string) ([]string, error) {
-	if err := Segment(id); err != nil {
-		return nil, err
-	}
-	if err := Step(step); err != nil {
-		return nil, err
-	}
-	dir := filepath.Join(root, "tasks", id, step)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	type item struct {
-		round int
-		name  string
-	}
-	var items []item
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		stem, ok := strings.CutSuffix(name, ".md")
-		if !ok {
-			continue
-		}
-		prefix, rest, ok := strings.Cut(stem, "-")
-		if !ok {
-			continue
-		}
-		n, err := strconv.Atoi(prefix)
-		if err != nil || n < 1 || strconv.Itoa(n) != prefix {
-			continue
-		}
-		if err := Segment(rest); err != nil {
-			continue
-		}
-		items = append(items, item{round: n, name: name})
-	}
-	slices.SortFunc(items, func(a, b item) int {
-		if a.round != b.round {
-			return a.round - b.round
-		}
-		return strings.Compare(a.name, b.name)
-	})
-	out := make([]string, len(items))
-	for i, it := range items {
-		out[i] = filepath.Join(dir, it.name)
-	}
-	return out, nil
-}
-
-// TaskAnswers returns the existing answer files of task id for each step in steps that has answers, keyed by step,
-// oldest round first. Steps without answers are omitted; a task with no answers gives an empty map.
-func TaskAnswers(root, id string, steps []string) (map[string][]string, error) {
-	if err := Segment(id); err != nil {
-		return nil, err
-	}
-	out := map[string][]string{}
-	for _, step := range steps {
-		answers, err := Answers(root, id, step)
-		if err != nil {
-			return nil, err
-		}
-		if len(answers) > 0 {
-			out[step] = answers
-		}
-	}
-	return out, nil
-}
-
 // Remove deletes tasks/<id>/ under root. It refuses an ID Segment refuses, and succeeds when the folder does not exist.
 func Remove(root, id string) error {
 	if err := Segment(id); err != nil {
@@ -252,56 +230,104 @@ func Remove(root, id string) error {
 	return os.RemoveAll(filepath.Join(root, "tasks", id))
 }
 
-// CheckLaunch refuses a launch whose <role>[-<model>] stem ends in .md or does not split back into role and model against roles.
-func CheckLaunch(role, model string, roles []string) error {
-	stem := role
-	if model != "" {
-		stem += "-" + model
+// CheckStepLaunches refuses launches (assignments and helpers) whose slot or model ends in .md, share a stem, or do
+// not split unambiguously back to their own (slot, model) against the step's slots.
+func CheckStepLaunches(launches []LaunchKey) error {
+	slotSet := make(map[string]bool, len(launches))
+	slots := make([]string, 0, len(launches))
+	for _, l := range launches {
+		if err := Segment(l.Slot); err != nil {
+			return fmt.Errorf("slot %q: %w", l.Slot, err)
+		}
+		if strings.HasSuffix(strings.ToLower(l.Slot), ".md") {
+			return fmt.Errorf("slot %q must not end in .md", l.Slot)
+		}
+		if l.Model != "" {
+			if err := Segment(l.Model); err != nil {
+				return fmt.Errorf("model %q: %w", l.Model, err)
+			}
+			if strings.HasSuffix(strings.ToLower(l.Model), ".md") {
+				return fmt.Errorf("model %q must not end in .md", l.Model)
+			}
+		}
+		if !slotSet[l.Slot] {
+			slotSet[l.Slot] = true
+			slots = append(slots, l.Slot)
+		}
 	}
-	if strings.HasSuffix(stem, ".md") {
-		return fmt.Errorf("launch name %s ends in .md", stem)
-	}
-	gotRole, gotModel := splitRoleModel(stem, roles)
-	if gotRole != role || gotModel != model {
-		return fmt.Errorf("launch name %s reads as another role's", stem)
+	seen := make(map[string]bool, len(launches))
+	for _, l := range launches {
+		stem := l.Slot
+		if l.Model != "" {
+			stem += "-" + l.Model
+		}
+		folded := strings.ToLower(stem)
+		if strings.HasSuffix(folded, ".md") {
+			return fmt.Errorf("launch name %s ends in .md", stem)
+		}
+		if seen[folded] {
+			return fmt.Errorf("duplicate launch name %s", stem)
+		}
+		seen[folded] = true
+		gotSlot, gotModel := splitSlotModel(stem, slots)
+		if gotSlot != l.Slot || gotModel != l.Model {
+			return fmt.Errorf("launch name %s reads as another slot's", stem)
+		}
 	}
 	return nil
 }
 
 var (
-	newBriefPath = regexp.MustCompile(`\.lgtm[/\\](tasks[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\]briefs[/\\][^/\\\r\n"'` + "`" + `]+[/\\](\d+)-([^/\\\r\n"'` + "`" + `]+?))\.md`)
+	newBriefPath = regexp.MustCompile(`\.lgtm[/\\](tasks[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\]briefs[/\\]([^/\\\r\n"'` + "`" + `]+)[/\\](?:helpers[/\\][^/\\\r\n"'` + "`" + `]+[/\\])?(\d+)(?:\.(\d+))?-([^/\\\r\n"'` + "`" + `]+?))\.md`)
 	oldBriefPath = regexp.MustCompile(`\.lgtm[/\\](briefs[/\\]([^/\\\r\n"'` + "`" + `]+?))\.md`)
 )
 
-// ParseBrief finds a brief path in text and returns its launch. It reads both the tasks/<id>/briefs/<step>/ form and
-// the older briefs/<id>-<role>[-<model>]-<round>.md form.
-func ParseBrief(text string, tasks, roles []string) (Launch, bool) {
+// ParseBrief finds a brief path in text and returns its launch. It reads both the tasks/<id>/briefs/<step>/ form
+// (with optional .<attempt>) and the older briefs/<id>-<slot>[-<model>]-<round>.md form.
+func ParseBrief(text string, tasks []string, slotsFor func(task, step string) []string) (Launch, bool) {
 	if m := newBriefPath.FindStringSubmatch(text); m != nil {
-		round, _ := strconv.Atoi(m[3])
-		role, model := splitRoleModel(m[4], roles)
+		round, err := strconv.Atoi(m[4])
+		if err != nil || round < 1 {
+			return Launch{}, false
+		}
+		attempt := 1
+		if m[5] != "" {
+			attempt, err = strconv.Atoi(m[5])
+			if err != nil || attempt < 1 {
+				return Launch{}, false
+			}
+		}
+		var slots []string
+		if slotsFor != nil {
+			slots = slotsFor(m[2], m[3])
+		}
+		slot, model := splitSlotModel(m[6], slots)
 		return Launch{
-			Brief: strings.ReplaceAll(m[1], `\`, "/"),
-			Task:  m[2],
-			Role:  role,
-			Model: model,
-			Round: round,
+			Brief:   strings.ReplaceAll(m[1], `\`, "/"),
+			Task:    m[2],
+			Step:    m[3],
+			Slot:    slot,
+			Model:   model,
+			Round:   round,
+			Attempt: attempt,
 		}, true
 	}
 	if m := oldBriefPath.FindStringSubmatch(text); m != nil {
-		task, role, model, round := parseOldBrief(m[2], tasks, roles)
+		task, slot, model, round := parseOldBrief(m[2], tasks, slotsFor)
 		return Launch{
-			Brief: strings.ReplaceAll(m[1], `\`, "/"),
-			Task:  task,
-			Role:  role,
-			Model: model,
-			Round: round,
+			Brief:   strings.ReplaceAll(m[1], `\`, "/"),
+			Task:    task,
+			Slot:    slot,
+			Model:   model,
+			Round:   round,
+			Attempt: 1,
 		}, true
 	}
 	return Launch{}, false
 }
 
-// <task>-<role>[-<model>]-<round>: task IDs and role names hold dashes, so the known names split it.
-func parseOldBrief(name string, tasks, roles []string) (task, role, model string, round int) {
+// <task>-<slot>[-<model>]-<round>: task IDs and slot names hold dashes, so the known names split it.
+func parseOldBrief(name string, tasks []string, slotsFor func(task, step string) []string) (task, slot, model string, round int) {
 	rest := name
 	if i := strings.LastIndex(rest, "-"); i > 0 {
 		if n, err := strconv.Atoi(rest[i+1:]); err == nil {
@@ -313,16 +339,20 @@ func parseOldBrief(name string, tasks, roles []string) (task, role, model string
 		task, _, _ = strings.Cut(rest, "-")
 	}
 	rest = strings.TrimPrefix(strings.TrimPrefix(rest, task), "-")
-	role, model = splitRoleModel(rest, roles)
-	return task, role, model, round
+	var slots []string
+	if slotsFor != nil {
+		slots = slotsFor(task, "")
+	}
+	slot, model = splitSlotModel(rest, slots)
+	return task, slot, model, round
 }
 
-func splitRoleModel(rest string, roles []string) (role, model string) {
-	role = longestPrefix(rest, roles)
-	if role == "" {
+func splitSlotModel(rest string, slots []string) (slot, model string) {
+	slot = longestPrefix(rest, slots)
+	if slot == "" {
 		return rest, ""
 	}
-	return role, strings.TrimPrefix(strings.TrimPrefix(rest, role), "-")
+	return slot, strings.TrimPrefix(strings.TrimPrefix(rest, slot), "-")
 }
 
 func longestPrefix(s string, names []string) string {

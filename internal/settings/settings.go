@@ -19,39 +19,33 @@ import (
 	"github.com/knadh/koanf/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hakastein/lgtm/internal/machine"
 	"github.com/hakastein/lgtm/internal/rundir"
 )
 
 const (
-	FileName      = "lgtm.yaml"
-	LocalFileName = "lgtm.local.yaml"
-
-	pipelineKey = "pipeline"
+	FileName           = "lgtm.yaml"
+	LocalFileName      = "lgtm.local.yaml"
+	allowedProgramsKey = "allowed-programs"
+	allowedProgramsErr = "allowed-programs may only be set in personal or local settings"
 )
 
 type Settings struct {
 	// SkillDirs are the directories the harness reads skills from.
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
-	// Models is the model of every agent role that names none.
-	Models []string `json:"models,omitempty" yaml:"models,omitempty"`
-	// Roles is the catalogue of roles; the states of Pipeline seat them.
-	Roles    map[string]Role `json:"roles" yaml:"roles" validate:"dive"`
-	Pipeline machine.Machine `json:"pipeline" yaml:"pipeline"`
-	Tools    map[string]Tool `json:"tools,omitempty" yaml:"tools,omitempty" validate:"dive"`
-	// Orchestrator is what the orchestrator itself works with.
-	Orchestrator Orchestrator `json:"orchestrator,omitzero" yaml:"orchestrator,omitempty"`
+	// Models maps a selector (default, <role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to models.
+	Models map[string][]string `json:"models,omitempty" yaml:"models,omitempty"`
+	// Harnesses maps a selector (<role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to a harness driver.
+	Harnesses map[string]string `json:"harnesses,omitempty" yaml:"harnesses,omitempty"`
+	// Soul is the file of how the orchestrator speaks with the owner; empty means none.
+	Soul string `json:"soul,omitempty" yaml:"soul,omitempty"`
 	// Prices is where the LiteLLM price list comes from: an https URL or a file.
 	Prices string   `json:"prices" yaml:"prices" validate:"required"`
 	Hooks  []string `json:"hooks,omitempty" yaml:"hooks,omitempty"`
 	// Limits maps a harness to its subscription windows, and each window to the percent of it at which roles on
 	// the harness stop. Window names are the harness's own, such as five_hour and seven_day.
 	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty" validate:"dive,dive,gt=0,lte=100"`
-	// Branch is the name of the task's branch: a task's value, pinned when the branch is made; empty is none.
-	Branch string `json:"branch,omitempty" yaml:"branch,omitempty"`
-	// Worktree is the path of a task's working tree, with {id} for the task ID; a relative path is taken from the
-	// run's directory.
-	Worktree string `json:"worktree" yaml:"worktree" validate:"required"`
+	// AllowedPrograms lists executables workflow code steps and tool checks may invoke; personal and local layers only.
+	AllowedPrograms []string `json:"allowed-programs,omitempty" yaml:"allowed-programs,omitempty"`
 	// Sources maps each setting, by its dotted path, to the layer that set it last: a settings file, "run" or
 	// "task <ID>". Load derives it; no layer sets it.
 	Sources map[string]string `json:"-" yaml:"sources,omitempty"`
@@ -118,64 +112,6 @@ func (v StoredValues) CheckChange(task string, doc []byte, load func(...Layer) e
 	return nil
 }
 
-// Role is performed by a child agent on Models, or by Command.
-type Role struct {
-	File       string   `json:"file,omitempty" yaml:"file,omitempty"`
-	Assignment string   `json:"assignment,omitempty" yaml:"assignment,omitempty"`
-	Models     []string `json:"models,omitempty" yaml:"models,omitempty" validate:"excluded_with=Command"`
-	Command    string   `json:"command,omitempty" yaml:"command,omitempty"`
-	// Harness is the harness a command role runs in, by its driver name; its subscription is the one the role
-	// spends. A role with Models runs in the orchestrator's harness and leaves it empty.
-	Harness string   `json:"harness,omitempty" yaml:"harness,omitempty" validate:"excluded_without=Command"`
-	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
-	// Helpers are roles this role hands parts of its work to while it works.
-	Helpers []string `json:"helpers,omitempty" yaml:"helpers,omitempty"`
-	// Tools is derived: the tools whose For names this role or all.
-	Tools       []string `json:"-" yaml:"tools,omitempty"`
-	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
-}
-
-// NameModel returns the model segment for a launch's file name: empty when the role has fewer than two models, else
-// model. It refuses a model not among Models, and an empty model when Models has two or more.
-func (r Role) NameModel(model string) (string, error) {
-	if len(r.Models) == 0 {
-		if model != "" {
-			return "", fmt.Errorf("role takes no model, got %q", model)
-		}
-		return "", nil
-	}
-	if len(r.Models) == 1 {
-		if model != "" && model != r.Models[0] {
-			return "", fmt.Errorf("model %q is not %q", model, r.Models[0])
-		}
-		return "", nil
-	}
-	if model == "" {
-		return "", fmt.Errorf("model is required: choose one of %s", strings.Join(r.Models, ", "))
-	}
-	if !slices.Contains(r.Models, model) {
-		return "", fmt.Errorf("model %q is not one of %s", model, strings.Join(r.Models, ", "))
-	}
-	return model, nil
-}
-
-type Tool struct {
-	For     []string `json:"for" yaml:"for" validate:"required"`
-	Purpose string   `json:"purpose,omitempty" yaml:"purpose,omitempty"`
-	// Skill teaches the tool; every role the tool is for loads it.
-	Skill       string `json:"skill,omitempty" yaml:"skill,omitempty"`
-	Check       string `json:"check" yaml:"check" validate:"required"`
-	Description string `json:"description,omitempty" yaml:"description,omitempty"`
-}
-
-// Orchestrator names the skills the orchestrator loads and its soul; Tools is derived.
-type Orchestrator struct {
-	Skills []string `json:"skills,omitempty" yaml:"skills,omitempty"`
-	// Soul is the file of how the orchestrator speaks with the owner; empty means none.
-	Soul  string   `json:"soul,omitempty" yaml:"soul,omitempty"`
-	Tools []string `json:"-" yaml:"tools,omitempty"`
-}
-
 // Paths returns the settings files of a repository in merge order.
 func Paths(configDir, repo string) []string {
 	return []string{
@@ -185,15 +121,25 @@ func Paths(configDir, repo string) []string {
 	}
 }
 
+type taggedLayer struct {
+	Layer
+	allowPrograms bool
+}
+
 // Load reads the settings of repo with the personal settings under configDir: the existing
 // files of Paths, and layers in that order. Each layer is decoded strictly against Settings by itself with
 // case-sensitive keys before anything is merged; if any layer fails, Load returns every layer's problems grouped by
-// source and merges nothing. Layers merge in order: maps key by key, lists and values whole, null removes the key,
-// and pipeline replaces the one before it whole. Load then removes nulls, decodes and validates the merged settings,
-// and records in Sources the last layer of each surviving flat key.
+// source and merges nothing. allowed-programs is accepted only in personal and local files.
 func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
-	var all []Layer
-	for _, path := range Paths(configDir, repo) {
+	return LoadWithLocalTrust(configDir, repo, true, layers...)
+}
+
+// LoadWithLocalTrust behaves like Load, except when trustLocal is false the local file (lgtm.local.yaml)
+// is not trusted to set allowed-programs (e.g. when tracked by git).
+func LoadWithLocalTrust(configDir, repo string, trustLocal bool, layers ...Layer) (*Settings, error) {
+	paths := Paths(configDir, repo)
+	var all []taggedLayer
+	for i, path := range paths {
 		doc, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -201,17 +147,20 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, Layer{Source: path, Doc: doc})
+		allow := i == 0 || (i == 2 && trustLocal)
+		all = append(all, taggedLayer{Layer: Layer{Source: path, Doc: doc}, allowPrograms: allow})
 	}
 	if len(all) == 0 {
-		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(Paths(configDir, repo), ", "))
+		return nil, fmt.Errorf("no settings: none of %s exists; invoke the setup-lgtm skill to write one", strings.Join(paths, ", "))
 	}
-	all = append(all, layers...)
+	for _, l := range layers {
+		all = append(all, taggedLayer{Layer: l, allowPrograms: false})
+	}
 
 	decoded := make([]*koanf.Koanf, 0, len(all))
 	var problems []error
 	for _, l := range all {
-		layer, err := decodeLayer(l.Source, l.Doc)
+		layer, err := decodeLayer(l.Source, l.Doc, l.allowPrograms)
 		if err != nil {
 			problems = append(problems, err)
 			continue
@@ -225,7 +174,7 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	merged := koanf.New(".")
 	sources := map[string]string{}
 	for i, layer := range decoded {
-		if err := overlay(merged, layer); err != nil {
+		if err := merged.Merge(layer); err != nil {
 			return nil, err
 		}
 		for _, key := range layer.Keys() {
@@ -248,22 +197,31 @@ func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
 	return s, nil
 }
 
-func decodeLayer(source string, doc []byte) (*koanf.Koanf, error) {
+func decodeLayer(source string, doc []byte, allowPrograms bool) (*koanf.Koanf, error) {
 	layer := koanf.New(".")
 	if err := layer.Load(rawbytes.Provider(doc), kyaml.Parser()); err != nil {
 		return nil, problemBlock(source, err.Error())
 	}
-	if _, err := decode(source, layer.Raw()); err != nil {
-		return nil, err
+	raw := layer.Raw()
+	var lines []string
+	if _, err := decode(source, raw); err != nil {
+		lines = append(lines, splitBlock(source, err)...)
+	}
+	if !allowPrograms {
+		if _, ok := raw[allowedProgramsKey]; ok {
+			lines = append(lines, allowedProgramsErr)
+		}
+	}
+	if len(lines) > 0 {
+		slices.Sort(lines)
+		return nil, problemBlock(source, lines...)
 	}
 	return layer, nil
 }
 
-func overlay(base, layer *koanf.Koanf) error {
-	if layer.Exists(pipelineKey) {
-		base.Delete(pipelineKey)
-	}
-	return base.Merge(layer)
+func splitBlock(source string, err error) []string {
+	msg := strings.TrimPrefix(err.Error(), source+":\n  ")
+	return strings.Split(msg, "\n  ")
 }
 
 // A null in a layer removes the key from the layers before it.
@@ -281,11 +239,7 @@ func withoutNulls(m map[string]any) map[string]any {
 
 // Values applies settings files and key=value pairs over the stored values in base, in that order, and returns the
 // result as JSON. An empty base starts from no values; base is parsed as YAML without decoding so broken stored
-// values stay repairable. Each file and each pair is decoded strictly against Settings by itself before anything is
-// applied, so any bad file or pair is refused and all problems are returned together grouped by source. Files merge
-// in order: maps key by key, lists and values whole, and pipeline whole. Pairs apply next and each sets its key
-// whole, replacing what the values held under it; pairs under pipeline such as pipeline.initial=… are refused because
-// the pipeline is set whole by pipeline=… or -f.
+// values stay repairable. allowed-programs is refused unconditionally in Values.
 func Values(base []byte, files, pairs []string) ([]byte, error) {
 	merged, err := parseValues(base)
 	if err != nil {
@@ -298,7 +252,7 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		layer, err := decodeLayer(path, doc)
+		layer, err := decodeLayer(path, doc, false)
 		if err != nil {
 			problems = append(problems, err)
 			continue
@@ -316,8 +270,8 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 			problems = append(problems, problemBlock(pair, "want key=value"))
 			continue
 		}
-		if strings.HasPrefix(key, pipelineKey+".") {
-			problems = append(problems, problemBlock(pair, "the pipeline is set whole: pipeline={…} or -f"))
+		if key == allowedProgramsKey || strings.HasPrefix(key, allowedProgramsKey+".") {
+			problems = append(problems, problemBlock(pair, allowedProgramsErr))
 			continue
 		}
 		var value any
@@ -340,7 +294,7 @@ func Values(base []byte, files, pairs []string) ([]byte, error) {
 		return nil, errors.Join(problems...)
 	}
 	for _, layer := range fileLayers {
-		if err := overlay(merged, layer); err != nil {
+		if err := merged.Merge(layer); err != nil {
 			return nil, err
 		}
 	}
@@ -383,191 +337,125 @@ func parseValues(base []byte) (*koanf.Koanf, error) {
 	return values, nil
 }
 
-func (s *Settings) validate() error {
-	if s.Pipeline.Empty() {
-		return errors.New("no pipeline in the settings; invoke the setup-lgtm skill to write one")
+// ResolveModels returns the live model list for (workflow, step, slot, role) by specificity:
+// <workflow>/<step>/<slot>, <workflow>/<step>/<role>, <step>/<slot>, <step>/<role>, <role>, default.
+func (s *Settings) ResolveModels(workflow, step, slot, role string) []string {
+	for _, key := range selectorCandidates(workflow, step, slot, role, true) {
+		if list, ok := s.Models[key]; ok {
+			return slices.Clone(list)
+		}
 	}
-	var problems []string
+	return nil
+}
+
+// ResolveHarness returns the harness driver name for (workflow, step, slot, role) by specificity, without default.
+func (s *Settings) ResolveHarness(workflow, step, slot, role string) string {
+	for _, key := range selectorCandidates(workflow, step, slot, role, false) {
+		if h, ok := s.Harnesses[key]; ok {
+			return h
+		}
+	}
+	return ""
+}
+
+func selectorCandidates(workflow, step, slot, role string, withDefault bool) []string {
+	var keys []string
+	if workflow != "" && step != "" && slot != "" {
+		keys = append(keys, workflow+"/"+step+"/"+slot)
+	}
+	if workflow != "" && step != "" && role != "" && role != slot {
+		keys = append(keys, workflow+"/"+step+"/"+role)
+	}
+	if step != "" && slot != "" {
+		keys = append(keys, step+"/"+slot)
+	}
+	if step != "" && role != "" && role != slot {
+		keys = append(keys, step+"/"+role)
+	}
+	if role != "" {
+		keys = append(keys, role)
+	}
+	if withDefault {
+		keys = append(keys, "default")
+	}
+	return keys
+}
+
+func (s *Settings) validate() error {
+	problems := fieldProblems(s)
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	problems = s.Pipeline.Validate(func(name string) bool { _, ok := s.Roles[name]; return ok })
-	seated := map[string]bool{}
-	for _, step := range s.Pipeline.Order() {
-		state, _ := s.Pipeline.State(step)
-		for _, name := range state.Meta.Roles {
-			if _, ok := s.Roles[name]; ok {
-				seated[name] = true
-			}
+	for sel, list := range s.Models {
+		if err := checkSelector(sel, true); err != nil {
+			add("models.%s: %v", sel, err)
 		}
-	}
-	for queue := slices.Sorted(maps.Keys(seated)); len(queue) > 0; queue = queue[1:] {
-		for _, helper := range s.Roles[queue[0]].Helpers {
-			if _, ok := s.Roles[helper]; !ok {
-				add("roles.%s.helpers: %s is not in roles", queue[0], helper)
-				continue
-			}
-			if !seated[helper] {
-				seated[helper] = true
-				queue = append(queue, helper)
-			}
-		}
-	}
-	allRoles := slices.Sorted(maps.Keys(seated))
-	for _, name := range allRoles {
-		if err := rundir.Segment(name); err != nil {
-			add("roles.%s: %v", name, err)
-		}
-		role := s.Roles[name]
-		if role.Command == "" && len(role.Models) == 0 {
-			role.Models = s.Models
-			s.Roles[name] = role
-		}
-		if role.Command == "" && len(role.Models) == 0 {
-			add("roles.%s needs models or command, or a top-level models", name)
+		if len(list) == 0 {
+			add("models.%s: must not be empty", sel)
 			continue
 		}
-		models := role.Models
-		if len(models) == 0 {
-			models = []string{""}
-		}
-		seenModels := map[string]int{}
-		for _, model := range models {
-			seenModels[model]++
-			if seenModels[model] == 2 {
-				add("roles.%s.models: %s is listed twice", name, model)
-			}
-			if seenModels[model] > 1 {
+		seen := map[string]int{}
+		for _, m := range list {
+			if strings.TrimSpace(m) == "" {
+				add("models.%s: model name must not be empty", sel)
 				continue
 			}
-			nameModel, err := role.NameModel(model)
-			if err != nil {
-				add("roles.%s.models: %v", name, err)
-				continue
+			seen[m]++
+			if seen[m] == 2 {
+				add("models.%s: %s is listed twice", sel, m)
 			}
-			if nameModel != "" {
-				if err := rundir.Segment(nameModel); err != nil {
-					add("roles.%s.models: %v", name, err)
-					continue
+			if len(list) >= 2 {
+				if err := rundir.Segment(m); err != nil {
+					add("models.%s: %v", sel, err)
+				} else if strings.HasSuffix(m, ".md") {
+					add("models.%s: %q must not end in .md", sel, m)
 				}
 			}
-			if err := rundir.CheckLaunch(name, nameModel, allRoles); err != nil {
-				add("roles.%s: %v", name, err)
-			}
 		}
 	}
-	for name := range s.Roles {
-		if !seated[name] {
-			delete(s.Roles, name)
+
+	for sel, harness := range s.Harnesses {
+		if err := checkSelector(sel, false); err != nil {
+			add("harnesses.%s: %v", sel, err)
+		}
+		if strings.TrimSpace(harness) == "" {
+			add("harnesses.%s: must not be empty", sel)
 		}
 	}
-	problems = append(problems, fieldProblems(s)...)
-	for name, tool := range s.Tools {
-		for _, who := range tool.For {
-			if !s.validFor(who) {
-				add("tools.%s.for: %q is not a role, orchestrator or all", name, who)
-			}
+
+	for _, prog := range s.AllowedPrograms {
+		if strings.TrimSpace(prog) == "" {
+			add("allowed-programs: program name must not be empty")
 		}
 	}
+
 	if len(problems) == 0 {
-		s.giveRolesTheirTools()
 		return nil
 	}
 	sort.Strings(problems)
 	return problemBlock("settings", problems...)
 }
 
-// StepHelpers returns the helpers of step's roles, transitively in breadth-first order, each once, leaving out roles
-// seated at step.
-func (s *Settings) StepHelpers(step string) []string {
-	state, ok := s.Pipeline.State(step)
-	if !ok || state.Final() || len(state.States) > 0 || len(state.Meta.Roles) == 0 {
-		return nil
+func checkSelector(sel string, allowDefault bool) error {
+	if sel == "default" {
+		if allowDefault {
+			return nil
+		}
+		return errors.New("default is not allowed")
 	}
-	seen := make(map[string]bool, len(state.Meta.Roles))
-	for _, name := range state.Meta.Roles {
-		seen[name] = true
+	parts := strings.Split(sel, "/")
+	if len(parts) < 1 || len(parts) > 3 {
+		return fmt.Errorf("selector %q must have 1 to 3 slash-separated segments", sel)
 	}
-	var helpers []string
-	queue := slices.Clone(state.Meta.Roles)
-	for i := 0; i < len(queue); i++ {
-		for _, name := range s.Roles[queue[i]].Helpers {
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			helpers = append(helpers, name)
-			queue = append(queue, name)
+	for _, seg := range parts {
+		if err := rundir.Segment(seg); err != nil {
+			return err
+		}
+		if strings.HasSuffix(seg, ".md") {
+			return fmt.Errorf("%q must not end in .md", seg)
 		}
 	}
-	return helpers
-}
-
-// Seat checks that role is seated at step and returns the model segment for its file name through NameModel.
-func (s *Settings) Seat(step, role, model string) (string, error) {
-	state, ok := s.Pipeline.State(step)
-	if !ok || state.Final() || len(state.States) > 0 || !slices.Contains(state.Meta.Roles, role) {
-		return "", fmt.Errorf("role %s is not seated at step %s", role, step)
+	if parts[len(parts)-1] == "default" {
+		return errors.New("default is reserved")
 	}
-	r, ok := s.Roles[role]
-	if !ok {
-		return "", fmt.Errorf("role %s is not in roles", role)
-	}
-	name, err := r.NameModel(model)
-	if err != nil {
-		return "", fmt.Errorf("role %s at step %s: %w", role, step, err)
-	}
-	return name, nil
-}
-
-// TaskWorktree returns the absolute path of the working tree of task id in the run whose directory is main.
-func (s *Settings) TaskWorktree(main, id string) string {
-	path := ExpandHome(strings.ReplaceAll(s.Worktree, "{id}", id))
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(main, path)
-	}
-	return filepath.Clean(path)
-}
-
-// validFor reports whether who is a seated role, the orchestrator or everyone.
-func (s *Settings) validFor(who string) bool {
-	_, isRole := s.Roles[who]
-	return isRole || who == "all" || who == "orchestrator"
-}
-
-// ToolNames returns the tools in a stable order.
-func (s *Settings) ToolNames() []string {
-	names := make([]string, 0, len(s.Tools))
-	for name := range s.Tools {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// giveRolesTheirTools fills the Tools of each role and of the orchestrator, and adds the tools' skills to their Skills.
-func (s *Settings) giveRolesTheirTools() {
-	hasSkill := func(list []string, target string) bool {
-		want := skillName(target)
-		return slices.ContainsFunc(list, func(item string) bool { return skillName(item) == want })
-	}
-	for _, toolName := range s.ToolNames() {
-		tool := s.Tools[toolName]
-		if slices.Contains(tool.For, "all") || slices.Contains(tool.For, "orchestrator") {
-			s.Orchestrator.Tools = append(s.Orchestrator.Tools, toolName)
-			if tool.Skill != "" && !hasSkill(s.Orchestrator.Skills, tool.Skill) {
-				s.Orchestrator.Skills = append(s.Orchestrator.Skills, tool.Skill)
-			}
-		}
-		for roleName, role := range s.Roles {
-			forAll := slices.Contains(tool.For, "all") && role.Command == ""
-			if !forAll && !slices.Contains(tool.For, roleName) {
-				continue
-			}
-			role.Tools = append(role.Tools, toolName)
-			if tool.Skill != "" && role.Command == "" && !hasSkill(role.Skills, tool.Skill) {
-				role.Skills = append(role.Skills, tool.Skill)
-			}
-			s.Roles[roleName] = role
-		}
-	}
+	return nil
 }

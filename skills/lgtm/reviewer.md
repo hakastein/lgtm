@@ -17,7 +17,5 @@ The developer's answer is a claim to check against the diff: rate severity from 
 ## Answer
 
 ```markdown
-DONE
-Verdict: PASS | NEEDS_FIX
 - [BLOCKING|MINOR] file:line — the point; what happens if it stays
 ```

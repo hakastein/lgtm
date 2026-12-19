@@ -162,60 +162,6 @@ func configValue(dir string, args ...string) (string, error) {
 	return out, err
 }
 
-// commonDir returns the absolute common git directory of the repository dir is in; it fails with git's message.
-func commonDir(dir string) (string, error) {
-	out, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", err
-	}
-	return canonical(filepath.FromSlash(out)), nil
-}
-
-// Head returns the full commit HEAD of the git working tree dir stands at; it fails with git's message when git cannot
-// read it, as outside a repository or before the first commit.
-func Head(dir string) (string, error) {
-	return git(dir, "rev-parse", "--verify", "HEAD")
-}
-
-// CheckWorktree refuses dir when it is not a git working tree of its own, belongs to a repository other than the one
-// whose main tree is main, or does not stand on branch. Two trees belong to one repository when they share the
-// common git directory.
-func CheckWorktree(dir, main, branch string) error {
-	// git in a directory without its own .git answers for the repository above it.
-	top, err := git(dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return fmt.Errorf("no working tree at %s: %w", dir, err)
-	}
-	// --show-toplevel prints the path with symlinks resolved.
-	if resolved, err := filepath.EvalSymlinks(dir); err != nil || filepath.FromSlash(top) != resolved {
-		return fmt.Errorf("no working tree at %s; git takes it as part of the tree at %s", dir, top)
-	}
-	treeGit, err := commonDir(dir)
-	if err != nil {
-		return err
-	}
-	runGit, err := commonDir(main)
-	if err != nil {
-		return err
-	}
-	if treeGit != runGit {
-		return fmt.Errorf("the working tree at %s belongs to the repository at %s, not to the run's at %s", dir, treeGit, main)
-	}
-	// Full refs: --short names a branch heads/<name> when a tag has its name.
-	out, err := git(dir, "symbolic-ref", "-q", "HEAD")
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		return fmt.Errorf("the working tree at %s has a detached HEAD, not %s", dir, branch)
-	case err != nil:
-		return err
-	}
-	if out != "refs/heads/"+branch {
-		return fmt.Errorf("the working tree at %s is on %s, not on %s", dir, strings.TrimPrefix(out, "refs/heads/"), branch)
-	}
-	return nil
-}
-
 var localEnvVars = sync.OnceValue(func() map[string]bool {
 	vars := map[string]bool{}
 	out, _ := exec.Command("git", "rev-parse", "--local-env-vars").Output()
@@ -225,16 +171,23 @@ var localEnvVars = sync.OnceValue(func() map[string]bool {
 	return vars
 })
 
+// CleanGitEnv strips git's repository-local variables while keeping GIT_CONFIG* and all other variables.
+func CleanGitEnv(env []string) []string {
+	local := localEnvVars()
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if name, _, _ := strings.Cut(kv, "="); !local[name] || strings.HasPrefix(name, "GIT_CONFIG") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 // git runs git in dir with git's repository-local variables removed, as an inherited GIT_DIR overrides -C; GIT_CONFIG*
 // stay, as they carry configuration such as safe.directory, not a repository.
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	local := localEnvVars()
-	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); !local[name] || strings.HasPrefix(name, "GIT_CONFIG") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd.Env = CleanGitEnv(os.Environ())
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -245,6 +198,28 @@ func git(dir string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
 	}
 	return strings.TrimRight(string(out), "\r\n"), nil
+}
+
+// Tracked reports whether rel is tracked by git in main.
+// It returns (false, nil) only when git ls-files exits 1 because rel is untracked;
+// any other git failure returns a non-nil error so callers can fail closed.
+func Tracked(main, rel string) (bool, error) {
+	cmd := exec.Command("git", "-C", main, "ls-files", "--error-unmatch", "--", rel)
+	cmd.Env = append(CleanGitEnv(os.Environ()), "LC_ALL=C")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		msg := strings.TrimSpace(stderr.String())
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.Contains(msg, "did not match any file") {
+			return false, nil
+		}
+		if msg != "" {
+			return false, fmt.Errorf("git ls-files --error-unmatch -- %s in %s: %s: %w", rel, main, msg, err)
+		}
+		return false, fmt.Errorf("git ls-files --error-unmatch -- %s in %s: %w", rel, main, err)
+	}
+	return true, nil
 }
 
 func exists(path string) bool {

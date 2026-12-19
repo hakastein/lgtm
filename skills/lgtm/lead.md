@@ -14,7 +14,6 @@ Read the task, the design and the code the design touches.
 ## Answer
 
 ```markdown
-DONE
 - Excess: <part of the solution> — <why no requirement needs it>
 - Boundary: <weakness> — <what bypasses it or multiplies changes>
 - Smaller variant: <variant> — `acceptable` | `crutch`: <why>
@@ -23,4 +22,4 @@ DONE
 Recommendation: <as designed | the variant to take>
 ```
 
-A design with nothing to weigh gets one line after `DONE`: `Right size: <why>`.
+A design with nothing to weigh gets one line: `Right size: <why>`.

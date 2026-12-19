@@ -29,12 +29,11 @@ Prose:
 
 > The client retries a failed request up to five times, doubling the pause each time. A 4xx response other than 429 is not retried, because the same request will fail again; the client returns the error to the caller.
 
-Answer `CANNOT` when the code does not do what a text has to say, naming the place at `file:line`.
+When the code does not do what a text has to say, stop and report `CANNOT` with the reason, naming the place at `file:line`.
 
 ## Answer
 
 ```markdown
-DONE
 Wrote: <file — what it tells, and to whom>
 Verified: <the commands from the texts that you ran, and the checks>
 ```

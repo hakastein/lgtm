@@ -20,9 +20,6 @@ archives:
     files:
       - README.md
       - skills/**/*
-      - src: lgtm.yaml
-        dst: skills/setup-lgtm
-        strip_parent: true
 
 checksum:
   name_template: checksums.txt

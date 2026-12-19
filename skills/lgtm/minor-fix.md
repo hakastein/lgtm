@@ -14,25 +14,26 @@ Texts, comments, formatting and a linter's complaint are the usual cases. A merg
 
 The owner's explicit choice of this path stands above this definition, a change to a test included.
 
-## Choosing (for the orchestrator)
+## Classifying (for CI and landing)
 
-Where you conduct the step yourself, conduct it as before (such as pushing the branch and reading the checks), checking for a conflict with the target branch before waiting on or re-running checks when the step takes `CONFLICT`, then choose. A check failure caused outside the branch is re-run rather than an event; a remark on pull request text alone changes no commit and is edited in place.
+Check for a conflict with the target branch before waiting on or re-running checks. A check failure caused outside the branch is re-run rather than reported as a failure; a remark on pull request text alone changes no commit and is edited in place.
 
-Several remarks, failures or conflicts go together by the first rule that holds — one event leaves the step:
+When several remarks, failures or conflicts occur together, choose the outcome from the brief's `Outcomes` list by the first rule that holds:
 
-- `REDESIGN` (where the step takes it) — at least one changes what the approved design says;
-- `CONFLICT` (where the step takes it) — the branch conflicts with the target branch;
-- `MINOR_FIX` — all of them are minor;
-- otherwise, the step's event for a full fix.
+- design change (at `landing`, where a redesign outcome is declared) — at least one remark changes what the approved design says;
+- conflict — the branch conflicts with the target branch;
+- minor fix — all items satisfy **Minor**;
+- full fix — everything else.
 
-In the brief for the minor-fix step, quote the remark or the failure, and the owner's choice of the path when there is one, as given. The step at which the fix is made works without helpers.
+For a minor fix, quote the exact remark or failure (and any owner override of the minor criteria) so the developer at the minor-fix step works only from that quote, without helpers.
 
 ## Making it (for the developer)
 
 This section replaces everything in your role file above `## Answer`; keep the answer shape from `## Answer`.
 
-1. Read only the remark or the failure the brief quotes, the lines it names and what refers to them; do not read the task, its comments or the design, even though the brief names them.
-2. Change only what that requires, by yourself; hand no helper any work, even if the brief names one.
-3. Run the brief's checks and commit by the repository's convention; do not push.
+1. Read only the remark or the failure the brief quotes, the lines it names and what refers to them; skip the task, its comments and the design.
+2. Change only what that requires, by yourself, without helpers.
+3. Run the brief's checks and commit by the repository's convention; leave pushing to CI.
+4. Pick the matching outcome from the brief's `Outcomes` list and follow the brief's `Report` instructions.
 
-Answer `CANNOT` as soon as a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it) and the brief quotes no owner's choice of this path for it; name which condition failed, and undo your uncommitted changes before you answer.
+When a condition of **Minor** does not hold (including when a wording change breaks a test that asserts it) and the brief quotes no owner override for it, undo your uncommitted changes and report the full-fix outcome from the brief's `Outcomes` list (or `CANNOT` with `--reason` if none is declared), naming which condition failed.

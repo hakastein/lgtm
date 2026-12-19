@@ -52,9 +52,9 @@ func configSetCmd() *cobra.Command {
 		Use:   "set [--task <id>] <key=value>... [-f file]...",
 		Short: "Store run values, or task values with --task",
 		Long: "Store run values, or task values with --task <id>.\n" +
-			"Pass -f <file> settings files and/or dotted key=value pairs with YAML values (e.g. limits.claude.seven_day=80 or 'roles.architect.models=[opus high]').\n" +
-			"Files apply first in argument order and merge into the stored values; pairs apply next and each sets its key whole, replacing what the stored values held under it. The pipeline is set whole with pipeline=... or -f; a pair under pipeline such as pipeline.initial=... is refused.\n" +
-			"key=null hides the key of lower layers. Refuses with exit 1 if any file or pair does not fit the settings or if a currently valid run or task would no longer load; run lgtm check afterwards to verify files, skills and tools.",
+			"Pass -f <file> settings files and/or dotted key=value pairs with YAML values (e.g. limits.claude.seven_day=80 or 'models.architect=[opus high]').\n" +
+			"Files apply first in argument order and merge into the stored values; pairs apply next and each sets its key whole, replacing what the stored values held under it.\n" +
+			"key=null hides the key of lower layers. Refuses with exit 1 if any file or pair does not fit the settings, attempts to set allowed-programs, or breaks a currently valid run or task.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v.pairs = args
 			if v.empty() {

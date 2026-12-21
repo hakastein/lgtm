@@ -12,23 +12,23 @@ import (
 )
 
 func TestPreflightIsEmptyWhenSkillDirsAndSoulAreInPlace(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	skills := t.TempDir()
 	write(t, filepath.Join(skills, "lgtm", "SOUL.md"), "soul")
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
 		"skill-dirs: ["+strconv.Quote(skills)+"]\nsoul: SOUL.md\n")
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
 	assert.Empty(t, s.Preflight(repo))
 }
 
 func TestPreflightPassesWithoutASoul(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	skills := t.TempDir()
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
 		"skill-dirs: ["+strconv.Quote(skills)+"]\n")
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
 	assert.Empty(t, s.Soul)
@@ -36,12 +36,12 @@ func TestPreflightPassesWithoutASoul(t *testing.T) {
 }
 
 func TestPreflightReportsMissingSkillDirAndMissingSoul(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	skills := t.TempDir()
 	missing := filepath.Join(skills, "no", "such", "dir")
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
 		"skill-dirs: ["+strconv.Quote(skills)+", "+strconv.Quote(missing)+"]\nsoul: docs/soul.md\n")
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
 	failures := s.Preflight(repo)
@@ -51,9 +51,9 @@ func TestPreflightReportsMissingSkillDirAndMissingSoul(t *testing.T) {
 }
 
 func TestPreflightAsksForSkillDirs(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings)
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, s.Preflight(repo))
@@ -61,7 +61,7 @@ func TestPreflightAsksForSkillDirs(t *testing.T) {
 }
 
 func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -71,7 +71,7 @@ func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 	write(t, filepath.Join(skills, "lgtm", "qa.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
 		"skill-dirs: ["+strconv.Quote(skills)+"]\n")
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
 	for file, want := range map[string]string{

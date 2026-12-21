@@ -54,6 +54,7 @@ type env struct {
 	cmd      func(dir string, args ...string) *exec.Cmd
 	run      func(dir string, args ...string) (string, error)
 	runSplit func(dir string, args ...string) (stdout, stderr string, err error)
+	runAs    func(harness, dir string, args ...string) (string, error)
 }
 
 func workspace(t *testing.T, repoYAML, localYAML string) env {
@@ -75,23 +76,36 @@ func workspaceWithPersonal(t *testing.T, repoYAML, localYAML, personalOverride s
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "lgtm.yaml"), []byte(baseRepo), 0o644))
 
 	home, data, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	// The old personal location: nothing in it is read.
 	config := t.TempDir()
-	if runtime.GOOS == "darwin" {
-		config = filepath.Join(home, "Library", "Application Support")
-	}
 	personal := personalOverride
 	if personal == "" {
 		personal = "models:\n  default: [m]\nskill-dirs: [" + strconv.Quote(skills) + "]\n"
 	}
-	require.NoError(t, os.MkdirAll(filepath.Join(config, "lgtm"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(config, "lgtm", "lgtm.yaml"), []byte(personal), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".lgtm"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".lgtm", "lgtm.yaml"), []byte(personal), 0o644))
 
 	if localYAML != "" {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "lgtm.local.yaml"), []byte(localYAML), 0o644))
 	}
 
-	makeEnv := func() []string {
-		return append(repo.CleanGitEnv(os.Environ()),
+	sessionVars := map[string]string{"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID", "antigravity": "ANTIGRAVITY_CONVERSATION_ID"}
+	makeEnvAs := func(harness string) []string {
+		var base []string
+		for _, kv := range repo.CleanGitEnv(os.Environ()) {
+			name, _, _ := strings.Cut(kv, "=")
+			drop := false
+			for _, v := range sessionVars {
+				drop = drop || name == v
+			}
+			if !drop {
+				base = append(base, kv)
+			}
+		}
+		if harness != "" {
+			base = append(base, sessionVars[harness]+"=lgtm-test-session")
+		}
+		return append(base,
 			"HOME="+home,
 			"USERPROFILE="+home,
 			"XDG_CONFIG_HOME="+config,
@@ -101,6 +115,7 @@ func workspaceWithPersonal(t *testing.T, repoYAML, localYAML, personalOverride s
 			"XDG_CACHE_HOME="+cache,
 		)
 	}
+	makeEnv := func() []string { return makeEnvAs("") }
 
 	return env{
 		repo:   dir,
@@ -119,6 +134,13 @@ func workspaceWithPersonal(t *testing.T, repoYAML, localYAML, personalOverride s
 			cmd := exec.Command(lgtm, args...)
 			cmd.Dir = workdir
 			cmd.Env = makeEnv()
+			out, err := cmd.CombinedOutput()
+			return string(out), err
+		},
+		runAs: func(harness, workdir string, args ...string) (string, error) {
+			cmd := exec.Command(lgtm, args...)
+			cmd.Dir = workdir
+			cmd.Env = makeEnvAs(harness)
 			out, err := cmd.CombinedOutput()
 			return string(out), err
 		},
@@ -159,9 +181,18 @@ import (
 
 func main() {
 	out := flag.String("out", "", "")
+	appendTo := flag.String("append", "", "")
 	errOut := flag.String("err", "", "")
 	code := flag.Int("exit", 0, "")
 	flag.Parse()
+	if *appendTo != "" {
+		f, err := os.OpenFile(*appendTo, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(99)
+		}
+		fmt.Fprintln(f, "ran")
+		f.Close()
+	}
 	if *out != "" {
 		fmt.Fprint(os.Stdout, *out)
 	}
@@ -183,7 +214,7 @@ func main() {
 
 func writeWorkflow(t *testing.T, dir, name, src string) string {
 	t.Helper()
-	path := filepath.Join(dir, "lgtm", "workflows", name+".js")
+	path := filepath.Join(dir, ".lgtm", "workflows", name+".js")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(src), 0o644))
 	return path
@@ -205,37 +236,53 @@ type parsedCommandLog struct {
 	ExitCode *int     `yaml:"exit-code"`
 }
 
-type parsedCodeStep struct {
-	Step     string             `yaml:"step"`
-	Commands []parsedCommandLog `yaml:"commands"`
-	Outcome  string             `yaml:"outcome"`
-	Reroute  string             `yaml:"reroute"`
-	Error    string             `yaml:"error"`
+type parsedInstruction struct {
+	Text string `yaml:"text"`
+	File string `yaml:"file"`
+}
+
+type parsedOutcome struct {
+	Name    string `yaml:"name"`
+	Meaning string `yaml:"meaning"`
 }
 
 type parsedHelper struct {
-	Slot  string `yaml:"slot"`
-	Role  string `yaml:"role"`
-	Model string `yaml:"model"`
-	Brief string `yaml:"brief"`
-	Held  string `yaml:"held"`
+	Slot               string              `yaml:"slot"`
+	Role               string              `yaml:"role"`
+	Model              string              `yaml:"model"`
+	Harness            string              `yaml:"harness"`
+	Soul               string              `yaml:"soul"`
+	Instructions       []parsedInstruction `yaml:"instructions"`
+	Skills             []string            `yaml:"skills"`
+	Attachments        []string            `yaml:"attachments"`
+	Commands           []string            `yaml:"commands"`
+	LaunchInstructions []string            `yaml:"launch-instructions"`
+	Brief              string              `yaml:"brief"`
+	Held               string              `yaml:"held"`
 }
 
 type parsedLaunch struct {
-	Slot      string         `yaml:"slot"`
-	Role      string         `yaml:"role"`
-	Model     string         `yaml:"model"`
-	Say       []string       `yaml:"say"`
-	Keep      bool           `yaml:"keep"`
-	Continues string         `yaml:"continues"`
-	Brief     string         `yaml:"brief"`
-	Answer    string         `yaml:"answer"`
-	Attempt   int            `yaml:"attempt"`
-	Status    string         `yaml:"status"`
-	Outcome   string         `yaml:"outcome"`
-	Reason    string         `yaml:"reason"`
-	Held      string         `yaml:"held"`
-	Helpers   []parsedHelper `yaml:"helpers"`
+	Slot               string              `yaml:"slot"`
+	Role               string              `yaml:"role"`
+	Model              string              `yaml:"model"`
+	Harness            string              `yaml:"harness"`
+	Soul               string              `yaml:"soul"`
+	Instructions       []parsedInstruction `yaml:"instructions"`
+	Skills             []string            `yaml:"skills"`
+	Attachments        []string            `yaml:"attachments"`
+	Commands           []string            `yaml:"commands"`
+	LaunchInstructions []string            `yaml:"launch-instructions"`
+	Resume             string              `yaml:"resume"`
+	Interactive        bool                `yaml:"interactive"`
+	Outcomes           []parsedOutcome     `yaml:"outcomes"`
+	Brief              string              `yaml:"brief"`
+	Answer             string              `yaml:"answer"`
+	Attempt            int                 `yaml:"attempt"`
+	Status             string              `yaml:"status"`
+	Outcome            string              `yaml:"outcome"`
+	Reason             string              `yaml:"reason"`
+	Held               string              `yaml:"held"`
+	Helpers            []parsedHelper      `yaml:"helpers"`
 }
 
 type parsedReroute struct {
@@ -254,35 +301,66 @@ type parsedTaskView struct {
 	Step           string              `yaml:"step"`
 	Round          int                 `yaml:"round"`
 	Kind           string              `yaml:"kind"`
+	Instructions   []parsedInstruction `yaml:"instructions"`
+	Attachments    []string            `yaml:"attachments"`
+	Commands       []string            `yaml:"commands"`
+	Outcomes       []parsedOutcome     `yaml:"outcomes"`
 	Answers        map[string][]string `yaml:"answers"`
 	Launches       []parsedLaunch      `yaml:"launches"`
-	CodeSteps      []parsedCodeStep    `yaml:"code-steps"`
 	Reroute        *parsedReroute      `yaml:"reroute"`
 	RanOut         []string            `yaml:"ran-out"`
 	Loops          []string            `yaml:"loops"`
 	Error          string              `yaml:"error"`
 }
 
+func texts(items []parsedInstruction) []string {
+	var out []string
+	for _, it := range items {
+		if it.Text != "" {
+			out = append(out, it.Text)
+		}
+	}
+	return out
+}
+
+func showTask(t *testing.T, w env, id string) parsedTaskView {
+	t.Helper()
+	stdout, stderr, err := w.runSplit(w.repo, "task", "show", id)
+	require.NoError(t, err, stdout+stderr)
+	var v parsedTaskView
+	require.NoError(t, yaml.Unmarshal([]byte(stdout), &v), stdout)
+	return v
+}
+
+func readCommandLog(t *testing.T, path string) parsedCommandLog {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var c parsedCommandLog
+	require.NoError(t, yaml.Unmarshal(data, &c), string(data))
+	return c
+}
+
 func TestTaskLifecycleCreateReportRelaunchAdvanceSnapshotOwnerGateAndReroute(t *testing.T) {
 	w := workspace(t, "", "")
 	wfPath := writeWorkflow(t, w.repo, "demo", `
-const { StateMachine, State, Role, REROUTED } = require("lgtm");
-const dev = new Role("dev", (b) => b.say("dev role instruction"));
+const { Workflow, Step, Gate, Role, REROUTED } = require("lgtm");
+const dev = new Role("dev", (b) => b.addInstruction("dev role instruction"));
 exports.description = "Demo agent and owner workflow";
 exports.workflow = () => {
-  const sm = new StateMachine("demo");
-  sm.addState("work", new State(
-    dev.task((b, task) => b.say("work on " + task.id + " (" + task.reason + ")"))
+  const sm = new Workflow("demo");
+  sm.addStep("work", new Step(
+    dev.slot((b, task) => b.addInstruction("work on " + task.id + " (" + task.reason + ")"))
       .addOutcome("DONE", "work complete")
       .addOutcome(REROUTED, "needs another workflow")
   ));
-  sm.addState("gate", State.owner("approve work")
+  sm.addStep("gate", new Gate("approve work")
     .addOutcome("PASS", "ship it")
     .addOutcome("RETRY", "do it again")
   );
   sm.addExit("done");
   sm.addExit(REROUTED);
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "gate", "DONE");
   sm.addTransition("work", REROUTED, REROUTED);
   sm.addTransition("gate", "done", "PASS");
@@ -291,14 +369,14 @@ exports.workflow = () => {
 };
 `)
 	writeWorkflow(t, w.repo, "hotfix", `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Fast hotfix workflow";
 exports.workflow = () => {
-  const sm = new StateMachine("hotfix");
-  sm.addState("fix", new State(dev.task("fix").addOutcome("DONE", "fixed")));
+  const sm = new Workflow("hotfix");
+  sm.addStep("fix", new Step(dev.slot("fix").addOutcome("DONE", "fixed")));
   sm.addExit("done");
-  sm.setStartState("fix");
+  sm.setStartStep("fix");
   sm.addTransition("fix", "done", "DONE");
   return sm;
 };
@@ -382,7 +460,9 @@ exports.workflow = () => {
 	var gateView parsedTaskView
 	require.NoError(t, yaml.Unmarshal([]byte(out), &gateView), out)
 	assert.Equal(t, "gate", gateView.Step)
-	assert.Equal(t, "owner", gateView.Kind)
+	assert.Equal(t, "gate", gateView.Kind)
+	assert.Equal(t, []string{"approve work"}, texts(gateView.Instructions))
+	require.Len(t, gateView.Outcomes, 2)
 
 	out, err = w.run(w.repo, "task", "advance", "T-1")
 	require.Error(t, err)
@@ -432,16 +512,16 @@ exports.workflow = () => {
 
 func TestLiveModelsRelaunchPathPreservationModelUpdateAndConcurrentReports(t *testing.T) {
 	wfSrc := `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Live models test";
 exports.workflow = () => {
-  const sm = new StateMachine("live");
-  sm.addState("work", new State(
-    dev.task((b, task) => b.say("work on " + task.id)).addOutcome("DONE", "done")
+  const sm = new Workflow("live");
+  sm.addStep("work", new Step(
+    dev.slot((b, task) => b.addInstruction("work on " + task.id)).addOutcome("DONE", "done")
   ));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "done", "DONE");
   return sm;
 };
@@ -463,8 +543,8 @@ exports.workflow = () => {
 		require.NoError(t, yaml.Unmarshal([]byte(stdout), &view), stdout)
 		require.Len(t, view.Launches, 2)
 		assert.ElementsMatch(t, []string{"m1", "m2"}, []string{view.Launches[0].Model, view.Launches[1].Model})
-		assert.Contains(t, view.Launches[0].Say, "work on T-1")
-		assert.Contains(t, view.Launches[1].Say, "work on T-1")
+		assert.Contains(t, texts(view.Launches[0].Instructions), "work on T-1")
+		assert.Contains(t, texts(view.Launches[1].Instructions), "work on T-1")
 
 		out, err = w.run(w.repo, "task", "report", "T-1", "dev", "DONE", "--model", "m1", "--file", writeAnswerFile(t, "m1\n"))
 		require.NoError(t, err, out)
@@ -713,241 +793,27 @@ exports.workflow = () => {
 	})
 }
 
-func TestCodeStepAdvancePrintsStructuredCommandsRollsBackAndReportsPostCodeError(t *testing.T) {
-	helper := buildTestCmd(t)
-	helperJS := strconv.Quote(helper)
-	helperYAML := strconv.Quote(helper)
-
-	t.Run("allowed code step prints structured stdout stderr exit-code and workflow metadata on success failure and post-code error", func(t *testing.T) {
-		skills, err := filepath.Abs(filepath.Join("..", "..", "skills"))
-		require.NoError(t, err)
-		personal := "models:\n  dev: [m]\nskill-dirs: [" + strconv.Quote(skills) + "]\n"
-		w := workspaceWithPersonal(t, "", "allowed-programs: ["+helperYAML+"]\n", personal)
-		writeWorkflow(t, w.repo, "coded", `
-const { StateMachine, State, Role } = require("lgtm");
-const HELPER = `+helperJS+`;
-const dev = new Role("dev");
-const unconfigured = new Role("unconfigured");
-exports.description = "Code step demo";
-exports.workflow = () => {
-  const sm = new StateMachine("coded");
-  sm.addState("start", new State(
-    dev.task("go")
-      .addOutcome("OK", "ok")
-      .addOutcome("FAIL", "trigger failing code")
-      .addOutcome("MISSING_MODEL", "trigger post-code missing model")
-  ));
-  sm.addState("run_ok", State.code(async (task, sh) => {
-    await sh.must(HELPER, ["-out", "hello from code step\n", "-err", "ok notice\n"]);
-    return "PASSED";
-  }).addOutcome("PASSED", "code passed"));
-  sm.addState("run_fail", State.code(async (task, sh) => {
-    await sh.must(HELPER, ["-out", "partial stdout\n", "-err", "bad news\n", "-exit", "4"]);
-    return "PASSED";
-  }).addOutcome("PASSED", "never"));
-  sm.addState("run_to_missing", State.code(async (task, sh) => {
-    await sh.must(HELPER, ["-out", "ran before model error\n"]);
-    return "PASSED";
-  }).addOutcome("PASSED", "go to unconfigured"));
-  sm.addState("after_code", new State(unconfigured.task("next").addOutcome("DONE", "done")));
-  sm.addExit("done");
-  sm.setStartState("start");
-  sm.addTransition("start", "run_ok", "OK");
-  sm.addTransition("start", "run_fail", "FAIL");
-  sm.addTransition("start", "run_to_missing", "MISSING_MODEL");
-  sm.addTransition("run_ok", "done", "PASSED");
-  sm.addTransition("run_fail", "done", "PASSED");
-  sm.addTransition("run_to_missing", "after_code", "PASSED");
-  sm.addTransition("after_code", "done", "DONE");
-  return sm;
-};
-`)
-
-		out, err := w.run(w.repo, "run", "start")
-		require.NoError(t, err, out)
-		ans := writeAnswerFile(t, "go\n")
-
-		out, err = w.run(w.repo, "task", "create", "T-FAIL", "--workflow", "coded", "--reason", "test failure rollback")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", "T-FAIL", "dev", "FAIL", "--file", ans)
-		require.NoError(t, err, out)
-		stdout, stderr, err := w.runSplit(w.repo, "task", "advance", "T-FAIL")
-		require.Error(t, err)
-		var failView parsedTaskView
-		require.NoError(t, yaml.Unmarshal([]byte(stdout), &failView), "stdout:\n%s\nstderr:\n%s", stdout, stderr)
-		assert.True(t, strings.HasSuffix(filepath.ToSlash(failView.WorkflowFile), "coded.js"), failView.WorkflowFile)
-		assert.NotEmpty(t, failView.WorkflowDigest)
-		assert.Equal(t, 1, failView.SDKVersion)
-		require.Len(t, failView.CodeSteps, 1)
-		assert.Equal(t, "run_fail", failView.CodeSteps[0].Step)
-		require.Len(t, failView.CodeSteps[0].Commands, 1)
-		assert.Equal(t, helper, failView.CodeSteps[0].Commands[0].Program)
-		assert.Equal(t, []string{"-out", "partial stdout\n", "-err", "bad news\n", "-exit", "4"}, failView.CodeSteps[0].Commands[0].Args)
-		assert.Equal(t, "partial stdout", failView.CodeSteps[0].Commands[0].Stdout)
-		assert.Equal(t, "bad news", failView.CodeSteps[0].Commands[0].Stderr)
-		require.NotNil(t, failView.CodeSteps[0].Commands[0].ExitCode)
-		assert.Equal(t, 4, *failView.CodeSteps[0].Commands[0].ExitCode)
-
-		showOut, err := w.run(w.repo, "task", "show", "T-FAIL")
-		require.NoError(t, err, showOut)
-		assert.Contains(t, showOut, "step: start", "failed code step keeps task before the step")
-
-		out, err = w.run(w.repo, "task", "create", "T-OK", "--workflow", "coded", "--reason", "test code step")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", "T-OK", "dev", "OK", "--file", ans)
-		require.NoError(t, err, out)
-		stdout, stderr, err = w.runSplit(w.repo, "task", "advance", "T-OK")
-		require.NoError(t, err, stdout+stderr)
-		var okView parsedTaskView
-		require.NoError(t, yaml.Unmarshal([]byte(stdout), &okView), stdout)
-		assert.True(t, strings.HasSuffix(filepath.ToSlash(okView.WorkflowFile), "coded.js"), okView.WorkflowFile)
-		assert.NotEmpty(t, okView.WorkflowDigest)
-		assert.Equal(t, 1, okView.SDKVersion)
-		assert.Equal(t, "done", okView.Step)
-		require.Len(t, okView.CodeSteps, 1)
-		assert.Equal(t, "run_ok", okView.CodeSteps[0].Step)
-		assert.Equal(t, "PASSED", okView.CodeSteps[0].Outcome)
-		require.Len(t, okView.CodeSteps[0].Commands, 1)
-		assert.Equal(t, helper, okView.CodeSteps[0].Commands[0].Program)
-		assert.Equal(t, []string{"-out", "hello from code step\n", "-err", "ok notice\n"}, okView.CodeSteps[0].Commands[0].Args)
-		assert.Equal(t, "hello from code step", okView.CodeSteps[0].Commands[0].Stdout)
-		assert.Equal(t, "ok notice", okView.CodeSteps[0].Commands[0].Stderr)
-		require.NotNil(t, okView.CodeSteps[0].Commands[0].ExitCode)
-		assert.Equal(t, 0, *okView.CodeSteps[0].Commands[0].ExitCode)
-
-		out, err = w.run(w.repo, "task", "create", "T-NOMODEL", "--workflow", "coded", "--reason", "post-code error")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", "T-NOMODEL", "dev", "MISSING_MODEL", "--file", ans)
-		require.NoError(t, err, out)
-		stdout, stderr, err = w.runSplit(w.repo, "task", "advance", "T-NOMODEL")
-		require.Error(t, err)
-		var postErrView parsedTaskView
-		require.NoError(t, yaml.Unmarshal([]byte(stdout), &postErrView), "stdout:\n%s\nstderr:\n%s", stdout, stderr)
-		assert.True(t, strings.HasSuffix(filepath.ToSlash(postErrView.WorkflowFile), "coded.js"), postErrView.WorkflowFile)
-		assert.NotEmpty(t, postErrView.WorkflowDigest)
-		assert.Equal(t, 1, postErrView.SDKVersion)
-		require.Len(t, postErrView.CodeSteps, 1)
-		require.Len(t, postErrView.CodeSteps[0].Commands, 1)
-		assert.Equal(t, helper, postErrView.CodeSteps[0].Commands[0].Program)
-		assert.Equal(t, []string{"-out", "ran before model error\n"}, postErrView.CodeSteps[0].Commands[0].Args)
-		assert.Equal(t, "ran before model error", postErrView.CodeSteps[0].Commands[0].Stdout)
-		require.NotNil(t, postErrView.CodeSteps[0].Commands[0].ExitCode)
-		assert.Equal(t, 0, *postErrView.CodeSteps[0].Commands[0].ExitCode)
-	})
-
-	t.Run("program outside allowed-programs is refused naming program and key", func(t *testing.T) {
-		w := workspace(t, "", "allowed-programs: [git]\n")
-		writeWorkflow(t, w.repo, "blocked", `
-const { StateMachine, State, Role } = require("lgtm");
-const HELPER = `+helperJS+`;
-const dev = new Role("dev");
-exports.description = "Blocked code step";
-exports.workflow = () => {
-  const sm = new StateMachine("blocked");
-  sm.addState("start", new State(dev.task("go").addOutcome("OK", "ok")));
-  sm.addState("run", State.code(async (task, sh) => {
-    await sh(HELPER, ["-out", "nope"]);
-    return "DONE";
-  }).addOutcome("DONE", "ok"));
-  sm.addExit("done");
-  sm.setStartState("start");
-  sm.addTransition("start", "run", "OK");
-  sm.addTransition("run", "done", "DONE");
-  return sm;
-};
-`)
-		out, err := w.run(w.repo, "run", "start")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "create", "T-1", "--workflow", "blocked", "--reason", "check block")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", "T-1", "dev", "OK", "--file", writeAnswerFile(t, "ok\n"))
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "advance", "T-1")
-		require.Error(t, err)
-		assert.True(t, strings.Contains(out, helper) || strings.Contains(out, strconv.Quote(helper)),
-			"error must name denied program %s:\n%s", helper, out)
-		assert.Contains(t, out, "allowed-programs")
-	})
-
-	t.Run("allowed-programs in repository lgtm.yaml is refused", func(t *testing.T) {
-		w := workspace(t, "allowed-programs: [git]\n", "")
-
-		out, err := w.run(w.repo, "config")
-		require.Error(t, err)
-		assert.Contains(t, out, "lgtm.yaml")
-		assert.Contains(t, out, "allowed-programs")
-		assert.Contains(t, out, "personal")
-		assert.Contains(t, out, "local")
-	})
-}
-
-func TestCodeStepRerouteRefusesMissingOrBareReroutedWithoutEndingTask(t *testing.T) {
-	w := workspace(t, "", "")
-	writeWorkflow(t, w.repo, "coderoute", `
-const { StateMachine, State, Role, reroute, REROUTED } = require("lgtm");
-const dev = new Role("dev");
-exports.description = "Code step reroute validation";
-exports.workflow = () => {
-  const sm = new StateMachine("coderoute");
-  sm.addState("start", new State(
-    dev.task("go")
-      .addOutcome("MISSING", "reroute to nonexistent workflow")
-      .addOutcome("BARE", "return bare rerouted string")
-  ));
-  sm.addState("code_missing", State.code(async () => reroute("missing")).addOutcome(REROUTED, "switch"));
-  sm.addState("code_bare", State.code(async () => REROUTED).addOutcome(REROUTED, "switch"));
-  sm.addExit(REROUTED);
-  sm.setStartState("start");
-  sm.addTransition("start", "code_missing", "MISSING");
-  sm.addTransition("start", "code_bare", "BARE");
-  sm.addTransition("code_missing", REROUTED, REROUTED);
-  sm.addTransition("code_bare", REROUTED, REROUTED);
-  return sm;
-};
-`)
-
-	out, err := w.run(w.repo, "run", "start")
-	require.NoError(t, err, out)
-	ans := writeAnswerFile(t, "go\n")
-
-	for _, tc := range []struct{ id, outcome string }{
-		{"T-MISS", "MISSING"},
-		{"T-BARE", "BARE"},
-	} {
-		out, err = w.run(w.repo, "task", "create", tc.id, "--workflow", "coderoute", "--reason", "check reroute")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", tc.id, "dev", tc.outcome, "--file", ans)
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "advance", tc.id)
-		require.Error(t, err, "State.code %s must be refused: %s", tc.outcome, out)
-
-		showOut, err := w.run(w.repo, "task", "show", tc.id)
-		require.NoError(t, err, showOut)
-		assert.Contains(t, showOut, "step: start", "refused State.code reroute must not end task %s", tc.id)
-	}
-}
-
 func TestInGroupAndGroupExitLimitsExhaustThroughCLIAndPopulateRanOut(t *testing.T) {
 	w := workspace(t, "", "")
 	writeWorkflow(t, w.repo, "limits", `
-const { StateMachine, State, Role, limit } = require("lgtm");
+const { Workflow, Step, Gate, Role, limit } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "In-group and group-exit limits";
 exports.workflow = () => {
-  const g = new StateMachine("g");
-  g.addState("work", new State(dev.task("try").addOutcome("RETRY", "again").addOutcome("DONE", "done")));
+  const g = new Workflow("g");
+  g.addStep("work", new Step(dev.slot("try").addOutcome("RETRY", "again").addOutcome("DONE", "done")));
   g.addExit("ok");
   g.addExit("reset");
-  g.setStartState("work");
+  g.setStartStep("work");
   g.addTransition("work", "work", "RETRY", limit(1));
   g.addTransition("work", "reset", "RETRY");
   g.addTransition("work", "ok", "DONE");
 
-  const sm = new StateMachine("limits");
-  sm.addState("g", g);
-  sm.addState("gate", State.owner("limits exhausted").addOutcome("PASS", "stop"));
+  const sm = new Workflow("limits");
+  sm.addStep("g", g);
+  sm.addStep("gate", new Gate("limits exhausted").addOutcome("PASS", "stop"));
   sm.addExit("done");
-  sm.setStartState("g");
+  sm.setStartStep("g");
   sm.addTransition("g", "done", "ok");
   sm.addTransition("g", "g", "reset", limit(1));
   sm.addTransition("g", "gate", "reset");
@@ -980,7 +846,7 @@ exports.workflow = () => {
 	var gate parsedTaskView
 	require.NoError(t, yaml.Unmarshal([]byte(stdout), &gate), stdout)
 	assert.Equal(t, "gate", gate.Step, "third RETRY must exhaust both limits and enter owner fallback")
-	assert.Equal(t, "owner", gate.Kind)
+	assert.Equal(t, "gate", gate.Kind)
 	assert.NotEmpty(t, gate.RanOut, "owner gate reached after exhausting limits must populate ran-out")
 	assert.Len(t, gate.Loops, 2, "both limited transitions must be tracked separately")
 }
@@ -1013,17 +879,17 @@ func TestTrackedLocalSettingsRefusesAllowedProgramsWhileUntrackedAllowsIt(t *tes
 func TestTaskReportRefusesCrossSlotFilenameCollisionBeforeOverwriting(t *testing.T) {
 	w := workspace(t, "", "models:\n  default: [x]\n")
 	writeWorkflow(t, w.repo, "col", `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Cross-slot filename collision";
 exports.workflow = () => {
-  const sm = new StateMachine("col");
-  sm.addState("work", new State(
-    dev.task("slot dev").as("dev").addOutcome("DONE", "done"),
-    dev.task("slot dev-x").as("dev-x").addOutcome("DONE", "done")
+  const sm = new Workflow("col");
+  sm.addStep("work", new Step(
+    dev.slot("slot dev").as("dev").addOutcome("DONE", "done"),
+    dev.slot("slot dev-x").as("dev-x").addOutcome("DONE", "done")
   ));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "done", "DONE");
   return sm;
 };
@@ -1066,37 +932,33 @@ exports.workflow = () => {
 func TestRerouteToBrokenWorkflowIsRefusedWithoutEndingTask(t *testing.T) {
 	w := workspace(t, "", "")
 	writeWorkflow(t, w.repo, "broken", `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Broken target workflow";
 exports.workflow = () => {
-  const sm = new StateMachine("broken");
-  sm.addState("a", new State(dev.task("a").addOutcome("DONE", "done")));
-  sm.addState("orphan", new State(dev.task("orphan").addOutcome("DONE", "done")));
+  const sm = new Workflow("broken");
+  sm.addStep("a", new Step(dev.slot("a").addOutcome("DONE", "done")));
+  sm.addStep("orphan", new Step(dev.slot("orphan").addOutcome("DONE", "done")));
   sm.addExit("done");
-  sm.setStartState("a");
+  sm.setStartStep("a");
   sm.addTransition("a", "done", "DONE");
   sm.addTransition("orphan", "done", "DONE");
   return sm;
 };
 `)
 	writeWorkflow(t, w.repo, "src", `
-const { StateMachine, State, Role, reroute, REROUTED } = require("lgtm");
+const { Workflow, Step, Gate, Role, REROUTED } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Source workflow";
 exports.workflow = () => {
-  const sm = new StateMachine("src");
-  sm.addState("start", new State(
-    dev.task("go")
-      .addOutcome("CODE", "reroute via code")
+  const sm = new Workflow("src");
+  sm.addStep("start", new Step(
+    dev.slot("go")
       .addOutcome(REROUTED, "reroute directly")
   ));
-  sm.addState("code_rr", State.code(async () => reroute("broken")).addOutcome(REROUTED, "switch"));
   sm.addExit(REROUTED);
-  sm.setStartState("start");
-  sm.addTransition("start", "code_rr", "CODE");
+  sm.setStartStep("start");
   sm.addTransition("start", REROUTED, REROUTED);
-  sm.addTransition("code_rr", REROUTED, REROUTED);
   return sm;
 };
 `)
@@ -1117,31 +979,19 @@ exports.workflow = () => {
 		require.NoError(t, err, showOut)
 		assert.Contains(t, showOut, "step: start")
 	})
-
-	t.Run("code step reroute to broken workflow", func(t *testing.T) {
-		out, err := w.run(w.repo, "task", "create", "T-RR-CODE", "--workflow", "src", "--reason", "code reroute")
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "report", "T-RR-CODE", "dev", "CODE", "--file", ans)
-		require.NoError(t, err, out)
-		out, err = w.run(w.repo, "task", "advance", "T-RR-CODE")
-		require.Error(t, err, "State.code reroute targeting a broken workflow must be refused:\n%s", out)
-		showOut, err := w.run(w.repo, "task", "show", "T-RR-CODE")
-		require.NoError(t, err, showOut)
-		assert.Contains(t, showOut, "step: start")
-	})
 }
 
-func TestTaskAdvanceAllowsNonExitOwnerStepNamedRerouted(t *testing.T) {
+func TestTaskAdvanceAllowsNonExitGateStepNamedRerouted(t *testing.T) {
 	w := workspace(t, "", "")
 	writeWorkflow(t, w.repo, "named-rr", `
-const { StateMachine, State } = require("lgtm");
-exports.description = "Non-exit owner step named rerouted";
+const { Workflow, Step, Gate } = require("lgtm");
+exports.description = "Non-exit gate step named rerouted";
 exports.workflow = () => {
-  const sm = new StateMachine("named-rr");
-  sm.addState("start", State.owner("begin").addOutcome("GO", "continue"));
-  sm.addState("rerouted", State.owner("second owner step").addOutcome("END", "finish"));
+  const sm = new Workflow("named-rr");
+  sm.addStep("start", new Gate("begin").addOutcome("GO", "continue"));
+  sm.addStep("rerouted", new Gate("second gate step").addOutcome("END", "finish"));
   sm.addExit("done");
-  sm.setStartState("start");
+  sm.setStartStep("start");
   sm.addTransition("start", "rerouted", "GO");
   sm.addTransition("rerouted", "done", "END");
   return sm;
@@ -1154,7 +1004,7 @@ exports.workflow = () => {
 	require.NoError(t, err, out)
 
 	out, err = w.run(w.repo, "task", "advance", "T-RR-STEP", "GO")
-	require.NoError(t, err, "advancing into a non-exit owner step named rerouted must not require a reroute workflow:\n%s", out)
+	require.NoError(t, err, "advancing into a non-exit gate step named rerouted must not require a reroute workflow:\n%s", out)
 	var stepView parsedTaskView
 	require.NoError(t, yaml.Unmarshal([]byte(out), &stepView), out)
 	assert.Equal(t, "rerouted", stepView.Step)
@@ -1168,22 +1018,22 @@ exports.workflow = () => {
 	assert.Nil(t, doneView.Reroute)
 }
 
-func TestTaskShowCachesEntryInstructionsAdvanceRefusesFalsePredicateAndLiveContinuesAndLimitsWork(t *testing.T) {
+func TestTaskShowCachesEntryInstructionsAdvanceRefusesFalsePredicateAndLiveResumeAndLimitsWork(t *testing.T) {
 	t.Run("task show keeps entry instructions on repeat calls while round 2 recomputes them", func(t *testing.T) {
 		w := workspace(t, "", "")
 		writeWorkflow(t, w.repo, "cached", `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Entry instruction caching";
 exports.workflow = () => {
-  const sm = new StateMachine("cached");
-  sm.addState("work", new State(
-    dev.task((b, task) => b.say("answers-seen=" + task.answers("work").length))
+  const sm = new Workflow("cached");
+  sm.addStep("work", new Step(
+    dev.slot((b, task) => b.addInstruction("answers-seen=" + task.answers("work").length))
       .addOutcome("RETRY", "again")
       .addOutcome("DONE", "done")
   ));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "work", "RETRY");
   sm.addTransition("work", "done", "DONE");
   return sm;
@@ -1203,7 +1053,7 @@ exports.workflow = () => {
 		var v1 parsedTaskView
 		require.NoError(t, yaml.Unmarshal([]byte(stdout), &v1), stdout)
 		require.Len(t, v1.Launches, 1)
-		assert.Equal(t, []string{"answers-seen=0"}, v1.Launches[0].Say,
+		assert.Equal(t, []string{"answers-seen=0"}, texts(v1.Launches[0].Instructions),
 			"task show must print stored entry instructions instead of re-running instruction functions")
 
 		stdout, stderr, err = w.runSplit(w.repo, "task", "advance", "T-CACHE")
@@ -1212,22 +1062,22 @@ exports.workflow = () => {
 		require.NoError(t, yaml.Unmarshal([]byte(stdout), &v2), stdout)
 		assert.Equal(t, 2, v2.Round)
 		require.Len(t, v2.Launches, 1)
-		assert.Equal(t, []string{"answers-seen=1"}, v2.Launches[0].Say,
+		assert.Equal(t, []string{"answers-seen=1"}, texts(v2.Launches[0].Instructions),
 			"entering round 2 must compute fresh instructions seeing round 1's answer")
 	})
 
 	t.Run("task advance refuses when all launches reported but condition is false and preserves state", func(t *testing.T) {
 		w := workspace(t, "", "")
 		writeWorkflow(t, w.repo, "falsecond", `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Guarded transition false at runtime";
 exports.workflow = () => {
-  const sm = new StateMachine("falsecond");
-  sm.addState("work", new State(dev.task("go").addOutcome("DONE", "done")));
+  const sm = new Workflow("falsecond");
+  sm.addStep("work", new Step(dev.slot("go").addOutcome("DONE", "done")));
   sm.addExit("done");
-  sm.setStartState("work");
-  sm.addTransition("work", "done", "DONE", (task) => task.get("ready") === "1");
+  sm.setStartStep("work");
+  sm.addTransition("work", "done", "DONE", (r) => r.count("DONE") >= 2);
   return sm;
 };
 `)
@@ -1255,23 +1105,22 @@ exports.workflow = () => {
 		assert.Equal(t, "DONE", view.Launches[0].Outcome)
 	})
 
-	t.Run("task show prints live continues on kept return and toggles held from live limits", func(t *testing.T) {
+	t.Run("task show prints live resume on kept return and toggles held from live limits", func(t *testing.T) {
 		w := workspace(t, "", "harnesses:\n  dev: claude\nlimits:\n  claude: {seven_day: 90}\n")
 		writeWorkflow(t, w.repo, "keptlive", `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "Kept session and live limits";
 exports.workflow = () => {
-  const sm = new StateMachine("keptlive");
-  sm.addState("work", new State(
-    dev.task((b, task) => {
-      b.command("echo {brief}");
-      b.continue(task.lastBrief(dev));
-      b.say("round " + task.round);
+  const sm = new Workflow("keptlive");
+  sm.addStep("work", new Step(
+    dev.slot((b, task) => {
+      b.resume(dev);
+      b.addInstruction("round " + task.round);
     }).addOutcome("RETRY", "again").addOutcome("DONE", "done")
   ));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "work", "RETRY");
   sm.addTransition("work", "done", "DONE");
   return sm;
@@ -1294,8 +1143,7 @@ exports.workflow = () => {
 		var v1 parsedTaskView
 		require.NoError(t, yaml.Unmarshal([]byte(stdout), &v1), stdout)
 		require.Len(t, v1.Launches, 1)
-		assert.True(t, v1.Launches[0].Keep)
-		assert.Empty(t, v1.Launches[0].Continues)
+		assert.Equal(t, "new", v1.Launches[0].Resume, "the first launch of a role has no agent to continue")
 		assert.Empty(t, v1.Launches[0].Held, "85% usage is below live threshold 90%")
 		briefRound1 := v1.Launches[0].Brief
 		require.NotEmpty(t, briefRound1)
@@ -1326,24 +1174,24 @@ exports.workflow = () => {
 		assert.Equal(t, 2, v2.Round)
 		require.Len(t, v2.Launches, 1)
 		assert.Empty(t, v2.Launches[0].Held, "raising live limit to 95% clears held")
-		assert.Equal(t, briefRound1, v2.Launches[0].Continues, "returning to kept step must print round 1 brief in continues")
+		assert.Equal(t, briefRound1, v2.Launches[0].Resume, "returning to a resumed role must name the round 1 brief to continue")
 	})
 
 	t.Run("helper briefs live under parent-scoped helpers directory and survive parent model swap without overwrite", func(t *testing.T) {
 		w := workspace(t, "", "models:\n  developer: [A, B]\n  writer: [W]\n")
 		writeWorkflow(t, w.repo, "helpers", `
-const { StateMachine, State, Role } = require("lgtm");
-const writer = new Role("writer", (b) => b.say("write prose"));
+const { Workflow, Step, Gate, Role } = require("lgtm");
+const writer = new Role("writer", (b) => b.addInstruction("write prose"));
 const dev = new Role("developer", (b) => {
-  b.say("implement");
-  b.helper(writer, "polish");
+  b.addInstruction("implement");
+  b.addHelper(writer, "polish");
 });
 exports.description = "Multi-model parent with helper";
 exports.workflow = () => {
-  const sm = new StateMachine("helpers");
-  sm.addState("work", new State(dev.task("go").addOutcome("DONE", "done")));
+  const sm = new Workflow("helpers");
+  sm.addStep("work", new Step(dev.slot("go").addOutcome("DONE", "done")));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "done", "DONE");
   return sm;
 };
@@ -1430,18 +1278,18 @@ exports.workflow = () => {
 	t.Run("helper briefs preserve parent model scope across relaunch shrink and switch", func(t *testing.T) {
 		w := workspace(t, "", "models:\n  developer: [A, B]\n  writer: [W]\n")
 		writeWorkflow(t, w.repo, "helpers", `
-const { StateMachine, State, Role } = require("lgtm");
-const writer = new Role("writer", (b) => b.say("write prose"));
+const { Workflow, Step, Gate, Role } = require("lgtm");
+const writer = new Role("writer", (b) => b.addInstruction("write prose"));
 const dev = new Role("developer", (b) => {
-  b.say("implement");
-  b.helper(writer, "polish");
+  b.addInstruction("implement");
+  b.addHelper(writer, "polish");
 });
 exports.description = "Relaunch shrink and switch helper paths";
 exports.workflow = () => {
-  const sm = new StateMachine("helpers");
-  sm.addState("work", new State(dev.task("go").addOutcome("DONE", "done")));
+  const sm = new Workflow("helpers");
+  sm.addStep("work", new Step(dev.slot("go").addOutcome("DONE", "done")));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "done", "DONE");
   return sm;
 };
@@ -1494,37 +1342,6 @@ exports.workflow = () => {
 	})
 }
 
-func TestWorkflowWalkPrintsBriefsTransitionsAndDryRunCommandsWithoutExecuting(t *testing.T) {
-	w := workspace(t, "", "")
-	marker := filepath.Join(t.TempDir(), "walk-side-effect")
-	writeWorkflow(t, w.repo, "walkme", `
-const { StateMachine, State, Role } = require("lgtm");
-const dev = new Role("dev", (b) => b.say("do the work"));
-exports.description = "Walkable workflow";
-exports.workflow = () => {
-  const sm = new StateMachine("walkme");
-  sm.addState("prep", State.code(async (task, sh) => {
-    await sh("touch", [`+"`"+filepath.ToSlash(marker)+"`"+`]);
-    return "OK";
-  }).addOutcome("OK", "ready"));
-  sm.addState("work", new State(dev.task("build it").addOutcome("DONE", "built")));
-  sm.addExit("done");
-  sm.setStartState("prep");
-  sm.addTransition("prep", "work", "OK");
-  sm.addTransition("work", "done", "DONE");
-  return sm;
-};
-`)
-
-	out, err := w.run(w.repo, "workflow", "walk", "walkme", "DONE")
-	require.NoError(t, err, out)
-	assert.NoFileExists(t, marker, "workflow walk must not execute code step commands")
-	assert.Contains(t, out, "touch")
-	assert.Contains(t, out, "do the work")
-	assert.Contains(t, out, "build it")
-	assert.Contains(t, out, "done")
-}
-
 func TestLegacyPipelineKeyAndUnknownHarnessAreRefused(t *testing.T) {
 	w := workspace(t, "pipeline:\n  initial: a\n  states:\n    a: {on: {DONE: b}}\n    b: {type: final}\n", "")
 	out, err := w.run(w.repo, "config")
@@ -1537,114 +1354,23 @@ func TestLegacyPipelineKeyAndUnknownHarnessAreRefused(t *testing.T) {
 	assert.Contains(t, out, "unknown-driver")
 }
 
-func TestChainedCodeStepFailureRollsBackPriorTaskSetAndPreservesState(t *testing.T) {
-	helper := buildTestCmd(t)
-	helperJS := strconv.Quote(helper)
-	helperYAML := strconv.Quote(helper)
-
-	w := workspace(t, "", "allowed-programs: ["+helperYAML+"]\n")
-	writeWorkflow(t, w.repo, "chain", `
-const { StateMachine, State, Role } = require("lgtm");
-const HELPER = `+helperJS+`;
-const dev = new Role("dev");
-exports.description = "Chained code step rollback";
-exports.workflow = () => {
-  const sm = new StateMachine("chain");
-  sm.addState("start", new State(
-    dev.task("go").addOutcome("CHAIN_FAIL", "run chain").addOutcome("INSPECT", "inspect data")
-  ));
-  sm.addState("step1", State.code(async (task, sh) => {
-    await sh.must(HELPER, ["-out", "step1 ok\n"]);
-    task.set("chained_key", "from-step1");
-    return "NEXT";
-  }).addOutcome("NEXT", "to step2"));
-  sm.addState("step2", State.code(async (task, sh) => {
-    await sh.must(HELPER, ["-out", "step2 failing\n", "-err", "step2 boom\n", "-exit", "5"]);
-    return "OK";
-  }).addOutcome("OK", "done"));
-  sm.addState("inspect", new State(
-    dev.task((b, task) => b.say("chained_key=" + String(task.get("chained_key")))).addOutcome("DONE", "done")
-  ));
-  sm.addExit("done");
-  sm.setStartState("start");
-  sm.addTransition("start", "step1", "CHAIN_FAIL");
-  sm.addTransition("start", "inspect", "INSPECT");
-  sm.addTransition("step1", "step2", "NEXT");
-  sm.addTransition("step2", "done", "OK");
-  sm.addTransition("inspect", "done", "DONE");
-  return sm;
-};
-`)
-
-	out, err := w.run(w.repo, "run", "start")
-	require.NoError(t, err, out)
-	out, err = w.run(w.repo, "task", "create", "T-CHAIN", "--workflow", "chain", "--reason", "chain rollback")
-	require.NoError(t, err, out)
-	out, err = w.run(w.repo, "task", "report", "T-CHAIN", "dev", "CHAIN_FAIL", "--file", writeAnswerFile(t, "chain\n"))
-	require.NoError(t, err, out)
-
-	stdout, stderr, err := w.runSplit(w.repo, "task", "advance", "T-CHAIN")
-	require.Error(t, err)
-	var failView parsedTaskView
-	require.NoError(t, yaml.Unmarshal([]byte(stdout), &failView), "stdout:\n%s\nstderr:\n%s", stdout, stderr)
-	require.Len(t, failView.CodeSteps, 2)
-	assert.Equal(t, "step1", failView.CodeSteps[0].Step)
-	assert.Equal(t, "NEXT", failView.CodeSteps[0].Outcome)
-	assert.Equal(t, "step2", failView.CodeSteps[1].Step)
-	require.Len(t, failView.CodeSteps[1].Commands, 1)
-	require.NotNil(t, failView.CodeSteps[1].Commands[0].ExitCode)
-	assert.Equal(t, 5, *failView.CodeSteps[1].Commands[0].ExitCode)
-
-	db, err := store.Open(filepath.Join(w.data, "lgtm", "lgtm.db"))
-	require.NoError(t, err)
-	runID, err := db.Run(w.repo)
-	require.NoError(t, err)
-	st, err := db.State(runID)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-
-	tk := st.Tasks["T-CHAIN"]
-	require.NotNil(t, tk)
-	assert.Equal(t, "start", tk.Step)
-	assert.Equal(t, 1, tk.Round)
-	require.Len(t, tk.Visits, 1)
-	assert.Equal(t, "start", tk.Visits[0].Step)
-	assert.True(t, tk.Visits[0].Left.IsZero(), "visit must remain open after chained code-step failure")
-	require.Len(t, tk.Visits[0].Reports, 1)
-	assert.Equal(t, "CHAIN_FAIL", tk.Visits[0].Reports[0].Outcome)
-	assert.False(t, tk.Visits[0].Reports[0].Superseded)
-	assert.NotContains(t, tk.Data, "chained_key", "task.set from step1 must be rolled back when step2 fails")
-
-	out, err = w.run(w.repo, "task", "relaunch", "T-CHAIN", "dev")
-	require.NoError(t, err, out)
-	out, err = w.run(w.repo, "task", "report", "T-CHAIN", "dev", "INSPECT", "--file", writeAnswerFile(t, "inspect\n"))
-	require.NoError(t, err, out)
-	stdout, stderr, err = w.runSplit(w.repo, "task", "advance", "T-CHAIN")
-	require.NoError(t, err, stdout+stderr)
-	var inspectView parsedTaskView
-	require.NoError(t, yaml.Unmarshal([]byte(stdout), &inspectView), stdout)
-	assert.Equal(t, "inspect", inspectView.Step)
-	require.Len(t, inspectView.Launches, 1)
-	assert.Equal(t, []string{"chained_key=undefined"}, inspectView.Launches[0].Say)
-}
-
 func TestMultiModuleWorkflowSnapshotIsolatesRequiredModulesAcrossAdvance(t *testing.T) {
 	w := workspace(t, "", "")
 	rolesPath := writeWorkflow(t, w.repo, "shared_roles", `
 const { Role } = require("lgtm");
-exports.dev = new Role("dev", (b) => b.say("dev-role-v1"));
-exports.rev = new Role("rev", (b) => b.say("reviewer-role-v1"));
+exports.dev = new Role("dev", (b) => b.addInstruction("dev-role-v1"));
+exports.rev = new Role("rev", (b) => b.addInstruction("reviewer-role-v1"));
 `)
 	wfPath := writeWorkflow(t, w.repo, "multimod", `
-const { StateMachine, State } = require("lgtm");
+const { Workflow, Step, Gate } = require("lgtm");
 const { dev, rev } = require("./shared_roles");
 exports.description = "Multi-module snapshot test";
 exports.workflow = () => {
-  const sm = new StateMachine("multimod");
-  sm.addState("work", new State(dev.task("step-work-v1").addOutcome("DONE", "done")));
-  sm.addState("review", new State(rev.task("step-review-v1").addOutcome("PASS", "pass")));
+  const sm = new Workflow("multimod");
+  sm.addStep("work", new Step(dev.slot("step-work-v1").addOutcome("DONE", "done")));
+  sm.addStep("review", new Step(rev.slot("step-review-v1").addOutcome("PASS", "pass")));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "review", "DONE");
   sm.addTransition("review", "done", "PASS");
   return sm;
@@ -1658,19 +1384,19 @@ exports.workflow = () => {
 
 	require.NoError(t, os.WriteFile(rolesPath, []byte(`
 const { Role } = require("lgtm");
-exports.dev = new Role("dev", (b) => b.say("dev-role-v2-on-disk"));
-exports.rev = new Role("rev", (b) => b.say("reviewer-role-v2-on-disk"));
+exports.dev = new Role("dev", (b) => b.addInstruction("dev-role-v2-on-disk"));
+exports.rev = new Role("rev", (b) => b.addInstruction("reviewer-role-v2-on-disk"));
 `), 0o644))
 	require.NoError(t, os.WriteFile(wfPath, []byte(`
-const { StateMachine, State } = require("lgtm");
+const { Workflow, Step, Gate } = require("lgtm");
 const { dev, rev } = require("./shared_roles");
 exports.description = "Edited on disk";
 exports.workflow = () => {
-  const sm = new StateMachine("multimod");
-  sm.addState("work", new State(dev.task("step-work-v2-on-disk").addOutcome("DONE", "done")));
-  sm.addState("review", new State(rev.task("step-review-v2-on-disk").addOutcome("PASS", "pass")));
+  const sm = new Workflow("multimod");
+  sm.addStep("work", new Step(dev.slot("step-work-v2-on-disk").addOutcome("DONE", "done")));
+  sm.addStep("review", new Step(rev.slot("step-review-v2-on-disk").addOutcome("PASS", "pass")));
   sm.addExit("done");
-  sm.setStartState("work");
+  sm.setStartStep("work");
   sm.addTransition("work", "review", "DONE");
   sm.addTransition("review", "done", "PASS");
   return sm;
@@ -1686,7 +1412,7 @@ exports.workflow = () => {
 	require.NoError(t, yaml.Unmarshal([]byte(stdout), &view), stdout)
 	assert.Equal(t, "review", view.Step)
 	require.Len(t, view.Launches, 1)
-	assert.Equal(t, []string{"reviewer-role-v1", "step-review-v1"}, view.Launches[0].Say,
+	assert.Equal(t, []string{"reviewer-role-v1", "step-review-v1"}, texts(view.Launches[0].Instructions),
 		"advancing to review must compute briefs from snapshotted required modules, not edited disk files")
 }
 
@@ -1732,62 +1458,13 @@ func TestLegacyYAMLTaskRefusedOnTaskAdvanceWithVisitPreserved(t *testing.T) {
 	assert.True(t, tk.Visits[0].Left.IsZero(), "open visit on legacy task must remain intact after refusal")
 }
 
-func TestCheckMarksUnlimitedLoopWithWarningAndRunsWorkflowChecks(t *testing.T) {
-	helper := buildTestCmd(t)
-	helperJS := strconv.Quote(helper)
-	helperYAML := strconv.Quote(helper)
-
-	w := workspace(t, "", "allowed-programs: [git, "+helperYAML+"]\n")
-	writeWorkflow(t, w.repo, "looped", `
-const { StateMachine, State, Role } = require("lgtm");
-const dev = new Role("dev");
-exports.description = "Unlimited loop workflow";
-exports.workflow = () => {
-  const sm = new StateMachine("looped");
-  sm.addCheck("git", "git", ["--version"]);
-  sm.addState("a", new State(dev.task("work").addOutcome("LOOP", "again").addOutcome("DONE", "done")));
-  sm.addExit("done");
-  sm.setStartState("a");
-  sm.addTransition("a", "a", "LOOP");
-  sm.addTransition("a", "done", "DONE");
-  return sm;
-};
-`)
-
-	out, err := w.run(w.repo, "check", "looped")
-	require.NoError(t, err, out)
-	assert.Contains(t, out, "WARN")
-	assert.Contains(t, out, "may not end")
-	assert.Contains(t, out, "git")
-
-	writeWorkflow(t, w.repo, "badcheck", `
-const { StateMachine, State, Role } = require("lgtm");
-const HELPER = `+helperJS+`;
-const dev = new Role("dev");
-exports.description = "Failing check workflow";
-exports.workflow = () => {
-  const sm = new StateMachine("badcheck");
-  sm.addCheck("probe", HELPER, ["-err", "probe broken\n", "-exit", "3"]);
-  sm.addState("a", new State(dev.task("work").addOutcome("DONE", "done")));
-  sm.addExit("done");
-  sm.setStartState("a");
-  sm.addTransition("a", "done", "DONE");
-  return sm;
-};
-`)
-	out, err = w.run(w.repo, "check", "badcheck")
-	require.Error(t, err)
-	assert.Contains(t, out, "probe")
-	assert.Contains(t, out, "3")
-}
-
 func TestReferenceWorkflowPassesCheckInIsolatedRepo(t *testing.T) {
 	w := workspace(t, "", "")
 	srcDir, err := filepath.Abs(filepath.Join("..", "..", "skills", "setup-lgtm", "workflows"))
 	require.NoError(t, err)
 	entries, err := os.ReadDir(srcDir)
 	require.NoError(t, err)
-	dstDir := filepath.Join(w.repo, "lgtm", "workflows")
+	dstDir := filepath.Join(w.repo, ".lgtm", "workflows")
 	require.NoError(t, os.MkdirAll(dstDir, 0o755))
 	for _, e := range entries {
 		if e.IsDir() {
@@ -1822,7 +1499,7 @@ func TestReadmeSmallestExamplePassesCheck(t *testing.T) {
 	w := workspace(t, "", "")
 	// Replace personal lgtm.yaml so settings come strictly from README's example YAML, swapping only
 	// skill-dirs and prices to local temp paths for offline isolated execution.
-	require.NoError(t, os.Remove(filepath.Join(w.config, "lgtm", "lgtm.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(w.home, ".lgtm", "lgtm.yaml")))
 	exampleYAML := regexp.MustCompile(`(?m)^skill-dirs:.*$`).ReplaceAllString(yamlMatch[1], "skill-dirs: ["+strconv.Quote(w.skills)+"]")
 	exampleYAML = regexp.MustCompile(`(?m)^prices:.*$`).ReplaceAllString(exampleYAML, "prices: "+strconv.Quote(w.prices))
 	require.NoError(t, os.WriteFile(filepath.Join(w.repo, "lgtm.yaml"), []byte(exampleYAML), 0o644))
@@ -1831,4 +1508,46 @@ func TestReadmeSmallestExamplePassesCheck(t *testing.T) {
 	out, err := w.run(w.repo, "check", "task")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "workflow.task")
+}
+
+func TestCheckWarnsOnUnlimitedLoopAndPasses(t *testing.T) {
+	w := workspace(t, "", "")
+	writeWorkflow(t, w.repo, "looped", `
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev");
+exports.description = "Unlimited loop workflow";
+exports.workflow = () => {
+  const sm = new Workflow("looped");
+  sm.addStep("a", new Step(dev.slot("work").addOutcome("LOOP", "again").addOutcome("DONE", "done")));
+  sm.addExit("done");
+  sm.setStartStep("a");
+  sm.addTransition("a", "a", "LOOP");
+  sm.addTransition("a", "done", "DONE");
+  return sm;
+};
+`)
+
+	out, err := w.run(w.repo, "check", "looped")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "WARN")
+	assert.Contains(t, out, "may not end")
+}
+
+func TestAllowedProgramsInRepositorySettingsIsRefused(t *testing.T) {
+	w := workspace(t, "allowed-programs: [git]\n", "")
+
+	out, err := w.run(w.repo, "config")
+	require.Error(t, err)
+	assert.Contains(t, out, "lgtm.yaml")
+	assert.Contains(t, out, "allowed-programs")
+	assert.Contains(t, out, "personal")
+	assert.Contains(t, out, "local")
+}
+
+func TestBothCopiesOfTheSDKTypeDeclarationsAreIdentical(t *testing.T) {
+	embedded, err := os.ReadFile(filepath.Join("..", "..", "internal", "workflow", "sdk", "lgtm.d.ts"))
+	require.NoError(t, err)
+	reference, err := os.ReadFile(filepath.Join("..", "..", "skills", "setup-lgtm", "workflows", "lgtm.d.ts"))
+	require.NoError(t, err)
+	assert.Equal(t, string(embedded), string(reference))
 }

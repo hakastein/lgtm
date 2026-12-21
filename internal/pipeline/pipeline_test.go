@@ -13,18 +13,18 @@ import (
 
 func sampleGraph() *workflow.Graph {
 	return &workflow.Graph{
-		StartState: "work",
-		States: map[string]workflow.StateSpec{
-			"g":       {Name: "g", Kind: workflow.KindMachine, Initial: "work"},
+		StartStep: "work",
+		Steps: map[string]workflow.StepSpec{
+			"g":       {Name: "g", Kind: workflow.KindWorkflow, Initial: "work"},
 			"work":    {Name: "work", Parent: "g", Kind: workflow.KindAgent},
 			"g/reset": {Name: "g/reset", Parent: "g", Kind: workflow.KindExit},
-			"gate":    {Name: "gate", Kind: workflow.KindOwner},
+			"gate":    {Name: "gate", Kind: workflow.KindGate},
 			"done":    {Name: "done", Kind: workflow.KindExit},
 		},
 	}
 }
 
-func TestTakenCountsStoredEdgesSeparatelyForInGroupAndGroupExitAndResetsAtOwnerStep(t *testing.T) {
+func TestTakenCountsStoredEdgesSeparatelyForInGroupAndGroupExitAndResetsAtGate(t *testing.T) {
 	g := sampleGraph()
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
@@ -59,7 +59,7 @@ func TestTakenCountsStoredEdgesSeparatelyForInGroupAndGroupExitAndResetsAtOwnerS
 		groupReenter: 1,
 	}, task.Taken(g), "in-group and group-exit transitions to the same target are counted apart by stored edges")
 
-	// After exhausting both limits to gate and owner deciding RETRY, all prior counts reset.
+	// After exhausting both limits to gate and the owner deciding RETRY at the gate, all prior counts reset.
 	task.Visits[2].Left = t0.Add(3 * time.Minute)
 	task.Visits[2].Outcome = "RETRY"
 	task.Visits[2].Edges = []pipeline.VisitEdge{
@@ -76,7 +76,7 @@ func TestTakenCountsStoredEdgesSeparatelyForInGroupAndGroupExitAndResetsAtOwnerS
 	task.Step, task.Round = "work", 4
 
 	taken := task.Taken(g)
-	assert.Zero(t, taken[inGroup], "owner step resets earlier loop limits")
+	assert.Zero(t, taken[inGroup], "gate resets earlier loop limits")
 	assert.Zero(t, taken[toExit])
 	assert.Zero(t, taken[groupReenter])
 	assert.Zero(t, taken[groupToGate])
@@ -238,7 +238,7 @@ func TestFindCheckIDUntouchedAndHistory(t *testing.T) {
 	assert.Len(t, known.History(), 1)
 }
 
-func TestTaskLastBriefMatchesExactAndWildcardModelsIgnoresUnkeptAndStopsAtGroupBoundary(t *testing.T) {
+func TestTaskResumeMatchesExactAndWildcardModelsIgnoresFreshLaunchesAndStopsAtGroupBoundary(t *testing.T) {
 	g := sampleGraph()
 	task := &pipeline.Task{
 		Step:  "work",
@@ -247,7 +247,7 @@ func TestTaskLastBriefMatchesExactAndWildcardModelsIgnoresUnkeptAndStopsAtGroupB
 			{
 				Step: "work", Round: 1, Outcome: "RETRY",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", Keep: true},
+					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", ResumeRole: "developer"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/1-dev-opus.md", Outcome: "RETRY"},
@@ -258,7 +258,7 @@ func TestTaskLastBriefMatchesExactAndWildcardModelsIgnoresUnkeptAndStopsAtGroupB
 			{
 				Step: "work", Round: 2, Outcome: "RETRY",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", Keep: false},
+					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/2-dev-opus.md", Outcome: "RETRY"},
@@ -269,15 +269,15 @@ func TestTaskLastBriefMatchesExactAndWildcardModelsIgnoresUnkeptAndStopsAtGroupB
 		},
 	}
 
-	assert.Equal(t, "/b/1-dev-opus.md", task.LastBrief("developer", "opus", true, g), "unkept visit 2 does not hijack kept chain")
-	assert.Equal(t, "/b/1-dev-neon.md", task.LastBrief("developer", "neon", true, g), "multi-model kept role continues its own model")
-	assert.Empty(t, task.LastBrief("developer", "sonnet", true, g), "live model switch starts fresh")
-	assert.Equal(t, "/b/1-dev-neon.md", task.LastBrief("developer", "", true, g), "wildcard empty model returns newest kept brief across models")
+	assert.Equal(t, "/b/1-dev-opus.md", task.Resume("developer", "opus", true, g), "fresh visit 2 does not hijack resumed chain")
+	assert.Equal(t, "/b/1-dev-neon.md", task.Resume("developer", "neon", true, g), "multi-model resuming role continues its own model")
+	assert.Empty(t, task.Resume("developer", "sonnet", true, g), "live model switch starts fresh")
+	assert.Equal(t, "/b/1-dev-neon.md", task.Resume("developer", "", true, g), "wildcard empty model returns newest resumable brief across models")
 
 	task.Visits[0].Edges = []pipeline.VisitEdge{
 		{From: "work", TransitionIdx: 1, To: "g/reset"},
 		{From: "g", TransitionIdx: 0, To: "g"},
 	}
-	assert.Empty(t, task.LastBrief("developer", "opus", true, g), "group re-entry breaks inGroup continuation")
-	assert.Equal(t, "/b/1-dev-opus.md", task.LastBrief("developer", "opus", false, g))
+	assert.Empty(t, task.Resume("developer", "opus", true, g), "group re-entry breaks inGroup continuation")
+	assert.Equal(t, "/b/1-dev-opus.md", task.Resume("developer", "opus", false, g))
 }

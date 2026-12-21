@@ -52,7 +52,7 @@ func TestStepAcceptsNormalNamesAndRefusesReservedAndInvalidSegments(t *testing.T
 	for _, ok := range []string{"design", "design-review", "qa"} {
 		assert.NoError(t, rundir.Step(ok), ok)
 	}
-	for _, bad := range []string{"briefs", "task.md", "", ".", "..", "-h", "a/b", `a\b`} {
+	for _, bad := range []string{"briefs", "commands", "task.md", "", ".", "..", "-h", "a/b", `a\b`} {
 		assert.Error(t, rundir.Step(bad), "%q", bad)
 	}
 }
@@ -466,4 +466,64 @@ func TestAPromptWithoutABriefPathHasNoLaunch(t *testing.T) {
 		_, ok := rundir.ParseBrief(text, []string{"T-1"}, fixedSlots("architect"))
 		assert.False(t, ok, text)
 	}
+}
+
+func TestWorkflowsIsTheWorkflowsFolderOfTheRunDirectory(t *testing.T) {
+	assert.Equal(t, filepath.Join("/m", ".lgtm", "workflows"), rundir.Workflows(rundir.Root("/m")))
+}
+
+func TestInitCreatesTheRunDirectoryWithAGitignoreThatTracksOnlyTheWorkflows(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "main", ".lgtm")
+
+	require.NoError(t, rundir.Init(root))
+
+	body, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/*", "!/.gitignore", "!/workflows/"}, strings.Fields(string(body)),
+		"the anchored /* ignores the run data without ignoring the files inside workflows/")
+}
+
+func TestInitLeavesAnExistingGitignoreByteIdentical(t *testing.T) {
+	root := runDir(t)
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	mine := []byte("# my rules\n*.log\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".gitignore"), mine, 0o644))
+
+	require.NoError(t, rundir.Init(root))
+
+	body, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	require.NoError(t, err)
+	assert.Equal(t, mine, body)
+	require.NoError(t, rundir.Init(root), "a second call is not an error")
+}
+
+func TestCommandPathNamesTheStepRoundAndIndexOfTheCommandOutput(t *testing.T) {
+	root := runDir(t)
+
+	path, err := rundir.Command(root, "T-1", "build", 2, 3)
+
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "tasks", "T-1", "commands", "build", "2-3.yaml"), path)
+
+	for _, bad := range []string{"", ".", "..", "a/b", "-h"} {
+		_, err = rundir.Command(root, bad, "build", 1, 1)
+		assert.Error(t, err, "id %q", bad)
+		_, err = rundir.Command(root, "T-1", bad, 1, 1)
+		assert.Error(t, err, "step %q", bad)
+	}
+	_, err = rundir.Command(root, "T-1", "build", 0, 1)
+	assert.Error(t, err, "round 0")
+}
+
+func TestWriteCommandCreatesTheFoldersAndReplacesAnEarlierFile(t *testing.T) {
+	root := runDir(t)
+	path, err := rundir.Command(root, "T-1", "build", 1, 1)
+	require.NoError(t, err)
+
+	require.NoError(t, rundir.WriteCommand(path, []byte("exit-code: 3\n")))
+	require.NoError(t, rundir.WriteCommand(path, []byte("exit-code: 0\n")), "a retry of the same round overwrites")
+
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "exit-code: 0\n", string(body))
 }

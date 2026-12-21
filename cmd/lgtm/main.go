@@ -41,7 +41,7 @@ func main() {
 Typical orchestrator flow:
   1. lgtm run start                                 start (or resume) the repository's run
   2. lgtm workflow list                             discover workflows and their descriptions
-  3. lgtm check                                     verify workflows, skills, checks, prices, hooks and limits
+  3. lgtm check                                     verify workflows, skills, command programs, prices, hooks and limits
   4. lgtm task create <id> --workflow <w> --reason <why>  enter a task at the workflow's start step
   5. lgtm task advance <id> [event]                 advance a task once launches report or the owner decides at a gate
   6. lgtm task show / task list                     inspect one task or all tasks at any time

@@ -12,37 +12,37 @@ When `lgtm` prints a top-level `soul` file, your voice and wording with the owne
 
 ## The `lgtm` engine
 
-`lgtm` loads JavaScript workflows built on the LGTM SDK, snapshots each workflow into a task at creation, tracks every task's step and launch reports, executes code steps, and enforces subscription limits outside your context.
+`lgtm` loads JavaScript workflows built on the LGTM SDK, snapshots each workflow into a task at creation, tracks every task's step and launch reports, runs the programs a step lists when a task enters it, and enforces subscription limits outside your context.
 
 Start every run by calling `lgtm --help`, and call `lgtm <command> --help` for each command group you use.
 
 - Run `lgtm run start` and `lgtm check` before taking up tasks. A failed check stops the run: hand the owner the output and tell them to invoke the `setup-lgtm` skill.
 - Discover available workflows and their descriptions with `lgtm workflow list`.
 - Create each task with `lgtm task create <id> --workflow <name> --reason <text>`, choosing the workflow that fits the task and stating why in `--reason`.
-- Follow the step `lgtm` prints for each task: launch the printed agents or bring the printed owner step, and advance through `lgtm`.
+- Follow the step `lgtm` prints for each task: launch the printed agents or bring the printed gate, and advance through `lgtm`.
 - After context compaction, run `lgtm task list` and `lgtm task show <id>` instead of relying on memory.
 
 ## Principles
 
 ### Orchestrator scope
 
-You only orchestrate: you run `lgtm` commands, write briefs and `task-file` at the paths `lgtm` prints, launch printed agents, helpers, and command roles, and bring owner gates to the owner. Every repository edit, git operation, branch or worktree setup, push, pull request, test, code change, review, run-wide record (`interview.md`, `doctrine.md`, `audit.md`), and tracker text is performed by a workflow role or a subagent you brief.
+You only orchestrate: you run `lgtm` commands, write briefs and `task-file` at the paths `lgtm` prints, launch printed agents and helpers, and bring gates to the owner. Every repository edit, git operation, branch or worktree setup, push, pull request, test, code change, review, run-wide record (`interview.md`, `doctrine.md`, `audit.md`), and tracker text is performed by a workflow role or a subagent you brief.
 
 ### Steps
 
 Every step `lgtm` prints has a `kind`:
 
 - **Agent (`kind: agent`):** Launch every `pending` entry in `launches` (including separate entries when a slot runs multiple models) that has no `held` field in parallel; skip entries that are already `reported` or `held`. Because a running agent remains `pending` until it reports, check for an active session (especially after context compaction) before launching any `pending` entry again.
+  - Start the agent in the launch's `harness` on its `model`, following its `launch-instructions`; they are for you and never go into the brief.
   - Inject the launch's `soul` file into the agent's system prompt where your harness supports it, and include it in the brief.
-  - Write a brief from [brief.md](brief.md) at the launch's `brief` path, carrying its `read`, `say`, `skills`, `attach`, `outcomes` (each with its meaning), and `report` command.
-  - Give each launch a fresh agent unless `keep` is true or `continues` is set. When `keep` is true, start the agent in a way your harness can continue with prompt caching, and record `Agent:` in the brief. When `continues` is set, send the new brief path to the agent recorded in that earlier brief and copy its `Agent:` line to the new brief; if that session cannot be continued, start a fresh agent without `Continues:`.
+  - Write a brief from [brief.md](brief.md) at the launch's `brief` path, carrying its `instructions` (text and files, in order), `skills`, `attachments`, every file under `commands`, `outcomes` (each with its meaning), and `report` command. A command file holds the program's stdout, stderr and exit code; a non-zero exit code is a result for the agent to judge.
+  - Give each launch a fresh agent unless `resume` is printed. When `resume` is `new`, start the agent in a way your harness can continue with prompt caching, and record `Agent:` in the brief. When `resume` is a brief path, send the new brief path to the agent recorded in that earlier brief and copy its `Agent:` line to the new brief; if that session cannot be continued, start a fresh agent without `Resumes:`.
   - End kept agents for a task once the task reaches an exit.
   - When `interactive` is true, run the launch as a session the owner interacts with directly where your harness supports it.
-  - When `command` is set, run the command in `worktree` if it exists, otherwise in the repository (`lgtm` already fills `{brief}`). If the command does not call `lgtm task report` itself, write its output to a file and report it using the launch's `report` command.
-  - For each entry under `helpers` (helpers have no `report` command because they reply to their parent role), write its brief at its `brief` path. To start a helper with no `held` field, launch an agent helper and give the parent how to reach it, or run a command helper (in `worktree` if it exists, otherwise in the repository) and pass its output or failure to the parent — in the parent's brief initially, or as a follow-up message later. When `held` is set, skip starting it and mark it as held in an unheld parent's brief; after a subscription window resets, run `lgtm limits --task <id>` and recheck `lgtm task show <id>` (another exhausted window can keep `held` active), then start it once `held` clears.
+  - For each entry under `helpers` (helpers have no `report` command because they reply to their parent role), write its brief at its `brief` path. To start a helper with no `held` field, launch it in its `harness` on its `model`, following its `launch-instructions`, and give the parent how to reach it. When `held` is set, skip starting it and mark it as held in an unheld parent's brief; after a subscription window resets, run `lgtm limits --task <id>` and recheck `lgtm task show <id>` (another exhausted window can keep `held` active), then start it once `held` clears.
   - When any launch reports `CANNOT`, follow **Reports, relaunches, and `CANNOT`** below instead of advancing (`CANNOT` also has `status: reported` and `task advance` refuses it). Once every launch shows `status: reported` with a non-`CANNOT` outcome, call `lgtm task advance <id>` with **no event**. `lgtm` evaluates the workflow's transition conditions and guards and prints the next step.
-- **Owner (`kind: owner`):** Bring a **Decision** gate to the owner using the printed `read`, `say`, `attach`, and `outcomes` (each with its meaning). When `ran-out` is present, include across-round history so the owner can decide. Advance with `lgtm task advance <id> <event>` (and `--workflow <name>` when `<event>` is `rerouted`). When the owner answers with remarks instead of an outcome name and several paths back exist, propose the matching outcome with its scope and downstream path (`lgtm workflow draw --task <id>`) and wait for confirmation; when their answer already selects the path, state it and advance.
-- **Code steps:** Run automatically inside `lgtm task create` and `lgtm task advance`, which print the workflow version and each command's output and exit code. Task state commits only after the entire chain of consecutive code steps completes: on failure, none of those visits are saved (an initial chain leaves the task uncreated; a later chain keeps the task on the preceding step), while external side effects from commands that already ran remain. Before repeating the original invocation, inspect the external effects of every logged code step and either resolve the environment issue or report the failure to the owner, because retrying replays the entire chain from its first code step.
+- **Gate (`kind: gate`):** Bring a **Decision** to the owner using the printed `instructions`, `attachments`, every file under `commands`, and `outcomes` (each with its meaning). When `ran-out` is present, include across-round history so the owner can decide. Advance with `lgtm task advance <id> <event>` (and `--workflow <name>` when `<event>` is `rerouted`). When the owner answers with remarks instead of an outcome name and several paths back exist, propose the matching outcome with its scope and downstream path (`lgtm workflow draw --task <id>`) and wait for confirmation; when their answer already selects the path, state it and advance.
+- **Commands:** `lgtm task create` and `lgtm task advance` run the programs a step lists when the task enters it, and print the files that hold their output under `commands`. When `lgtm` refuses a program, the task stays on its previous step (`task create` creates no task) and the error names the program; tell the owner to add it to `allowed-programs` in their personal settings or `lgtm.local.yaml`, or to change the workflow.
 - **Exit (`kind: exit`):** End kept agents for the task.
   - When `reroute` is printed (`step: rerouted`), create a new task on `reroute.workflow` via `lgtm task create` with `--reason` explaining the reroute, and pass `reroute.answers` and `reroute.task-file` in `Material` for the new task's briefs.
   - For every other exit, move the task to the end-of-run report with its exit outcome and any owner reason.
@@ -68,7 +68,7 @@ Every step `lgtm` prints has a `kind`:
 
 ## Run directory
 
-`.lgtm/` lives in the run directory `lgtm run start` prints, kept out of git. Every task path comes from `lgtm task show`; an answer's attachments live in the sibling folder with the same stem. Briefs use absolute paths, and an agent's prompt must name its brief by that exact path so `lgtm report` attributes the session to the task and role.
+`.lgtm/` lives in the run directory `lgtm run start` prints. Git ignores everything in it except `.lgtm/workflows/`, which holds the repository's workflows and is tracked. Every task path comes from `lgtm task show`; an answer's attachments live in the sibling folder with the same stem. Briefs use absolute paths, and an agent's prompt must name its brief by that exact path so `lgtm report` attributes the session to the task and role.
 
 | Path | Holds / written by |
 |---|---|
@@ -77,6 +77,7 @@ Every step `lgtm` prints has a `kind`:
 | `tasks/<ID>/<step>/<round>[.<attempt>]-<slot>[-<model>]/` | attachments copied by `lgtm task report --attach` |
 | `tasks/<ID>/briefs/<step>/<round>[.<attempt>]-<slot>[-<model>].md` | the orchestrator, at the launch's `brief` path |
 | `tasks/<ID>/briefs/<step>/helpers/<parentSlot>[-<parentModel>]/<round>[.<attempt>]-<helperSlot>[-<helperModel>].md` | the orchestrator, at each helper's `brief` path |
+| `tasks/<ID>/commands/<step>/<round>-<n>.yaml` | the output of a step's command, written by `lgtm` when the task enters the step |
 | `tasks/<ID>/task.md` | the orchestrator, at `task-file` |
 
 Later rounds and attempts never overwrite earlier files.
@@ -104,7 +105,7 @@ Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launche
 
 Every gate message carries everything the owner needs to decide from that message alone, in the voice of `soul` when set:
 
-- **Decision** (`kind: owner` step, or any block the workflow cannot resolve):
+- **Decision** (`kind: gate` step, or any block the workflow cannot resolve):
 
   ```markdown
   ## <ID>: <the task in one line>

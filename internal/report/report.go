@@ -192,7 +192,7 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 
 	ids := st.IDs()
 
-	// Build StepOrder and owner step sets from stored task_states.
+	// Build StepOrder and gate sets from stored task_states.
 	seenStep := map[string]bool{}
 	ownerSteps := map[string]map[string]bool{}
 	// Per-(task, step) slot -> role map, covering both task_assignments and visit_briefs (including helpers).

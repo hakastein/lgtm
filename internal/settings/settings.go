@@ -45,7 +45,7 @@ type Settings struct {
 	// Limits maps a harness to its subscription windows, and each window to the percent of it at which roles on
 	// the harness stop. Window names are the harness's own, such as five_hour and seven_day.
 	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty" validate:"dive,dive,gt=0,lte=100"`
-	// AllowedPrograms lists executables workflow code steps and tool checks may invoke; personal and local layers only.
+	// AllowedPrograms lists executables the addCommand entries of workflow steps may run; personal and local layers only.
 	AllowedPrograms []string `json:"allowed-programs,omitempty" yaml:"allowed-programs,omitempty"`
 	// Sources maps each setting, by its dotted path, to the layer that set it last: a settings file, "run" or
 	// "task <ID>". Load derives it; no layer sets it.

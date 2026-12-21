@@ -510,7 +510,7 @@ func (s *Snapshot) ProbeEnter(ctx context.Context, step string, tc TaskContext) 
 	return out.Briefs, out.DynamicSkipped, nil
 }
 
-// Evaluate picks the first matching transition out of step (propagating through nested machine exits) given outcomes,
+// Evaluate picks the first matching transition out of step (propagating through nested workflow exits) given outcomes,
 // runtime tc, and taken transition counts.
 func (s *Snapshot) Evaluate(ctx context.Context, step string, tc TaskContext, outcomes []LaunchOutcome, taken map[TransitionKey]int) (*EvalResult, error) {
 	fsys, entry := s.moduleFS()

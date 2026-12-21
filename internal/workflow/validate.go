@@ -61,7 +61,7 @@ func (g *Graph) ValidateGraph() error {
 		}
 	}
 
-	// Forward BFS from StartState.
+	// Forward BFS from StartStep.
 	reached := map[string]bool{g.StartStep: true}
 	queue := []string{g.StartStep}
 	for len(queue) > 0 {

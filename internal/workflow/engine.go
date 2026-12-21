@@ -549,7 +549,7 @@ func RunCommands(ctx context.Context, cmds []Command, cwd string, allowed []stri
 	}
 	logs := make([]CommandLog, 0, len(distinct))
 	for _, c := range distinct {
-		log, err := execProgram(ctx, c.Program, c.Args, cwd)
+		log, err := execProgram(ctx, c.Program, programPath(c.Program, cwd), c.Args, cwd)
 		if err != nil {
 			return nil, fmt.Errorf("program %q: %w", c.Program, err)
 		}
@@ -575,18 +575,24 @@ func CheckProgram(program, cwd string, allowed []string) error {
 	if !slices.Contains(allowed, program) {
 		return fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", program)
 	}
-	path := program
-	if cwd != "" && !filepath.IsAbs(program) && (strings.ContainsRune(program, '/') || strings.ContainsRune(program, filepath.Separator)) {
-		path = filepath.Join(cwd, program)
-	}
-	if _, err := exec.LookPath(path); err != nil {
+	if _, err := exec.LookPath(programPath(program, cwd)); err != nil {
 		return fmt.Errorf("program %q is not found on PATH", program)
 	}
 	return nil
 }
 
-func execProgram(ctx context.Context, program string, args []string, cwd string) (CommandLog, error) {
-	cmd := exec.CommandContext(ctx, program, args...)
+// programPath is the path a program is checked and started by: a relative path with a separator becomes the absolute
+// native path under cwd, because Windows starts a .bat through cmd.exe, which reads the "/" of "./x.bat" as a switch.
+func programPath(program, cwd string) string {
+	if cwd != "" && !filepath.IsAbs(program) && (strings.ContainsRune(program, '/') || strings.ContainsRune(program, filepath.Separator)) {
+		return filepath.Join(cwd, program)
+	}
+	return program
+}
+
+// execProgram starts path and logs the command under program, the name the workflow gave it.
+func execProgram(ctx context.Context, program, path string, args []string, cwd string) (CommandLog, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}

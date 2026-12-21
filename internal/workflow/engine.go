@@ -543,7 +543,7 @@ func (s *Snapshot) Evaluate(ctx context.Context, step string, tc TaskContext, ou
 func RunCommands(ctx context.Context, cmds []Command, cwd string, allowed []string) ([]CommandLog, error) {
 	distinct := DistinctCommands(cmds)
 	for _, c := range distinct {
-		if err := CheckProgram(c.Program, allowed); err != nil {
+		if err := CheckProgram(c.Program, cwd, allowed); err != nil {
 			return nil, err
 		}
 	}
@@ -569,12 +569,17 @@ func DistinctCommands(cmds []Command) []Command {
 	return out
 }
 
-// CheckProgram refuses a program that allowed-programs does not list or that is not found on PATH.
-func CheckProgram(program string, allowed []string) error {
+// CheckProgram refuses a program that allowed-programs does not list or that is not found on PATH. A relative path
+// such as ./scripts/check.sh is looked up in cwd, the directory the command runs in.
+func CheckProgram(program, cwd string, allowed []string) error {
 	if !slices.Contains(allowed, program) {
 		return fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", program)
 	}
-	if _, err := exec.LookPath(program); err != nil {
+	path := program
+	if cwd != "" && !filepath.IsAbs(program) && (strings.ContainsRune(program, '/') || strings.ContainsRune(program, filepath.Separator)) {
+		path = filepath.Join(cwd, program)
+	}
+	if _, err := exec.LookPath(path); err != nil {
 		return fmt.Errorf("program %q is not found on PATH", program)
 	}
 	return nil

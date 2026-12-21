@@ -933,6 +933,16 @@ func enterStep(ctx context.Context, id, main string, task *pipeline.Task, snap *
 	return nil
 }
 
+// commandDir is the directory step commands run in: the worktree when it exists, the repository otherwise.
+func commandDir(main, worktree string) string {
+	if worktree != "" {
+		if info, err := os.Stat(worktree); err == nil && info.IsDir() {
+			return worktree
+		}
+	}
+	return main
+}
+
 // runStepCommands runs the distinct commands the briefs of a step ask for, in the worktree when it exists and in the
 // repository otherwise, and writes each log to its output file. It returns the file of each command.
 func runStepCommands(ctx context.Context, id, main, step string, round int, worktree string, briefs []workflow.Brief, allowedPrograms []string) (map[string]string, error) {
@@ -946,13 +956,7 @@ func runStepCommands(ctx context.Context, id, main, step string, round int, work
 	if len(cmds) == 0 {
 		return nil, nil
 	}
-	cwd := main
-	if worktree != "" {
-		if info, err := os.Stat(worktree); err == nil && info.IsDir() {
-			cwd = worktree
-		}
-	}
-	logs, err := workflow.RunCommands(ctx, cmds, cwd, allowedPrograms)
+	logs, err := workflow.RunCommands(ctx, cmds, commandDir(main, worktree), allowedPrograms)
 	if err != nil {
 		return nil, fmt.Errorf("step %q: %w", step, err)
 	}

@@ -547,6 +547,9 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		TaskFile: taskFile,
 		Answers:  map[string][]string{},
 	}
+	// Commands run in the workflow's worktree when it exists, so a relative program is checked there.
+	worktree, _ := snap.Worktree(ctx, root, probeTC)
+	cmdDir := commandDir(root, worktree)
 
 	checkBrief := func(step string, b workflow.Brief) []rundir.LaunchKey {
 		var keys []rundir.LaunchKey
@@ -572,7 +575,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 			}
 		}
 		for _, c := range workflow.DistinctCommands(b.Commands) {
-			if err := workflow.CheckProgram(c.Program, s.AllowedPrograms); err != nil {
+			if err := workflow.CheckProgram(c.Program, cmdDir, s.AllowedPrograms); err != nil {
 				addFail("%s: %v", where, err)
 			}
 		}

@@ -1478,7 +1478,7 @@ func TestAddInstructionTakesTextOrFileAndRefusesAnythingElse(t *testing.T) {
 		"array":        `["x.md"]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := buildInline(t, `
+			snap := mustBuild(t, `
 const { Workflow, Step, Role } = require("lgtm");
 const dev = new Role("dev", (b) => b.addInstruction(`+arg+`));
 exports.description = "bad instruction";
@@ -1491,7 +1491,8 @@ exports.workflow = () => {
   return sm;
 };
 `)
-			require.Error(t, err, "addInstruction(%s) must be refused when the workflow loads", arg)
+			_, err := snap.Enter(context.Background(), "a", workflow.TaskContext{ID: "T-1", Step: "a", Round: 1, Reason: "feature"})
+			require.Error(t, err, "addInstruction(%s) must be refused when a task enters the step", arg)
 			assert.Contains(t, err.Error(), "addInstruction")
 		})
 	}

@@ -6,22 +6,24 @@ const REROUTED = "rerouted";
 const LIMIT_SYM = Symbol("lgtm.limit");
 const FILE_SYM = Symbol("lgtm.file");
 const VALIDATION_ERR_SYM = Symbol("lgtm.validationError");
-// An error about how the SDK is used rather than about the task: a removed name, a wrong argument, a method a
-// gate does not take. Probing a step rethrows it; other callback errors on the probe's empty task are swallowed.
-const USAGE_SYM = Symbol("lgtm.usage");
+// A removed SDK name. Probing a step rethrows it, so stale code fails the load.
+const REMOVED_SYM = Symbol("lgtm.removed");
+// A method a gate does not take. It does not depend on task values, so probing a step rethrows it too; other
+// callback errors on the probe's empty task, such as an empty task.reason, are recorded as skipped.
+const GATE_MISUSE_SYM = Symbol("lgtm.gateMisuse");
 
 function fail(msg) {
   throw new Error(msg);
 }
 
-function usageFail(msg) {
+function markedFail(sym, msg) {
   const err = new Error(msg);
-  err[USAGE_SYM] = true;
+  err[sym] = true;
   throw err;
 }
 
 function removed(name, instead) {
-  usageFail(`lgtm SDK v2: ${name} was removed; ${instead}`);
+  markedFail(REMOVED_SYM, `lgtm SDK v2: ${name} was removed; ${instead}`);
 }
 
 function validationFail(msg) {
@@ -39,7 +41,7 @@ function limit(n) {
 
 function file(path) {
   if (typeof path !== "string" || path.trim() === "") {
-    usageFail("file: path must be a non-empty string");
+    fail("file: path must be a non-empty string");
   }
   return Object.freeze({ [FILE_SYM]: true, path });
 }
@@ -367,7 +369,7 @@ class BriefBuilder {
 
   _agentOnly(method) {
     if (this._kind === "gate") {
-      usageFail(`gate brief: ${method} applies only to an agent launch`);
+      markedFail(GATE_MISUSE_SYM, `gate brief: ${method} applies only to an agent launch`);
     }
   }
 
@@ -377,7 +379,7 @@ class BriefBuilder {
     } else if (typeof textOrFile === "string" && textOrFile !== "") {
       this._items.push({ kind: "text", value: textOrFile });
     } else {
-      usageFail("brief.addInstruction: argument must be a non-empty string or file(path)");
+      fail("brief.addInstruction: argument must be a non-empty string or file(path)");
     }
     return this;
   }
@@ -385,7 +387,7 @@ class BriefBuilder {
   addSkill(name) {
     this._agentOnly("addSkill");
     if (typeof name !== "string" || name.trim() === "") {
-      usageFail("brief.addSkill: name must be a non-empty string");
+      fail("brief.addSkill: name must be a non-empty string");
     }
     this._items.push({ kind: "skill", value: name });
     return this;
@@ -410,7 +412,7 @@ class BriefBuilder {
   setSoul(path) {
     this._agentOnly("setSoul");
     if (typeof path !== "string" || path.trim() === "") {
-      usageFail("brief.setSoul: path must be a non-empty string");
+      fail("brief.setSoul: path must be a non-empty string");
     }
     this._soul = path;
     return this;
@@ -418,16 +420,16 @@ class BriefBuilder {
 
   addCommand(program, args) {
     if (typeof program !== "string" || program.trim() === "") {
-      usageFail("brief.addCommand: program must be a non-empty string");
+      fail("brief.addCommand: program must be a non-empty string");
     }
     const argList = [];
     if (args !== undefined) {
       if (!Array.isArray(args)) {
-        usageFail(`brief.addCommand "${program}": args must be an array of strings`);
+        fail(`brief.addCommand "${program}": args must be an array of strings`);
       }
       for (const a of args) {
         if (typeof a !== "string") {
-          usageFail(`brief.addCommand "${program}": args entries must be strings`);
+          fail(`brief.addCommand "${program}": args entries must be strings`);
         }
         argList.push(a);
       }
@@ -439,7 +441,7 @@ class BriefBuilder {
   addLaunchInstruction(text) {
     this._agentOnly("addLaunchInstruction");
     if (typeof text !== "string" || text.trim() === "") {
-      usageFail("brief.addLaunchInstruction: text must be a non-empty string");
+      fail("brief.addLaunchInstruction: text must be a non-empty string");
     }
     this._items.push({ kind: "launch-instruction", value: text });
     return this;
@@ -448,14 +450,14 @@ class BriefBuilder {
   addHelper(role, instructionOrFn) {
     this._agentOnly("addHelper");
     if (!(role instanceof Role)) {
-      usageFail("brief.addHelper: first argument must be a Role");
+      fail("brief.addHelper: first argument must be a Role");
     }
     if (
       instructionOrFn !== undefined &&
       typeof instructionOrFn !== "string" &&
       typeof instructionOrFn !== "function"
     ) {
-      usageFail("brief.addHelper: instruction must be a string or function");
+      fail("brief.addHelper: instruction must be a string or function");
     }
     this._helpers.push({ role, instruction: instructionOrFn });
     return this;
@@ -469,7 +471,7 @@ class BriefBuilder {
     } else if (typeof roleOrName === "string" && roleOrName.trim() !== "") {
       name = roleOrName;
     } else {
-      usageFail("brief.resume: first argument must be a Role or a role name");
+      fail("brief.resume: first argument must be a Role or a role name");
     }
     this._resumeRole = name;
     this._resumeInWorkflow = Boolean(opts && opts.inWorkflow);
@@ -1167,8 +1169,8 @@ function runInstruction(fnOrStr, b, task) {
   }
 }
 
-// buildStepBriefs evaluates the briefs of a step. In probe mode an error of the workflow's own code is recorded on
-// the brief as skipped, while an error of SDK use is rethrown.
+// buildStepBriefs evaluates the briefs of a step. In probe mode a removed name or a gate misuse is rethrown, while
+// any other error, such as an argument check on the empty task's values, is recorded on the brief as skipped.
 function buildStepBriefs(info, task, probeMode) {
   const run = (b, fn) => {
     if (!probeMode) {
@@ -1179,7 +1181,7 @@ function buildStepBriefs(info, task, probeMode) {
       fn();
       return false;
     } catch (e) {
-      if (e && e[USAGE_SYM]) throw e;
+      if (e && (e[REMOVED_SYM] || e[GATE_MISUSE_SYM])) throw e;
       b._dynamicSkipped = true;
       b._dynamicError = b._dynamicError || (e && e.message ? e.message : String(e));
       return true;
@@ -1279,8 +1281,8 @@ function loadWorkflow(mod) {
   return { library: false, description: mod.description, wf };
 }
 
-// probeStart evaluates the briefs of the step a new task enters, with the empty task it enters with, so that an error
-// of SDK use in them fails the load.
+// probeStart evaluates the briefs of the step a new task enters, with the empty task it enters with, so that a removed
+// name or a gate misuse in them fails the load.
 function probeStart(built) {
   const info = built.stepValues.get(built.graph.startStep);
   if (info) {

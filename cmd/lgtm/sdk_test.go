@@ -424,6 +424,33 @@ exports.workflow = () => {
 	assert.Contains(t, out, "addInstruction")
 }
 
+func TestStartStepBriefReadingTheTaskReasonLoadsAndPrintsTheReason(t *testing.T) {
+	w := workspace(t, "", "")
+	writeWorkflow(t, w.repo, "reasoned", `
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev");
+exports.description = "start brief from the task reason";
+exports.workflow = () => {
+  const wf = new Workflow("reasoned");
+  wf.addStep("work", new Step(dev.slot((b, task) => b.addInstruction(task.reason)).addOutcome("DONE", "done")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE");
+  return wf;
+};
+`)
+	out, err := w.run(w.repo, "check", "reasoned")
+	require.NoError(t, err, out)
+
+	startRun(t, w)
+	out, err = w.run(w.repo, "task", "create", "T-1", "--workflow", "reasoned", "--reason", "fix the login form")
+	require.NoError(t, err, out)
+	var view parsedTaskView
+	require.NoError(t, yaml.Unmarshal([]byte(out), &view), out)
+	require.Len(t, view.Launches, 1)
+	assert.Equal(t, []string{"fix the login form"}, texts(view.Launches[0].Instructions))
+}
+
 func TestGateRefusesBriefMethodsThatApplyOnlyToAnAgentLaunch(t *testing.T) {
 	for _, method := range []string{"addSkill", "setSoul", "addHelper", "resume", "setInteractive", "addLaunchInstruction"} {
 		t.Run(method, func(t *testing.T) {

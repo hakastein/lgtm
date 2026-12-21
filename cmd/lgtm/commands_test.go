@@ -58,7 +58,7 @@ func TestCommandOutputIsAFileWithExitCodeStdoutAndStderrAndANonZeroExitIsData(t 
 	c := newCommandSpace(t)
 	writeWorkflow(t, c.repo, "cmd", c.js()+`
 const { Workflow, Step, Role } = require("lgtm");
-const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "out text\n", "-err", "err text\n", "-exit", "3", "-append", MARKER]));
+const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "  out text  \n", "-err", "  err text  \n", "-exit", "3", "-append", MARKER]));
 exports.description = "A step with a command";
 exports.workflow = () => {
   const wf = new Workflow("cmd");
@@ -84,11 +84,11 @@ exports.workflow = () => {
 	assert.Equal(t, filepath.Join(c.repo, ".lgtm", "tasks", "T-1", "commands", "build"), filepath.Dir(file))
 	log := readCommandLog(t, file)
 	assert.Equal(t, c.helper, log.Program)
-	assert.Equal(t, []string{"-out", "out text\n", "-err", "err text\n", "-exit", "3", "-append", c.marker}, log.Args)
+	assert.Equal(t, []string{"-out", "  out text  \n", "-err", "  err text  \n", "-exit", "3", "-append", c.marker}, log.Args)
 	require.NotNil(t, log.ExitCode)
 	assert.Equal(t, 3, *log.ExitCode)
-	assert.Equal(t, "out text", strings.TrimSpace(log.Stdout))
-	assert.Equal(t, "err text", strings.TrimSpace(log.Stderr))
+	assert.Equal(t, "  out text  ", log.Stdout, "only trailing newlines are stripped")
+	assert.Equal(t, "  err text  ", log.Stderr, "only trailing newlines are stripped")
 	assert.Equal(t, filepath.Clean(c.repo), filepath.Clean(log.Cwd), "with no worktree a command runs in the repository")
 
 	shown := showTask(t, c.env, "T-1")

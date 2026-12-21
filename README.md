@@ -13,7 +13,7 @@ flowchart LR
     direction LR
     s1["design<br/><small>architect</small>"]
     s2["design-review<br/><small>lead, security-assessment (security)</small>"]
-    s3{{"approval<br/><small>owner</small>"}}
+    s3{{"approval<br/><small>gate</small>"}}
     s4["prepare<br/><small>git-ops</small>"]
     s5(("approved"))
     s6(("rejected"))
@@ -33,7 +33,7 @@ flowchart LR
     s10["development<br/><small>developer</small>"]
     s11["review<br/><small>task (reviewer), tests (reviewer), security-check (security), architect-check (architect)</small>"]
     s12["review-triage<br/><small>architect</small>"]
-    s13{{"review-gate<br/><small>owner</small>"}}
+    s13{{"review-gate<br/><small>gate</small>"}}
     s14(("reviewed"))
     s15(("redesign"))
     s16(("rejected"))
@@ -62,7 +62,7 @@ flowchart LR
     direction LR
     s20["qa<br/><small>qa</small>"]
     s21["qa-triage<br/><small>architect</small>"]
-    s22{{"qa-gate<br/><small>owner</small>"}}
+    s22{{"qa-gate<br/><small>gate</small>"}}
     s23(("verified"))
     s24(("failed"))
     s25(("redesign"))
@@ -81,7 +81,7 @@ flowchart LR
   subgraph s27 ["release"]
     direction LR
     s28["ci<br/><small>ci</small>"]
-    s29{{"landing<br/><small>owner</small>"}}
+    s29{{"landing<br/><small>gate</small>"}}
     s30["minor-fix<br/><small>developer</small>"]
     s31["resolve-conflicts<br/><small>developer</small>"]
     s32(("landed"))
@@ -133,10 +133,9 @@ flowchart LR
   s37 -->|"DONE"| s40
   s38 -->|"DONE"| s41
   s39 -->|"DONE"| s42
-  classDef owner fill:#fff4d6,stroke:#d28e05
-  classDef code fill:#e8f4fd,stroke:#1f77b4
+  classDef gate fill:#fff4d6,stroke:#d28e05
   classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s13,s22,s29 owner
+  class s3,s13,s22,s29 gate
   class s5,s6,s7,s14,s15,s16,s17,s18,s23,s24,s25,s26,s32,s33,s34,s35,s36,s40,s41,s42,s43 final
   %% review-triage --FIX--> development ≤ 3
   %% review-triage --FIX_TESTS--> tests ≤ 3
@@ -197,7 +196,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 1. Invoke the `setup-lgtm` skill. It inspects your harnesses, skills, and repository, proposes JavaScript workflows and YAML settings, writes them once you approve, configures `lgtm hook` in your chosen harnesses, starts the run with `lgtm run start`, and verifies everything with `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
-The smallest working example that passes `lgtm check` (one minimal `lgtm.yaml` and one minimal `lgtm/workflows/task.js`):
+The smallest working example that passes `lgtm check` (one minimal `lgtm.yaml` and one minimal `.lgtm/workflows/task.js`):
 
 `lgtm.yaml`:
 
@@ -208,36 +207,36 @@ models:
 prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
 ```
 
-`lgtm/workflows/task.js`:
+`.lgtm/workflows/task.js`:
 
 ```js
 "use strict";
 
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role, file } = require("lgtm");
 
-const architect = new Role("architect", (b) => b.read("architect.md"));
+const architect = new Role("architect", (b) => b.addInstruction(file("architect.md")));
 
 exports.description = "Design and owner approval";
 
 exports.workflow = () => {
-  const sm = new StateMachine("task");
-  sm.setWorktree(".lgtm/worktrees/{id}");
-  sm.addState(
+  const wf = new Workflow("task");
+  wf.setWorktree(".lgtm/worktrees/{id}");
+  wf.addStep(
     "design",
-    new State(architect.task().addOutcome("DONE", "design is ready"))
+    new Step(architect.slot().addOutcome("DONE", "design is ready"))
   );
-  sm.addState(
+  wf.addStep(
     "approval",
-    State.owner("Review the design and decide.")
+    new Gate("Review the design and decide.")
       .addOutcome("APPROVED", "accept design")
       .addOutcome("CHANGES_REQUESTED", "revise design")
   );
-  sm.addExit("done");
-  sm.setStartState("design");
-  sm.addTransition("design", "approval", "DONE");
-  sm.addTransition("approval", "done", "APPROVED");
-  sm.addTransition("approval", "design", "CHANGES_REQUESTED");
-  return sm;
+  wf.addExit("done");
+  wf.setStartStep("design");
+  wf.addTransition("design", "approval", "DONE");
+  wf.addTransition("approval", "done", "APPROVED");
+  wf.addTransition("approval", "design", "CHANGES_REQUESTED");
+  return wf;
 };
 ```
 

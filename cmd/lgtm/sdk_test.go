@@ -367,11 +367,12 @@ exports.workflow = () => {
 }
 
 func TestClearAndClearHelpersDropWhatTheRoleInitializerAdded(t *testing.T) {
-	w := workspace(t, "", "")
-	writeWorkflow(t, w.repo, "clearing", `
+	c := newCommandSpace(t)
+	w := c.env
+	writeWorkflow(t, w.repo, "clearing", c.js()+`
 const { Workflow, Step, Role } = require("lgtm");
 const writer = new Role("writer", (b) => b.addInstruction("write prose"));
-const dev = new Role("dev", (b) => { b.addInstruction("from the role"); b.addHelper(writer, "polish"); });
+const dev = new Role("dev", (b) => { b.addInstruction("from the role"); b.addHelper(writer, "polish"); b.addCommand(HELPER, ["-append", MARKER]); });
 const lead = new Role("lead", (b) => { b.addInstruction("from the role"); b.addHelper(writer, "polish"); });
 exports.description = "clear and clearHelpers";
 exports.workflow = () => {
@@ -399,6 +400,8 @@ exports.workflow = () => {
 
 	assert.Equal(t, []string{"from the step"}, texts(by["dev"].Instructions), "clear drops the instructions of the role")
 	assert.Len(t, by["dev"].Helpers, 1, "clear keeps the helpers")
+	assert.Empty(t, by["dev"].Commands, "clear drops the commands of the role")
+	assert.Zero(t, c.ran(t), "a command dropped by clear does not run")
 	assert.Equal(t, []string{"from the role", "from the step"}, texts(by["lead"].Instructions), "clearHelpers keeps the instructions")
 	assert.Empty(t, by["lead"].Helpers, "clearHelpers drops the helpers")
 }

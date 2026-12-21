@@ -14,11 +14,11 @@ func nestedGraph() *workflow.Graph {
 	return &workflow.Graph{
 		StartStep: "design",
 		Steps: map[string]workflow.StepSpec{
-			"plan":        {Name: "plan", Kind: workflow.KindWorkflow, Initial: "design"},
+			"plan":        {Name: "plan", Kind: workflow.KindWorkflow, StartStep: "design"},
 			"design":      {Name: "design", Parent: "plan", Kind: workflow.KindAgent},
 			"plan/ok":     {Name: "plan/ok", Parent: "plan", Kind: workflow.KindExit},
-			"build":       {Name: "build", Kind: workflow.KindWorkflow, Initial: "inner"},
-			"inner":       {Name: "inner", Parent: "build", Kind: workflow.KindWorkflow, Initial: "code"},
+			"build":       {Name: "build", Kind: workflow.KindWorkflow, StartStep: "inner"},
+			"inner":       {Name: "inner", Parent: "build", Kind: workflow.KindWorkflow, StartStep: "code"},
 			"code":        {Name: "code", Parent: "inner", Kind: workflow.KindAgent},
 			"polish":      {Name: "polish", Parent: "inner", Kind: workflow.KindAgent},
 			"inner/ok":    {Name: "inner/ok", Parent: "inner", Kind: workflow.KindExit},

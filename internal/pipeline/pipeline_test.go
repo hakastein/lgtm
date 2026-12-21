@@ -15,7 +15,7 @@ func sampleGraph() *workflow.Graph {
 	return &workflow.Graph{
 		StartStep: "work",
 		Steps: map[string]workflow.StepSpec{
-			"g":       {Name: "g", Kind: workflow.KindWorkflow, Initial: "work"},
+			"g":       {Name: "g", Kind: workflow.KindWorkflow, StartStep: "work"},
 			"work":    {Name: "work", Parent: "g", Kind: workflow.KindAgent},
 			"g/reset": {Name: "g/reset", Parent: "g", Kind: workflow.KindExit},
 			"gate":    {Name: "gate", Kind: workflow.KindGate},

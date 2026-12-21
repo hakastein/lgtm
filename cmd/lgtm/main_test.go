@@ -1071,13 +1071,13 @@ exports.workflow = () => {
 		writeWorkflow(t, w.repo, "falsecond", `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
-exports.description = "Guarded transition false at runtime";
+exports.description = "Task guard false at runtime";
 exports.workflow = () => {
   const sm = new Workflow("falsecond");
   sm.addStep("work", new Step(dev.slot("go").addOutcome("DONE", "done")));
   sm.addExit("done");
   sm.setStartStep("work");
-  sm.addTransition("work", "done", "DONE", (r) => r.count("DONE") >= 2);
+  sm.addTransition("work", "done", "DONE", (task) => false);
   return sm;
 };
 `)

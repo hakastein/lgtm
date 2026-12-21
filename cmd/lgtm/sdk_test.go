@@ -540,12 +540,14 @@ func TestResumeNamesTheLastKeptAgentAcrossRoundsAndWithinOneWorkflow(t *testing.
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const architect = new Role("architect", (b) => b.resume(architect));
 const scoped = new Role("scoped", (b) => b.resume(scoped, { inWorkflow: true }));
+const reviewer = new Role("reviewer", (b) => b.resume(architect));
 exports.description = "Resume across rounds";
 exports.workflow = () => {
   const design = new Workflow("design");
   design.addStep("draft", new Step(
     architect.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted"),
-    scoped.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted")
+    scoped.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted"),
+    reviewer.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted")
   ));
   design.addExit("ok");
   design.setStartStep("draft");
@@ -574,12 +576,12 @@ exports.workflow = () => {
 		for _, l := range v.Launches {
 			m[l.Slot] = l
 		}
-		require.Len(t, m, 2, out)
+		require.Len(t, m, 3, out)
 		return m
 	}
 	reportBoth := func(outcome string) {
 		t.Helper()
-		for _, role := range []string{"architect", "scoped"} {
+		for _, role := range []string{"architect", "scoped", "reviewer"} {
 			out, err := w.run(w.repo, "task", "report", "T-1", role, outcome, "--file", answer)
 			require.NoError(t, err, out)
 		}
@@ -590,6 +592,7 @@ exports.workflow = () => {
 	round1 := launches(out)
 	assert.Equal(t, "new", round1["architect"].Resume, "no agent of the role to continue yet")
 	assert.Equal(t, "new", round1["scoped"].Resume)
+	assert.Equal(t, "new", round1["reviewer"].Resume, "the architect has no earlier agent either")
 
 	reportBoth("REVISE")
 	out, err = w.run(w.repo, "task", "advance", "T-1")
@@ -597,6 +600,8 @@ exports.workflow = () => {
 	round2 := launches(out)
 	assert.Equal(t, round1["architect"].Brief, round2["architect"].Resume, "the second round continues the agent of the first")
 	assert.Equal(t, round1["scoped"].Brief, round2["scoped"].Resume)
+	assert.Equal(t, round1["architect"].Brief, round2["reviewer"].Resume, "resume(architect) continues the architect's agent, not the reviewer's own")
+	assert.NotEqual(t, round1["reviewer"].Brief, round2["reviewer"].Resume)
 
 	reportBoth("DONE")
 	out, err = w.run(w.repo, "task", "advance", "T-1")
@@ -605,6 +610,7 @@ exports.workflow = () => {
 	require.NoError(t, err, out)
 	reentered := launches(out)
 	assert.Equal(t, round2["architect"].Brief, reentered["architect"].Resume, "resume without inWorkflow reaches back out of the nested workflow")
+	assert.Equal(t, round2["architect"].Brief, reentered["reviewer"].Resume)
 	assert.Equal(t, "new", reentered["scoped"].Resume, "inWorkflow looks only within the current visit of the nested workflow")
 }
 

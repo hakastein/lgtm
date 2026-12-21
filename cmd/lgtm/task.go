@@ -36,14 +36,6 @@ func taskCmd() *cobra.Command {
 	return c
 }
 
-type codeStepLog struct {
-	Step     string                `yaml:"step"`
-	Commands []workflow.CommandLog `yaml:"commands,omitempty"`
-	Outcome  string                `yaml:"outcome,omitempty"`
-	Reroute  string                `yaml:"reroute,omitempty"`
-	Error    string                `yaml:"error,omitempty"`
-}
-
 type rerouteInfo struct {
 	Workflow string              `yaml:"workflow"`
 	Answers  map[string][]string `yaml:"answers,omitempty"`
@@ -55,45 +47,49 @@ type taskOutcomeView struct {
 	Meaning string `yaml:"meaning"`
 }
 
+type instructionView struct {
+	Text string `yaml:"text,omitempty"`
+	File string `yaml:"file,omitempty"`
+}
+
 type taskHelperView struct {
-	Slot    string   `yaml:"slot"`
-	Role    string   `yaml:"role"`
-	Model   string   `yaml:"model,omitempty"`
-	Command string   `yaml:"command,omitempty"`
-	Harness string   `yaml:"harness,omitempty"`
-	Soul    string   `yaml:"soul,omitempty"`
-	Read    []string `yaml:"read,omitempty"`
-	Say     []string `yaml:"say,omitempty"`
-	Skills  []string `yaml:"skills,omitempty"`
-	Attach  []string `yaml:"attach,omitempty"`
-	Brief   string   `yaml:"brief"`
-	Held    string   `yaml:"held,omitempty"`
+	Slot               string            `yaml:"slot"`
+	Role               string            `yaml:"role"`
+	Model              string            `yaml:"model,omitempty"`
+	Harness            string            `yaml:"harness,omitempty"`
+	Soul               string            `yaml:"soul,omitempty"`
+	Instructions       []instructionView `yaml:"instructions,omitempty"`
+	Skills             []string          `yaml:"skills,omitempty"`
+	Attachments        []string          `yaml:"attachments,omitempty"`
+	Commands           []string          `yaml:"commands,omitempty"`
+	LaunchInstructions []string          `yaml:"launch-instructions,omitempty"`
+	Brief              string            `yaml:"brief"`
+	Held               string            `yaml:"held,omitempty"`
 }
 
 type taskLaunchView struct {
-	Slot        string            `yaml:"slot"`
-	Role        string            `yaml:"role"`
-	Model       string            `yaml:"model,omitempty"`
-	Command     string            `yaml:"command,omitempty"`
-	Harness     string            `yaml:"harness,omitempty"`
-	Soul        string            `yaml:"soul,omitempty"`
-	Read        []string          `yaml:"read,omitempty"`
-	Say         []string          `yaml:"say,omitempty"`
-	Skills      []string          `yaml:"skills,omitempty"`
-	Attach      []string          `yaml:"attach,omitempty"`
-	Keep        bool              `yaml:"keep,omitempty"`
-	Continues   string            `yaml:"continues,omitempty"`
-	Interactive bool              `yaml:"interactive,omitempty"`
-	Outcomes    []taskOutcomeView `yaml:"outcomes,omitempty"`
-	Brief       string            `yaml:"brief"`
-	Answer      string            `yaml:"answer,omitempty"`
-	Report      string            `yaml:"report,omitempty"`
-	Attempt     int               `yaml:"attempt"`
-	Status      string            `yaml:"status"`
-	Outcome     string            `yaml:"outcome,omitempty"`
-	Reason      string            `yaml:"reason,omitempty"`
-	Held        string            `yaml:"held,omitempty"`
-	Helpers     []taskHelperView  `yaml:"helpers,omitempty"`
+	Slot               string            `yaml:"slot"`
+	Role               string            `yaml:"role"`
+	Model              string            `yaml:"model,omitempty"`
+	Harness            string            `yaml:"harness,omitempty"`
+	Soul               string            `yaml:"soul,omitempty"`
+	Instructions       []instructionView `yaml:"instructions,omitempty"`
+	Skills             []string          `yaml:"skills,omitempty"`
+	Attachments        []string          `yaml:"attachments,omitempty"`
+	Commands           []string          `yaml:"commands,omitempty"`
+	LaunchInstructions []string          `yaml:"launch-instructions,omitempty"`
+	Resume             string            `yaml:"resume,omitempty"`
+	Interactive        bool              `yaml:"interactive,omitempty"`
+	Outcomes           []taskOutcomeView `yaml:"outcomes,omitempty"`
+	Brief              string            `yaml:"brief"`
+	Answer             string            `yaml:"answer,omitempty"`
+	Report             string            `yaml:"report,omitempty"`
+	Attempt            int               `yaml:"attempt"`
+	Status             string            `yaml:"status"`
+	Outcome            string            `yaml:"outcome,omitempty"`
+	Reason             string            `yaml:"reason,omitempty"`
+	Held               string            `yaml:"held,omitempty"`
+	Helpers            []taskHelperView  `yaml:"helpers,omitempty"`
 }
 
 type taskView struct {
@@ -105,17 +101,16 @@ type taskView struct {
 	Reason         string              `yaml:"reason,omitempty"`
 	Step           string              `yaml:"step"`
 	Round          int                 `yaml:"round,omitempty"`
-	Kind           workflow.StateKind  `yaml:"kind,omitempty"`
+	Kind           workflow.StepKind   `yaml:"kind,omitempty"`
 	Soul           string              `yaml:"soul,omitempty"`
 	Worktree       string              `yaml:"worktree,omitempty"`
 	TaskFile       string              `yaml:"task-file,omitempty"`
-	Read           []string            `yaml:"read,omitempty"`
-	Say            []string            `yaml:"say,omitempty"`
-	Attach         []string            `yaml:"attach,omitempty"`
+	Instructions   []instructionView   `yaml:"instructions,omitempty"`
+	Attachments    []string            `yaml:"attachments,omitempty"`
+	Commands       []string            `yaml:"commands,omitempty"`
 	Answers        map[string][]string `yaml:"answers,omitempty"`
 	Launches       []taskLaunchView    `yaml:"launches,omitempty"`
 	Outcomes       []taskOutcomeView   `yaml:"outcomes,omitempty"`
-	CodeSteps      []codeStepLog       `yaml:"code-steps,omitempty"`
 	Reroute        *rerouteInfo        `yaml:"reroute,omitempty"`
 	RanOut         []string            `yaml:"ran-out,omitempty"`
 	Loops          []string            `yaml:"loops,omitempty"`
@@ -168,11 +163,11 @@ func taskCreateCmd() *cobra.Command {
 			if _, exists := w.state.Tasks[id]; exists {
 				return fmt.Errorf("task %s exists", id)
 			}
-			configDir, err := os.UserConfigDir()
+			personalDir, err := settings.PersonalDir()
 			if err != nil {
 				return err
 			}
-			disc, err := findWorkflow(configDir, w.main, []string{wfName})
+			disc, err := findWorkflow(personalDir, w.main, []string{wfName})
 			if err != nil {
 				return err
 			}
@@ -206,35 +201,23 @@ func taskCreateCmd() *cobra.Command {
 				Workflow:       disc.Name,
 				WorkflowFile:   disc.File,
 				WorkflowDigest: snap.Digest,
-				StartState:     snap.Graph.StartState,
+				StartStep:      snap.Graph.StartStep,
 				Reason:         reason,
 				SDKVersion:     snap.SDKVersion,
-				Step:           snap.Graph.StartState,
-				Data:           map[string]string{},
+				Step:           snap.Graph.StartStep,
 			}
-			codeLogs, codeErr := enterAndRunCode(cmd.Context(), id, w.main, task, snap, w.settings.AllowedPrograms)
-			if codeErr != nil {
-				printCodeFailure(cmd, task, codeLogs, codeErr)
-				return codeErr
+			if err := enterStep(cmd.Context(), id, w.main, task, snap, w.settings.AllowedPrograms); err != nil {
+				return err
 			}
 			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
-				if len(codeLogs) > 0 {
-					printCodeFailure(cmd, task, codeLogs, err)
-				}
 				return err
 			}
-			view, err := buildTaskView(id, w.main, task, snap, w.settings, readings, codeLogs)
+			view, err := buildTaskView(id, w.main, task, snap, w.settings, readings)
 			if err != nil {
-				if len(codeLogs) > 0 {
-					printCodeFailure(cmd, task, codeLogs, err)
-				}
 				return err
 			}
 			if err := w.apply("task create", id, func(tx *store.Tx) error { return tx.CreateTask(id, task, snap, doc) }); err != nil {
-				if len(codeLogs) > 0 {
-					printCodeFailure(cmd, task, codeLogs, err)
-				}
 				return err
 			}
 			return encodeYAML(cmd.OutOrStdout(), view)
@@ -280,7 +263,7 @@ func taskShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			view, err := buildTaskView(id, r.main, r.task, snap, r.settings, readings, nil)
+			view, err := buildTaskView(id, r.main, r.task, snap, r.settings, readings)
 			if err != nil {
 				return err
 			}
@@ -374,21 +357,21 @@ func taskReportCmd() *cobra.Command {
 			if v == nil {
 				return fmt.Errorf("task %s is at exit %q and accepts no reports", id, w.task.Step)
 			}
-			st, ok := snap.Graph.State(v.Step)
+			st, ok := snap.Graph.Step(v.Step)
 			if !ok || st.Kind != workflow.KindAgent {
 				return fmt.Errorf("task %s is at %s step %q, not an agent step", id, st.Kind, v.Step)
 			}
 
-			var assign *workflow.AssignmentSpec
-			for i := range st.Assignments {
-				if st.Assignments[i].Slot == slot {
-					assign = &st.Assignments[i]
+			var assign *workflow.SlotSpec
+			for i := range st.Slots {
+				if st.Slots[i].Slot == slot {
+					assign = &st.Slots[i]
 					break
 				}
 			}
 			if assign == nil {
-				valid := make([]string, len(st.Assignments))
-				for i, a := range st.Assignments {
+				valid := make([]string, len(st.Slots))
+				for i, a := range st.Slots {
 					valid[i] = a.Slot
 				}
 				return fmt.Errorf("slot %q is not seated at step %q (slots: %s)", slot, v.Step, strings.Join(valid, ", "))
@@ -430,8 +413,7 @@ func taskReportCmd() *cobra.Command {
 				}
 			}
 
-			isCommand := briefIsCommand(v.Briefs, slot)
-			liveModels, err := liveModelsForSlot(w.task.Workflow, v.Step, slot, assign.Role, isCommand, w.settings)
+			liveModels, err := liveModelsForSlot(w.task.Workflow, v.Step, slot, assign.Role, w.settings)
 			if err != nil {
 				return err
 			}
@@ -465,7 +447,7 @@ func taskReportCmd() *cobra.Command {
 				if err := checkStepLaunchCollisions(id, w.main, w.task, fresh, st, w.settings); err != nil {
 					return err
 				}
-				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, findAssignmentBrief(fresh.Briefs, slot), w.settings)
+				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, w.settings)
 				if err != nil {
 					return err
 				}
@@ -583,14 +565,14 @@ func taskRelaunchCmd() *cobra.Command {
 			if v == nil {
 				return fmt.Errorf("task %s is at exit %q", id, w.task.Step)
 			}
-			st, ok := snap.Graph.State(v.Step)
+			st, ok := snap.Graph.Step(v.Step)
 			if !ok || st.Kind != workflow.KindAgent {
 				return fmt.Errorf("task %s is at %s step %q, not an agent step", id, st.Kind, v.Step)
 			}
-			var assign *workflow.AssignmentSpec
-			for i := range st.Assignments {
-				if st.Assignments[i].Slot == slot {
-					assign = &st.Assignments[i]
+			var assign *workflow.SlotSpec
+			for i := range st.Slots {
+				if st.Slots[i].Slot == slot {
+					assign = &st.Slots[i]
 					break
 				}
 			}
@@ -598,8 +580,7 @@ func taskRelaunchCmd() *cobra.Command {
 				return fmt.Errorf("slot %q is not seated at step %q", slot, v.Step)
 			}
 
-			isCommand := briefIsCommand(v.Briefs, slot)
-			liveModels, err := liveModelsForSlot(w.task.Workflow, v.Step, slot, assign.Role, isCommand, w.settings)
+			liveModels, err := liveModelsForSlot(w.task.Workflow, v.Step, slot, assign.Role, w.settings)
 			if err != nil {
 				return err
 			}
@@ -621,7 +602,7 @@ func taskRelaunchCmd() *cobra.Command {
 				if err := checkStepLaunchCollisions(id, w.main, w.task, fresh, st, w.settings); err != nil {
 					return err
 				}
-				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, findAssignmentBrief(fresh.Briefs, slot), w.settings)
+				lanes, _, err := resolveSlotLanes(id, w.main, w.task, fresh, *assign, w.settings)
 				if err != nil {
 					return err
 				}
@@ -703,8 +684,8 @@ func taskAdvanceCmd() *cobra.Command {
 		Short: "Advance a task to its next step and print the result as YAML",
 		Long: "Advance task <id> using its stored workflow snapshot.\n" +
 			"At an agent step, pass no event: all live launches must have reported non-CANNOT outcomes.\n" +
-			"At an owner step, pass the owner's decision as <event> (and --workflow <name> for rerouted).\n" +
-			"Any entered code steps run in the same call; a failure keeps the task before the step.",
+			"At a gate, pass the owner's decision as <event> (and --workflow <name> for rerouted).\n" +
+			"The commands of the entered step run in the same call; a refused command keeps the task on its step.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -738,7 +719,7 @@ func taskAdvanceCmd() *cobra.Command {
 			if v == nil {
 				return fmt.Errorf("task %s has already ended at %q", id, w.task.Step)
 			}
-			st, ok := snap.Graph.State(v.Step)
+			st, ok := snap.Graph.Step(v.Step)
 			if !ok {
 				return fmt.Errorf("task %s: unknown step %q", id, v.Step)
 			}
@@ -750,12 +731,12 @@ func taskAdvanceCmd() *cobra.Command {
 					return fmt.Errorf("task advance takes no event at agent step %q (got %q)", v.Step, event)
 				}
 				if wfName != "" {
-					return errors.New("task advance: --workflow is only allowed at owner steps")
+					return errors.New("task advance: --workflow is only allowed at gates")
 				}
 				matchedSeqs := map[string]map[int]bool{}
 				rerouteTarget := ""
-				for _, a := range st.Assignments {
-					lanes, _, err := resolveSlotLanes(id, w.main, w.task, v, a, findAssignmentBrief(v.Briefs, a.Slot), w.settings)
+				for _, a := range st.Slots {
+					lanes, _, err := resolveSlotLanes(id, w.main, w.task, v, a, w.settings)
 					if err != nil {
 						return err
 					}
@@ -796,13 +777,13 @@ func taskAdvanceCmd() *cobra.Command {
 					}
 				}
 
-			case workflow.KindOwner:
+			case workflow.KindGate:
 				if event == "" {
 					var decl []string
 					for _, o := range st.Outcomes {
 						decl = append(decl, o.Name)
 					}
-					return fmt.Errorf("owner step %q requires a decision event (%s)", v.Step, strings.Join(decl, ", "))
+					return fmt.Errorf("gate %q requires a decision event (%s)", v.Step, strings.Join(decl, ", "))
 				}
 				valid := false
 				for _, o := range st.Outcomes {
@@ -816,7 +797,7 @@ func taskAdvanceCmd() *cobra.Command {
 					for _, o := range st.Outcomes {
 						decl = append(decl, fmt.Sprintf("%s (%s)", o.Name, o.Meaning))
 					}
-					return fmt.Errorf("event %q is not declared for owner step %q; declared outcomes: %s", event, v.Step, strings.Join(decl, ", "))
+					return fmt.Errorf("event %q is not declared for gate %q; declared outcomes: %s", event, v.Step, strings.Join(decl, ", "))
 				}
 				if event == workflow.ReroutedOutcome {
 					if strings.TrimSpace(wfName) == "" {
@@ -834,7 +815,7 @@ func taskAdvanceCmd() *cobra.Command {
 				return fmt.Errorf("task %s is at %s step %q which cannot be advanced directly", id, st.Kind, v.Step)
 			}
 
-			tc := buildTaskContext(id, w.main, w.task, snap, v.Worktree)
+			tc := buildTaskContext(id, w.main, w.task, v.Worktree)
 			ev, err := snap.Evaluate(cmd.Context(), v.Step, tc, outcomes, w.task.Taken(&snap.Graph))
 			if err != nil {
 				return fmt.Errorf("task %s: %w", id, err)
@@ -852,30 +833,19 @@ func taskAdvanceCmd() *cobra.Command {
 			v.Edges = toVisitEdges(ev.Edges)
 			w.task.Step = ev.Next
 
-			codeLogs, codeErr := enterAndRunCode(cmd.Context(), id, w.main, w.task, snap, w.settings.AllowedPrograms)
-			if codeErr != nil {
-				printCodeFailure(cmd, w.task, codeLogs, codeErr)
-				return codeErr
+			if err := enterStep(cmd.Context(), id, w.main, w.task, snap, w.settings.AllowedPrograms); err != nil {
+				return err
 			}
 
 			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
-				if len(codeLogs) > 0 {
-					printCodeFailure(cmd, w.task, codeLogs, err)
-				}
 				return err
 			}
-			view, err := buildTaskView(id, w.main, w.task, snap, w.settings, readings, codeLogs)
+			view, err := buildTaskView(id, w.main, w.task, snap, w.settings, readings)
 			if err != nil {
-				if len(codeLogs) > 0 {
-					printCodeFailure(cmd, w.task, codeLogs, err)
-				}
 				return err
 			}
 			if err := w.apply("task advance", id, func(tx *store.Tx) error { return tx.SaveTask(id, w.task) }); err != nil {
-				if len(codeLogs) > 0 {
-					printCodeFailure(cmd, w.task, codeLogs, err)
-				}
 				return err
 			}
 			if err := usage.Ingest(w.database.Cache, true); err != nil {
@@ -884,14 +854,14 @@ func taskAdvanceCmd() *cobra.Command {
 			return encodeYAML(cmd.OutOrStdout(), view)
 		},
 	}
-	c.Flags().StringVar(&wfName, "workflow", "", "target workflow name when advancing an owner step with rerouted")
+	c.Flags().StringVar(&wfName, "workflow", "", "target workflow name when advancing a gate with rerouted")
 	return c
 }
 
 func taskDeleteCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Delete an untouched task (still at its initial step), its task values and its task folder",
+		Short: "Delete an untouched task (still at its start step), its task values and its task folder",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -920,94 +890,96 @@ func taskDeleteCmd() *cobra.Command {
 	}
 }
 
-const maxConsecutiveCodeSteps = 64
-
-func enterAndRunCode(ctx context.Context, id, main string, task *pipeline.Task, snap *workflow.Snapshot, allowedPrograms []string) ([]codeStepLog, error) {
-	var logs []codeStepLog
-	for stepCount := 0; stepCount < maxConsecutiveCodeSteps; stepCount++ {
-		st, ok := snap.Graph.State(task.Step)
-		if !ok {
-			return logs, fmt.Errorf("unknown step %q", task.Step)
-		}
-		if st.Kind == workflow.KindExit {
-			task.Round = 0
-			return logs, nil
-		}
-		round := 1
-		for _, v := range task.Visits {
-			if v.Step == task.Step {
-				round++
-			}
-		}
-		task.Round = round
-
-		tc := buildTaskContext(id, main, task, snap, "")
-		wt, err := snap.Worktree(ctx, main, tc)
-		if err != nil {
-			return logs, err
-		}
-		tc.Worktree = wt
-
-		if st.Kind == workflow.KindCode {
-			entered := time.Now()
-			codeRes, runErr := snap.RunCode(ctx, task.Step, tc, allowedPrograms)
-			entry := codeStepLog{Step: task.Step}
-			if codeRes != nil {
-				entry.Commands = codeRes.Commands
-			}
-			if runErr != nil {
-				entry.Error = runErr.Error()
-				logs = append(logs, entry)
-				return logs, runErr
-			}
-			entry.Outcome = codeRes.Outcome
-			entry.Reroute = codeRes.Reroute
-			logs = append(logs, entry)
-
-			if codeRes.Data != nil {
-				task.Data = maps.Clone(codeRes.Data)
-			}
-			tc.Data = maps.Clone(task.Data)
-			ev, err := snap.Evaluate(ctx, task.Step, tc, []workflow.LaunchOutcome{{Outcome: codeRes.Outcome, Reroute: codeRes.Reroute}}, task.Taken(&snap.Graph))
-			if err != nil {
-				return logs, err
-			}
-			if snap.Graph.IsReroutedExit(ev.Next) {
-				if err := validateRerouteTarget(ctx, id, main, ev.Reroute); err != nil {
-					return logs, err
-				}
-				task.RerouteWorkflow = ev.Reroute
-			}
-			task.Visits = append(task.Visits, pipeline.Visit{
-				Step:     task.Step,
-				Round:    round,
-				Entered:  entered,
-				Left:     time.Now(),
-				Outcome:  ev.Outcome,
-				Worktree: wt,
-				Edges:    toVisitEdges(ev.Edges),
-			})
-			task.Step = ev.Next
-			continue
-		}
-
-		briefs, err := snap.Enter(ctx, task.Step, tc)
-		if err != nil {
-			return logs, err
-		}
-		task.Visits = append(task.Visits, pipeline.Visit{
-			Step:     task.Step,
-			Round:    round,
-			Entered:  time.Now(),
-			Worktree: wt,
-			Briefs:   convertBriefs(briefs),
-		})
-		return logs, nil
+// enterStep enters task.Step: it evaluates the step's briefs, runs their commands once each and records the visit.
+// A refused command returns an error before any command runs and leaves task as it was entered.
+func enterStep(ctx context.Context, id, main string, task *pipeline.Task, snap *workflow.Snapshot, allowedPrograms []string) error {
+	st, ok := snap.Graph.Step(task.Step)
+	if !ok {
+		return fmt.Errorf("unknown step %q", task.Step)
 	}
-	return logs, fmt.Errorf("exceeded %d consecutive code steps", maxConsecutiveCodeSteps)
+	if st.Kind == workflow.KindExit {
+		task.Round = 0
+		return nil
+	}
+	round := 1
+	for _, v := range task.Visits {
+		if v.Step == task.Step {
+			round++
+		}
+	}
+	task.Round = round
+
+	tc := buildTaskContext(id, main, task, "")
+	wt, err := snap.Worktree(ctx, main, tc)
+	if err != nil {
+		return err
+	}
+	tc.Worktree = wt
+	briefs, err := snap.Enter(ctx, task.Step, tc)
+	if err != nil {
+		return err
+	}
+	files, err := runStepCommands(ctx, id, main, task.Step, round, wt, briefs, allowedPrograms)
+	if err != nil {
+		return err
+	}
+	task.Visits = append(task.Visits, pipeline.Visit{
+		Step:     task.Step,
+		Round:    round,
+		Entered:  time.Now(),
+		Worktree: wt,
+		Briefs:   convertBriefs(briefs, files),
+	})
+	return nil
 }
 
-func buildTaskContext(id, main string, task *pipeline.Task, snap *workflow.Snapshot, worktree string) workflow.TaskContext {
+// runStepCommands runs the distinct commands the briefs of a step ask for, in the worktree when it exists and in the
+// repository otherwise, and writes each log to its output file. It returns the file of each command.
+func runStepCommands(ctx context.Context, id, main, step string, round int, worktree string, briefs []workflow.Brief, allowedPrograms []string) (map[string]string, error) {
+	var cmds []workflow.Command
+	for _, b := range briefs {
+		cmds = append(cmds, b.Commands...)
+		for _, h := range b.Helpers {
+			cmds = append(cmds, h.Commands...)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil, nil
+	}
+	cwd := main
+	if worktree != "" {
+		if info, err := os.Stat(worktree); err == nil && info.IsDir() {
+			cwd = worktree
+		}
+	}
+	logs, err := workflow.RunCommands(ctx, cmds, cwd, allowedPrograms)
+	if err != nil {
+		return nil, fmt.Errorf("step %q: %w", step, err)
+	}
+	root := rundir.Root(main)
+	files := map[string]string{}
+	for i, log := range logs {
+		file, err := rundir.Command(root, id, step, round, i+1)
+		if err != nil {
+			return nil, err
+		}
+		data, err := yaml.Marshal(log)
+		if err != nil {
+			return nil, err
+		}
+		if err := rundir.WriteCommand(file, data); err != nil {
+			return nil, err
+		}
+		files[commandKey(workflow.Command{Program: log.Program, Args: log.Args})] = file
+	}
+	return files, nil
+}
+
+func commandKey(c workflow.Command) string {
+	return strings.Join(append([]string{c.Program}, c.Args...), "\x00")
+}
+
+func buildTaskContext(id, main string, task *pipeline.Task, worktree string) workflow.TaskContext {
 	root := rundir.Root(main)
 	taskFile, _ := rundir.TaskFile(root, id)
 	answersByStep := map[string][]string{}
@@ -1063,48 +1035,44 @@ func buildTaskContext(id, main string, task *pipeline.Task, snap *workflow.Snaps
 		Worktree:   worktree,
 		TaskFile:   taskFile,
 		History:    history,
-		Data:       maps.Clone(task.Data),
 		Answers:    answersByStep,
 		AllAnswers: task.Answers(""),
-		LastBrief: func(role string, inGroup bool) string {
-			return task.LastBrief(role, "", inGroup, &snap.Graph)
-		},
 	}
 }
 
-func convertBriefs(briefs []workflow.Brief) []pipeline.VisitBrief {
+func convertBriefs(briefs []workflow.Brief, files map[string]string) []pipeline.VisitBrief {
 	var out []pipeline.VisitBrief
 	for _, b := range briefs {
 		parentSeq := len(out)
-		vb := toVisitBrief(parentSeq, nil, b)
-		out = append(out, vb)
+		out = append(out, toVisitBrief(parentSeq, nil, b, files))
 		for _, h := range b.Helpers {
 			p := parentSeq
-			out = append(out, toVisitBrief(len(out), &p, h))
+			out = append(out, toVisitBrief(len(out), &p, h, files))
 		}
 	}
 	return out
 }
 
-func toVisitBrief(seq int, parentSeq *int, b workflow.Brief) pipeline.VisitBrief {
-	items := make([]pipeline.BriefItem, len(b.Items))
-	for i, it := range b.Items {
-		items[i] = pipeline.BriefItem{Kind: it.Kind, Value: it.Value}
+// toVisitBrief stores b with one item of kind command per distinct command it asked for, naming its output file.
+func toVisitBrief(seq int, parentSeq *int, b workflow.Brief, files map[string]string) pipeline.VisitBrief {
+	items := make([]pipeline.BriefItem, 0, len(b.Items)+len(b.Commands))
+	for _, it := range b.Items {
+		items = append(items, pipeline.BriefItem{Kind: it.Kind, Value: it.Value})
+	}
+	for _, c := range workflow.DistinctCommands(b.Commands) {
+		items = append(items, pipeline.BriefItem{Kind: "command", Value: files[commandKey(c)]})
 	}
 	return pipeline.VisitBrief{
-		Seq:             seq,
-		Kind:            b.Kind,
-		ParentSeq:       parentSeq,
-		Slot:            b.Slot,
-		Role:            b.Role,
-		Soul:            b.Soul,
-		Command:         b.Command,
-		Keep:            b.Keep,
-		ContinueRole:    b.ContinueRole,
-		ContinueInGroup: b.ContinueInGroup,
-		ContinuesPath:   b.ContinuesPath,
-		Interactive:     b.Interactive,
-		Items:           items,
+		Seq:              seq,
+		Kind:             b.Kind,
+		ParentSeq:        parentSeq,
+		Slot:             b.Slot,
+		Role:             b.Role,
+		Soul:             b.Soul,
+		ResumeRole:       b.ResumeRole,
+		ResumeInWorkflow: b.ResumeInWorkflow,
+		Interactive:      b.Interactive,
+		Items:            items,
 	}
 }
 
@@ -1116,13 +1084,13 @@ func toVisitEdges(edges []workflow.Edge) []pipeline.VisitEdge {
 	return out
 }
 
-func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot, s *settings.Settings, readings []usage.Reading, codeLogs []codeStepLog) (taskView, error) {
+func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot, s *settings.Settings, readings []usage.Reading) (taskView, error) {
 	root := rundir.Root(main)
 	taskFile, err := rundir.TaskFile(root, id)
 	if err != nil {
 		return taskView{}, err
 	}
-	st, _ := snap.Graph.State(task.Step)
+	st, _ := snap.Graph.Step(task.Step)
 	view := taskView{
 		Task:           id,
 		Workflow:       task.Workflow,
@@ -1134,7 +1102,6 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 		Round:          task.Round,
 		Kind:           st.Kind,
 		TaskFile:       taskFile,
-		CodeSteps:      codeLogs,
 	}
 	if s.Soul != "" {
 		view.Soul, _ = s.File(main, s.Soul)
@@ -1184,12 +1151,12 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 		}
 		view.Launches = launches
 
-	case workflow.KindOwner:
+	case workflow.KindGate:
 		if v := task.CurrentVisit(); v != nil {
 			for _, b := range v.Briefs {
-				if b.Kind == "owner" {
-					read, say, _, attach := splitBriefItems(b.Items, s, main)
-					view.Read, view.Say, view.Attach = read, say, attach
+				if b.Kind == "gate" {
+					items := splitBriefItems(b.Items, s, main)
+					view.Instructions, view.Attachments, view.Commands = items.instructions, items.attachments, items.commands
 				}
 			}
 		}
@@ -1215,7 +1182,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 	if v == nil {
 		return nil, nil
 	}
-	st, ok := snap.Graph.State(v.Step)
+	st, ok := snap.Graph.Step(v.Step)
 	if !ok || st.Kind != workflow.KindAgent {
 		return nil, nil
 	}
@@ -1223,7 +1190,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 	orchestrator, _ := usage.Caller()
 
 	outcomesBySlot := map[string][]taskOutcomeView{}
-	for _, a := range st.Assignments {
+	for _, a := range st.Slots {
 		list := make([]taskOutcomeView, len(a.Outcomes))
 		for i, o := range a.Outcomes {
 			list[i] = taskOutcomeView{Name: o.Name, Meaning: o.Meaning}
@@ -1241,8 +1208,8 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 	var launches []taskLaunchView
 	var keys []rundir.LaunchKey
 
-	assignBySlot := map[string]workflow.AssignmentSpec{}
-	for _, a := range st.Assignments {
+	assignBySlot := map[string]workflow.SlotSpec{}
+	for _, a := range st.Slots {
 		assignBySlot[a.Slot] = a
 	}
 
@@ -1252,25 +1219,21 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 		}
 		assign, ok := assignBySlot[b.Slot]
 		if !ok {
-			assign = workflow.AssignmentSpec{Slot: b.Slot, Role: b.Role}
+			assign = workflow.SlotSpec{Slot: b.Slot, Role: b.Role}
 		}
-		isCommand := b.Command != ""
-		lanes, _, err := resolveSlotLanes(id, main, task, v, assign, &b, s)
+		lanes, _, err := resolveSlotLanes(id, main, task, v, assign, s)
 		if err != nil {
 			return nil, err
 		}
-		harness := orchestrator
-		if isCommand {
-			harness = s.ResolveHarness(task.Workflow, v.Step, b.Slot, b.Role)
-		}
-		read, say, skills, attach := splitBriefItems(b.Items, s, main)
+		harness := performerHarness(s, orchestrator, task.Workflow, v.Step, b.Slot, b.Role)
+		items := splitBriefItems(b.Items, s, main)
 		soulPath := ""
 		if b.Soul != "" {
 			soulPath, _ = s.File(main, b.Soul)
 		}
 
 		for _, hb := range helpersByParent[b.Seq] {
-			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hb.Command != "", s)
+			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, s)
 			if err != nil {
 				return nil, err
 			}
@@ -1297,16 +1260,12 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 
 			var helperViews []taskHelperView
 			for _, hb := range helpersByParent[b.Seq] {
-				hCmd := hb.Command != ""
-				hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hCmd, s)
+				hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, s)
 				if err != nil {
 					return nil, err
 				}
-				hHarness := orchestrator
-				if hCmd {
-					hHarness = s.ResolveHarness(task.Workflow, v.Step, hb.Slot, hb.Role)
-				}
-				hRead, hSay, hSkills, hAttach := splitBriefItems(hb.Items, s, main)
+				hHarness := performerHarness(s, orchestrator, task.Workflow, v.Step, hb.Slot, hb.Role)
+				hItems := splitBriefItems(hb.Items, s, main)
 				hSoul := ""
 				if hb.Soul != "" {
 					hSoul, _ = s.File(main, hb.Soul)
@@ -1325,23 +1284,19 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 					if err != nil {
 						return nil, err
 					}
-					hCmdText := hb.Command
-					if hCmdText != "" {
-						hCmdText = strings.ReplaceAll(hCmdText, "{brief}", hBrief)
-					}
 					helperViews = append(helperViews, taskHelperView{
-						Slot:    hb.Slot,
-						Role:    hb.Role,
-						Model:   hm,
-						Command: hCmdText,
-						Harness: hHarness,
-						Soul:    hSoul,
-						Read:    hRead,
-						Say:     hSay,
-						Skills:  hSkills,
-						Attach:  hAttach,
-						Brief:   hBrief,
-						Held:    usage.Held(readings, hHarness),
+						Slot:               hb.Slot,
+						Role:               hb.Role,
+						Model:              hm,
+						Harness:            hHarness,
+						Soul:               hSoul,
+						Instructions:       hItems.instructions,
+						Skills:             hItems.skills,
+						Attachments:        hItems.attachments,
+						Commands:           hItems.commands,
+						LaunchInstructions: hItems.launchInstructions,
+						Brief:              hBrief,
+						Held:               usage.Held(readings, hHarness),
 					})
 				}
 			}
@@ -1350,41 +1305,37 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 			if err != nil {
 				return nil, err
 			}
-			cmdText := b.Command
-			if cmdText != "" {
-				cmdText = strings.ReplaceAll(cmdText, "{brief}", lane.BriefPath)
-			}
-			continues := ""
-			if b.ContinueRole != "" {
-				continues = task.LastBrief(b.ContinueRole, lane.Model, b.ContinueInGroup, &snap.Graph)
-			} else if b.ContinuesPath != "" {
-				continues = b.ContinuesPath
+			resume := ""
+			if b.ResumeRole != "" {
+				resume = task.Resume(b.ResumeRole, lane.Model, b.ResumeInWorkflow, &snap.Graph)
+				if resume == "" {
+					resume = "new"
+				}
 			}
 
 			launches = append(launches, taskLaunchView{
-				Slot:        b.Slot,
-				Role:        b.Role,
-				Model:       lane.Model,
-				Command:     cmdText,
-				Harness:     harness,
-				Soul:        soulPath,
-				Read:        read,
-				Say:         say,
-				Skills:      skills,
-				Attach:      attach,
-				Keep:        b.Keep,
-				Continues:   continues,
-				Interactive: b.Interactive,
-				Outcomes:    outcomesBySlot[b.Slot],
-				Brief:       lane.BriefPath,
-				Answer:      lane.AnswerPath,
-				Report:      reportCmd,
-				Attempt:     lane.Attempt,
-				Status:      status,
-				Outcome:     outStr,
-				Reason:      reasonStr,
-				Held:        usage.Held(readings, harness),
-				Helpers:     helperViews,
+				Slot:               b.Slot,
+				Role:               b.Role,
+				Model:              lane.Model,
+				Harness:            harness,
+				Soul:               soulPath,
+				Instructions:       items.instructions,
+				Skills:             items.skills,
+				Attachments:        items.attachments,
+				Commands:           items.commands,
+				LaunchInstructions: items.launchInstructions,
+				Resume:             resume,
+				Interactive:        b.Interactive,
+				Outcomes:           outcomesBySlot[b.Slot],
+				Brief:              lane.BriefPath,
+				Answer:             lane.AnswerPath,
+				Report:             reportCmd,
+				Attempt:            lane.Attempt,
+				Status:             status,
+				Outcome:            outStr,
+				Reason:             reasonStr,
+				Held:               usage.Held(readings, harness),
+				Helpers:            helperViews,
 			})
 		}
 	}
@@ -1406,9 +1357,8 @@ type resolvedLane struct {
 	Report     *pipeline.LaunchReport
 }
 
-func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, assign workflow.AssignmentSpec, brief *pipeline.VisitBrief, s *settings.Settings) ([]resolvedLane, []string, error) {
-	isCommand := brief != nil && brief.Command != ""
-	liveModels, err := liveModelsForSlot(task.Workflow, v.Step, assign.Slot, assign.Role, isCommand, s)
+func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, assign workflow.SlotSpec, s *settings.Settings) ([]resolvedLane, []string, error) {
+	liveModels, err := liveModelsForSlot(task.Workflow, v.Step, assign.Slot, assign.Role, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1467,24 +1417,15 @@ func selectSlotLane(lanes []resolvedLane, effectiveModel string) (resolvedLane, 
 	return resolvedLane{}, fmt.Errorf("model %q is not an active launch", effectiveModel)
 }
 
-func findAssignmentBrief(briefs []pipeline.VisitBrief, slot string) *pipeline.VisitBrief {
-	for i := range briefs {
-		if briefs[i].Kind == "assignment" && briefs[i].Slot == slot {
-			return &briefs[i]
-		}
-	}
-	return nil
-}
-
-func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline.Visit, st workflow.StateSpec, s *settings.Settings) error {
+func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline.Visit, st workflow.StepSpec, s *settings.Settings) error {
 	helpersByParent := map[int][]pipeline.VisitBrief{}
 	for _, b := range v.Briefs {
 		if b.Kind == "helper" && b.ParentSeq != nil {
 			helpersByParent[*b.ParentSeq] = append(helpersByParent[*b.ParentSeq], b)
 		}
 	}
-	assignBySlot := map[string]workflow.AssignmentSpec{}
-	for _, a := range st.Assignments {
+	assignBySlot := map[string]workflow.SlotSpec{}
+	for _, a := range st.Slots {
 		assignBySlot[a.Slot] = a
 	}
 	var keys []rundir.LaunchKey
@@ -1494,9 +1435,9 @@ func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline
 		}
 		assign, ok := assignBySlot[b.Slot]
 		if !ok {
-			assign = workflow.AssignmentSpec{Slot: b.Slot, Role: b.Role}
+			assign = workflow.SlotSpec{Slot: b.Slot, Role: b.Role}
 		}
-		lanes, _, err := resolveSlotLanes(id, main, task, v, assign, &b, s)
+		lanes, _, err := resolveSlotLanes(id, main, task, v, assign, s)
 		if err != nil {
 			return err
 		}
@@ -1504,7 +1445,7 @@ func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline
 			keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: lane.NameModel})
 		}
 		for _, hb := range helpersByParent[b.Seq] {
-			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, hb.Command != "", s)
+			hModels, err := liveModelsForSlot(task.Workflow, v.Step, hb.Slot, hb.Role, s)
 			if err != nil {
 				return err
 			}
@@ -1562,11 +1503,11 @@ func validateRerouteTarget(ctx context.Context, id, main, target string) error {
 	if strings.TrimSpace(target) == "" {
 		return fmt.Errorf("task %s: rerouted exit reached without a target workflow", id)
 	}
-	configDir, err := os.UserConfigDir()
+	personalDir, err := settings.PersonalDir()
 	if err != nil {
 		return err
 	}
-	d, err := findWorkflow(configDir, main, []string{target})
+	d, err := findWorkflow(personalDir, main, []string{target})
 	if err != nil {
 		return fmt.Errorf("reroute target: %w", err)
 	}
@@ -1617,27 +1558,47 @@ func ranOutTransitions(task *pipeline.Task, g *workflow.Graph, taken map[workflo
 	return out
 }
 
-func splitBriefItems(items []pipeline.BriefItem, s *settings.Settings, main string) (read, say, skills, attach []string) {
-	for _, it := range items {
-		switch it.Kind {
-		case "read":
-			p, _ := s.File(main, it.Value)
-			read = append(read, p)
-		case "say":
-			say = append(say, it.Value)
-		case "skill":
-			skills = append(skills, it.Value)
-		case "attach":
-			attach = append(attach, it.Value)
-		}
-	}
-	return
+// briefItems are the stored items of a brief, split into the fields of a printed launch.
+type briefItems struct {
+	instructions       []instructionView
+	skills             []string
+	attachments        []string
+	commands           []string
+	launchInstructions []string
 }
 
-func liveModelsForSlot(wf, step, slot, role string, isCommand bool, s *settings.Settings) ([]string, error) {
-	if isCommand {
-		return nil, nil
+// splitBriefItems keeps text and file instructions in one list in their order; a file is resolved to its absolute path.
+func splitBriefItems(items []pipeline.BriefItem, s *settings.Settings, main string) briefItems {
+	var out briefItems
+	for _, it := range items {
+		switch it.Kind {
+		case "text":
+			out.instructions = append(out.instructions, instructionView{Text: it.Value})
+		case "file":
+			p, _ := s.File(main, it.Value)
+			out.instructions = append(out.instructions, instructionView{File: p})
+		case "skill":
+			out.skills = append(out.skills, it.Value)
+		case "attachment":
+			out.attachments = append(out.attachments, it.Value)
+		case "command":
+			out.commands = append(out.commands, it.Value)
+		case "launch-instruction":
+			out.launchInstructions = append(out.launchInstructions, it.Value)
+		}
 	}
+	return out
+}
+
+// performerHarness is the harness of the harnesses setting for a launch, or the orchestrator's when none is set.
+func performerHarness(s *settings.Settings, orchestrator, wf, step, slot, role string) string {
+	if h := s.ResolveHarness(wf, step, slot, role); h != "" {
+		return h
+	}
+	return orchestrator
+}
+
+func liveModelsForSlot(wf, step, slot, role string, s *settings.Settings) ([]string, error) {
 	models := s.ResolveModels(wf, step, slot, role)
 	if len(models) == 0 {
 		return nil, fmt.Errorf("no models configured for role %q (slot %q) at step %q; set models.%s or models.default", role, slot, step, role)
@@ -1646,12 +1607,6 @@ func liveModelsForSlot(wf, step, slot, role string, isCommand bool, s *settings.
 }
 
 func validateModelArg(liveModels []string, model string) (effectiveModel, nameModel string, err error) {
-	if len(liveModels) == 0 {
-		if model != "" {
-			return "", "", fmt.Errorf("command role takes no --model, got %q", model)
-		}
-		return "", "", nil
-	}
 	if len(liveModels) == 1 {
 		if model != "" && model != liveModels[0] {
 			return "", "", fmt.Errorf("model %q is not %q", model, liveModels[0])
@@ -1665,15 +1620,6 @@ func validateModelArg(liveModels []string, model string) (effectiveModel, nameMo
 		return "", "", fmt.Errorf("model %q is not one of %s", model, strings.Join(liveModels, ", "))
 	}
 	return model, model, nil
-}
-
-func briefIsCommand(briefs []pipeline.VisitBrief, slot string) bool {
-	for _, b := range briefs {
-		if b.Kind == "assignment" && b.Slot == slot {
-			return b.Command != ""
-		}
-	}
-	return false
 }
 
 func maxAttemptForStem(reports []pipeline.LaunchReport, slot, nameModel string) int {
@@ -1735,17 +1681,6 @@ func reportCommand(id, slot, nameModel string) (string, error) {
 		quoted[i] = q
 	}
 	return strings.Join(quoted, " "), nil
-}
-
-func printCodeFailure(cmd *cobra.Command, task *pipeline.Task, logs []codeStepLog, err error) {
-	_ = encodeYAML(cmd.OutOrStdout(), map[string]any{
-		"workflow":        task.Workflow,
-		"workflow-file":   task.WorkflowFile,
-		"workflow-digest": task.WorkflowDigest,
-		"sdk-version":     task.SDKVersion,
-		"code-steps":      logs,
-		"error":           err.Error(),
-	})
 }
 
 func encodeYAML(w interface{ Write([]byte) (int, error) }, v any) error {

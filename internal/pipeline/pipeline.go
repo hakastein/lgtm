@@ -27,7 +27,7 @@ type BriefItem struct {
 // VisitBrief is a stored instruction block computed once upon entering a step.
 type VisitBrief struct {
 	Seq       int
-	Kind      string // "assignment", "gate", "helper"
+	Kind      string // "slot", "gate", "helper"
 	ParentSeq *int
 	Slot      string
 	Role      string
@@ -202,7 +202,7 @@ func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string
 }
 
 // Answers returns active (non-superseded, reported, non-empty path) answer paths across visits in order of
-// (visit_seq, assignment_seq, report.seq). When step is empty, all steps are included.
+// (visit_seq, slot seq, report.seq). When step is empty, all steps are included.
 func (t *Task) Answers(step string) []string {
 	var out []string
 	for _, v := range t.Visits {
@@ -211,7 +211,7 @@ func (t *Task) Answers(step string) []string {
 		}
 		slotOrder := map[string]int{}
 		for _, b := range v.Briefs {
-			if b.Kind == "assignment" {
+			if b.Kind == "slot" {
 				slotOrder[b.Slot] = b.Seq
 			}
 		}
@@ -277,7 +277,7 @@ func (t *Task) Resume(role, model string, inWorkflow bool, g *workflow.Graph) st
 		}
 		keptSlots := map[string]bool{}
 		for _, b := range v.Briefs {
-			if b.Kind == "assignment" && b.Role == role && b.ResumeRole != "" {
+			if b.Kind == "slot" && b.Role == role && b.ResumeRole != "" {
 				keptSlots[b.Slot] = true
 			}
 		}

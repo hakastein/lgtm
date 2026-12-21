@@ -140,7 +140,7 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 			{
 				Step: "review", Round: 1, Entered: t0, Left: t0.Add(10 * time.Minute), Outcome: "PASS",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "task-check", Role: "reviewer"},
+					{Seq: 0, Kind: "slot", Slot: "task-check", Role: "reviewer"},
 					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "helper-writer", Role: "writer"},
 				},
 				Reports: []pipeline.LaunchReport{
@@ -320,13 +320,13 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 			{
 				Step: "tests", Round: 2, Entered: t0, Left: t0.Add(2 * time.Minute), Outcome: "DONE",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "test-writer", Role: "test-writer"},
+					{Seq: 0, Kind: "slot", Slot: "test-writer", Role: "test-writer"},
 				},
 			},
 			{
 				Step: "work", Round: 1, Entered: t0.Add(2 * time.Minute),
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "developer", Role: "developer"},
+					{Seq: 0, Kind: "slot", Slot: "developer", Role: "developer"},
 					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer"},
 				},
 			},

@@ -39,7 +39,7 @@ func resumingVisit(step string, round int, role, model, brief string, edges ...p
 		Step: step, Round: round, Entered: t0, Left: t0.Add(time.Minute), Outcome: "DONE",
 		Edges: edges,
 		Briefs: []pipeline.VisitBrief{
-			{Seq: 0, Kind: "assignment", Slot: role, Role: role, ResumeRole: role},
+			{Seq: 0, Kind: "slot", Slot: role, Role: role, ResumeRole: role},
 		},
 		Reports: []pipeline.LaunchReport{
 			{Seq: 1, Slot: role, Attempt: 1, Role: role, Model: model, BriefPath: brief, Outcome: "DONE"},
@@ -58,7 +58,7 @@ func TestResumeTaskWideSkipsFreshLaunchesAndMatchesOwnModelAndNonSuperseded(t *t
 			{
 				Step: "design", Round: 1, Entered: t0, Left: t0.Add(time.Minute), Outcome: "DONE",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "architect", Role: "architect", ResumeRole: "architect"},
+					{Seq: 0, Kind: "slot", Slot: "architect", Role: "architect", ResumeRole: "architect"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "architect", Attempt: 1, Role: "architect", Model: "opus", BriefPath: "/b/design/1-opus.md", Outcome: "DONE", Superseded: true},
@@ -70,7 +70,7 @@ func TestResumeTaskWideSkipsFreshLaunchesAndMatchesOwnModelAndNonSuperseded(t *t
 			{
 				Step: "review", Round: 1, Entered: t0.Add(time.Minute), Left: t0.Add(2 * time.Minute), Outcome: "FOUND",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "architect", Role: "architect"},
+					{Seq: 0, Kind: "slot", Slot: "architect", Role: "architect"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "architect", Attempt: 1, Role: "architect", Model: "opus", BriefPath: "/b/review/1-fresh.md", Outcome: "FOUND"},
@@ -80,7 +80,7 @@ func TestResumeTaskWideSkipsFreshLaunchesAndMatchesOwnModelAndNonSuperseded(t *t
 			{
 				Step: "design", Round: 2, Entered: t0.Add(2 * time.Minute), Left: t0.Add(3 * time.Minute), Outcome: "DONE",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "architect", Role: "architect", ResumeRole: "architect"},
+					{Seq: 0, Kind: "slot", Slot: "architect", Role: "architect", ResumeRole: "architect"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "architect", Attempt: 1, Role: "architect", Model: "sonnet", BriefPath: "/b/design/2-sonnet-superseded.md", Outcome: "DONE", Superseded: true},

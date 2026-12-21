@@ -174,7 +174,7 @@ func TestTaskAnswersReturnsActiveNonSupersededReportsInOrder(t *testing.T) {
 		Visits: []pipeline.Visit{
 			{
 				Step: "design", Round: 1, Outcome: "DONE",
-				Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "assignment", Slot: "architect", Role: "architect"}},
+				Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "slot", Slot: "architect", Role: "architect"}},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "architect", Attempt: 1, Outcome: "DONE", AnswerPath: "/r/design/1-architect.md", Superseded: true},
 					{Seq: 2, Slot: "architect", Attempt: 2, Outcome: "DONE", AnswerPath: "/r/design/1.2-architect.md", Superseded: false},
@@ -183,8 +183,8 @@ func TestTaskAnswersReturnsActiveNonSupersededReportsInOrder(t *testing.T) {
 			{
 				Step: "review", Round: 1, Outcome: "PASS",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "task", Role: "reviewer"},
-					{Seq: 1, Kind: "assignment", Slot: "tests", Role: "reviewer"},
+					{Seq: 0, Kind: "slot", Slot: "task", Role: "reviewer"},
+					{Seq: 1, Kind: "slot", Slot: "tests", Role: "reviewer"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "tests", Attempt: 1, Outcome: "PASS", AnswerPath: "/r/review/1-tests.md"},
@@ -196,7 +196,7 @@ func TestTaskAnswersReturnsActiveNonSupersededReportsInOrder(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"/r/design/1.2-architect.md"}, task.Answers("design"))
-	assert.Equal(t, []string{"/r/review/1-task.md", "/r/review/1-tests.md"}, task.Answers("review"), "ordered by assignment_seq then seq, excluding unreported rows")
+	assert.Equal(t, []string{"/r/review/1-task.md", "/r/review/1-tests.md"}, task.Answers("review"), "ordered by slot seq then seq, excluding unreported rows")
 	assert.Equal(t, []string{
 		"/r/design/1.2-architect.md",
 		"/r/review/1-task.md",
@@ -247,7 +247,7 @@ func TestTaskResumeMatchesExactAndWildcardModelsIgnoresFreshLaunchesAndStopsAtGr
 			{
 				Step: "work", Round: 1, Outcome: "RETRY",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", ResumeRole: "developer"},
+					{Seq: 0, Kind: "slot", Slot: "dev", Role: "developer", ResumeRole: "developer"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/1-dev-opus.md", Outcome: "RETRY"},
@@ -258,7 +258,7 @@ func TestTaskResumeMatchesExactAndWildcardModelsIgnoresFreshLaunchesAndStopsAtGr
 			{
 				Step: "work", Round: 2, Outcome: "RETRY",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer"},
+					{Seq: 0, Kind: "slot", Slot: "dev", Role: "developer"},
 				},
 				Reports: []pipeline.LaunchReport{
 					{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/2-dev-opus.md", Outcome: "RETRY"},

@@ -579,7 +579,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				addFail("%s: %v", where, err)
 			}
 		}
-		if b.Kind == "assignment" || b.Kind == "helper" {
+		if b.Kind == "slot" || b.Kind == "helper" {
 			models := s.ResolveModels(snap.Name, step, b.Slot, b.Role)
 			if len(models) == 0 {
 				if !b.DynamicSkipped {

@@ -296,7 +296,7 @@ exports.workflow = () => {
   sm.addTransition("a", "done", "DONE");
   return sm;
 };`,
-		"static outcome on multi-assignment step with disjoint outcome sets": `
+		"static outcome on multi-slot step with disjoint outcome sets": `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 const rev = new Role("rev");

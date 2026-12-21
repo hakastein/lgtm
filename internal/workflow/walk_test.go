@@ -324,7 +324,7 @@ exports.workflow = () => {
 
 	pos, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
 	require.NoError(t, err)
-	assert.Equal(t, "approved", pos.Exit, "positional PASS,PASS on a 1-assignment step must satisfy count(PASS) >= 2")
+	assert.Equal(t, "approved", pos.Exit, "positional PASS,PASS on a 1-slot step must satisfy count(PASS) >= 2")
 
 	bySlot, err := workflow.Walk(context.Background(), snap, walkInputs(t, "reviewer=PASS,reviewer=PASS"))
 	require.NoError(t, err)

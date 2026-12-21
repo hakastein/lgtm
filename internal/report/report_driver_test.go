@@ -64,7 +64,7 @@ func TestReportGivesEachDriverTheTotalsOfItsOwnSessions(t *testing.T) {
 		Reason: "driver totals", SDKVersion: workflow.SDKVersion, Step: "review", Round: 1,
 		Visits: []pipeline.Visit{{
 			Step: "review", Round: 1, Entered: t0,
-			Briefs:  []pipeline.VisitBrief{{Seq: 0, Kind: "assignment", Slot: "reviewer", Role: "reviewer"}},
+			Briefs:  []pipeline.VisitBrief{{Seq: 0, Kind: "slot", Slot: "reviewer", Role: "reviewer"}},
 			Reports: []pipeline.LaunchReport{{Seq: 1, Slot: "reviewer", Attempt: 1, Role: "reviewer", Model: "gpt-5", BriefPath: briefPath}},
 		}},
 	}

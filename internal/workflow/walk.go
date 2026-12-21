@@ -353,7 +353,7 @@ func walkAgentOutcomes(st StepSpec, in WalkInput) ([]LaunchOutcome, error) {
 			}
 		} else {
 			if len(in.Positional) != len(st.Slots) {
-				return nil, fmt.Errorf("step %q has %d assignments, got %d outcomes in %q", st.Name, len(st.Slots), len(in.Positional), in.Raw)
+				return nil, fmt.Errorf("step %q has %d slots, got %d outcomes in %q", st.Name, len(st.Slots), len(in.Positional), in.Raw)
 			}
 			for i, a := range st.Slots {
 				val := in.Positional[i]

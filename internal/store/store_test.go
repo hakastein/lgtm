@@ -137,7 +137,7 @@ func firstStep(now time.Time) *pipeline.Task {
 				Step: "write", Round: 1, Entered: now, Worktree: "/repo/.wt/T-1",
 				Briefs: []pipeline.VisitBrief{
 					{
-						Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", Soul: "SOUL.md",
+						Seq: 0, Kind: "slot", Slot: "dev", Role: "developer", Soul: "SOUL.md",
 						ResumeRole: "developer", ResumeInWorkflow: true,
 						Items: []pipeline.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}},
 					},
@@ -707,6 +707,7 @@ INSERT INTO task_check_args (run, task, check_seq, arg_seq, arg) VALUES (1, 'V1-
 	require.Len(t, old.Visits, 2)
 	require.Len(t, old.Visits[0].Briefs, 1)
 	brief := old.Visits[0].Briefs[0]
+	assert.Equal(t, "slot", brief.Kind, "the brief kind assignment is renamed to slot")
 	assert.Equal(t, "developer", brief.ResumeRole, "continue_role is carried over as the resume role")
 	assert.True(t, brief.ResumeInWorkflow, "continue_in_group is carried over as resume_in_workflow")
 	assert.Equal(t, []pipeline.BriefItem{{Kind: "say", Value: "build it"}}, brief.Items)

@@ -1218,7 +1218,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 	}
 
 	for _, b := range v.Briefs {
-		if b.Kind != "assignment" {
+		if b.Kind != "slot" {
 			continue
 		}
 		assign, ok := assignBySlot[b.Slot]
@@ -1434,7 +1434,7 @@ func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline
 	}
 	var keys []rundir.LaunchKey
 	for _, b := range v.Briefs {
-		if b.Kind != "assignment" {
+		if b.Kind != "slot" {
 			continue
 		}
 		assign, ok := assignBySlot[b.Slot]

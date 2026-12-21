@@ -1203,7 +1203,7 @@ function buildStepBriefs(info, task, probeMode) {
   let anyDynamicSkipped = false;
 
   for (const a of slots) {
-    const b = new BriefBuilder("assignment", a.slot, a.role.name);
+    const b = new BriefBuilder("slot", a.slot, a.role.name);
     if (a.role._initFn) {
       anyDynamicSkipped = run(b, () => a.role._initFn(b, task)) || anyDynamicSkipped;
     }

@@ -36,7 +36,7 @@ type Launch struct {
 	Attempt int
 }
 
-// LaunchKey identifies one launch (assignment or helper) at a step for collision checking.
+// LaunchKey identifies one launch (slot or helper) at a step for collision checking.
 type LaunchKey struct {
 	Slot  string
 	Model string
@@ -283,7 +283,7 @@ func Remove(root, id string) error {
 	return os.RemoveAll(filepath.Join(root, "tasks", id))
 }
 
-// CheckStepLaunches refuses launches (assignments and helpers) whose slot or model ends in .md, share a stem, or do
+// CheckStepLaunches refuses launches (slots and helpers) whose slot or model ends in .md, share a stem, or do
 // not split unambiguously back to their own (slot, model) against the step's slots.
 func CheckStepLaunches(launches []LaunchKey) error {
 	slotSet := make(map[string]bool, len(launches))

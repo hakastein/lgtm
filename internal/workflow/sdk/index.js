@@ -1,16 +1,27 @@
 "use strict";
 
 const host = require("_lgtm_host");
-const git = require("./git");
 
 const REROUTED = "rerouted";
 const LIMIT_SYM = Symbol("lgtm.limit");
-const REROUTE_SYM = Symbol("lgtm.reroute");
-const BRIEF_REF_SYM = Symbol("lgtm.briefRef");
+const FILE_SYM = Symbol("lgtm.file");
 const VALIDATION_ERR_SYM = Symbol("lgtm.validationError");
+// An error about how the SDK is used rather than about the task: a removed name, a wrong argument, a method a
+// gate does not take. Probing a step rethrows it; other callback errors on the probe's empty task are swallowed.
+const USAGE_SYM = Symbol("lgtm.usage");
 
 function fail(msg) {
   throw new Error(msg);
+}
+
+function usageFail(msg) {
+  const err = new Error(msg);
+  err[USAGE_SYM] = true;
+  throw err;
+}
+
+function removed(name, instead) {
+  usageFail(`lgtm SDK v2: ${name} was removed; ${instead}`);
 }
 
 function validationFail(msg) {
@@ -26,23 +37,29 @@ function limit(n) {
   return Object.freeze({ [LIMIT_SYM]: true, max: n });
 }
 
-function reroute(workflowName) {
-  if (typeof workflowName !== "string" || workflowName.trim() === "") {
-    fail("reroute requires a non-empty workflow name");
+function file(path) {
+  if (typeof path !== "string" || path.trim() === "") {
+    usageFail("file: path must be a non-empty string");
   }
-  return Object.freeze({ [REROUTE_SYM]: true, outcome: REROUTED, workflow: workflowName });
+  return Object.freeze({ [FILE_SYM]: true, path });
 }
 
 function isLimit(v) {
   return Boolean(v && typeof v === "object" && v[LIMIT_SYM] === true);
 }
 
-function isReroute(v) {
-  return Boolean(v && typeof v === "object" && v[REROUTE_SYM] === true);
+function isFile(v) {
+  return Boolean(v && typeof v === "object" && v[FILE_SYM] === true);
 }
 
-function isBriefRef(v) {
-  return Boolean(v && typeof v === "object" && v[BRIEF_REF_SYM] === true);
+function checkInstruction(where, instructionOrFn) {
+  if (
+    instructionOrFn !== undefined &&
+    typeof instructionOrFn !== "string" &&
+    typeof instructionOrFn !== "function"
+  ) {
+    fail(`${where}: instruction must be a string or function`);
+  }
 }
 
 class Role {
@@ -59,19 +76,17 @@ class Role {
     this._initFn = initFn || null;
   }
 
-  task(instructionOrFn) {
-    if (
-      instructionOrFn !== undefined &&
-      typeof instructionOrFn !== "string" &&
-      typeof instructionOrFn !== "function"
-    ) {
-      fail(`Role "${this.name}".task: instruction must be a string or function`);
-    }
-    return new Assignment(this, instructionOrFn);
+  slot(instructionOrFn) {
+    checkInstruction(`Role "${this.name}".slot`, instructionOrFn);
+    return new Slot(this, instructionOrFn);
+  }
+
+  task() {
+    removed("Role.task", "use Role.slot");
   }
 }
 
-class Assignment {
+class Slot {
   constructor(role, instructionOrFn) {
     this.role = role;
     this._instruction = instructionOrFn;
@@ -83,7 +98,7 @@ class Assignment {
 
   as(slotName) {
     if (typeof slotName !== "string") {
-      fail("Assignment.as: slot name must be a string");
+      fail("slot.as: slot name must be a string");
     }
     const slotErr = host.checkRoleOrSlot("slot", slotName);
     if (slotErr) fail(slotErr);
@@ -96,19 +111,17 @@ class Assignment {
     return this;
   }
 
-  helper(role, instructionOrFn) {
+  addHelper(role, instructionOrFn) {
     if (!(role instanceof Role)) {
-      fail("Assignment.helper: first argument must be a Role");
+      fail("slot.addHelper: first argument must be a Role");
     }
-    if (
-      instructionOrFn !== undefined &&
-      typeof instructionOrFn !== "string" &&
-      typeof instructionOrFn !== "function"
-    ) {
-      fail("Assignment.helper: instruction must be a string or function");
-    }
+    checkInstruction("slot.addHelper", instructionOrFn);
     this._helpers.push({ role, instruction: instructionOrFn });
     return this;
+  }
+
+  helper() {
+    removed("slot.helper", "use slot.addHelper");
   }
 }
 
@@ -129,15 +142,15 @@ function addOutcomeTo(list, set, name, meaning) {
   list.push({ name, meaning, place: host.place() });
 }
 
-class State {
-  constructor(...assignments) {
-    if (assignments.length === 0) {
-      fail("State requires at least one assignment");
+class Step {
+  constructor(...slots) {
+    if (slots.length === 0) {
+      fail("Step requires at least one slot");
     }
     const roleCounts = new Map();
-    for (const a of assignments) {
-      if (!(a instanceof Assignment)) {
-        fail("State arguments must be Role.task(...) assignments");
+    for (const a of slots) {
+      if (!(a instanceof Slot)) {
+        fail("Step arguments must be Role.slot(...) slots");
       }
       if (!a._slot) {
         roleCounts.set(a.role.name, (roleCounts.get(a.role.name) || 0) + 1);
@@ -145,8 +158,7 @@ class State {
     }
     const roleSeen = new Map();
     const slotSet = new Set();
-    this._kind = "agent";
-    this._assignments = assignments.map((a) => {
+    this._slots = slots.map((a) => {
       let slot = a._slot;
       if (!slot) {
         if (roleCounts.get(a.role.name) === 1) {
@@ -158,7 +170,7 @@ class State {
         }
       }
       if (slotSet.has(slot)) {
-        fail(`duplicate slot "${slot}" in state`);
+        fail(`duplicate slot "${slot}" in step`);
       }
       slotSet.add(slot);
       return {
@@ -171,61 +183,39 @@ class State {
       };
     });
   }
-
-  static owner(instructionOrFn) {
-    if (
-      instructionOrFn !== undefined &&
-      typeof instructionOrFn !== "string" &&
-      typeof instructionOrFn !== "function"
-    ) {
-      fail("State.owner: instruction must be a string or function");
-    }
-    const st = Object.create(OwnerOrCodeState.prototype);
-    st._kind = "owner";
-    st._instruction = instructionOrFn;
-    st._outcomes = [];
-    st._outcomeSet = new Set();
-    return st;
-  }
-
-  static code(asyncFn) {
-    if (typeof asyncFn !== "function") {
-      fail("State.code: argument must be a function");
-    }
-    const st = Object.create(OwnerOrCodeState.prototype);
-    st._kind = "code";
-    st._fn = asyncFn;
-    st._outcomes = [];
-    st._outcomeSet = new Set();
-    return st;
-  }
 }
 
-class OwnerOrCodeState {
+class Gate {
+  constructor(instructionOrFn) {
+    checkInstruction("Gate", instructionOrFn);
+    this._instruction = instructionOrFn;
+    this._outcomes = [];
+    this._outcomeSet = new Set();
+  }
+
   addOutcome(name, meaning) {
     addOutcomeTo(this._outcomes, this._outcomeSet, name, meaning);
     return this;
   }
 }
 
-class StateMachine {
+class Workflow {
   constructor(name) {
     if (typeof name !== "string") {
-      fail("StateMachine name must be a string");
+      fail("Workflow name must be a string");
     }
-    const segErr = host.checkSegment("machine", name);
+    const segErr = host.checkSegment("workflow", name);
     if (segErr) fail(segErr);
     this.name = name;
     this._place = host.place();
-    this._states = new Map();
-    this._stateOrder = [];
+    this._steps = new Map();
+    this._stepOrder = [];
     this._exits = new Map();
     this._exitOrder = [];
     this._start = null;
     this._transitions = new Map();
     this._worktree = null;
-    this._checks = [];
-    this._checkNames = new Set();
+    this._worktreePlace = "";
   }
 
   setWorktree(templateOrFn) {
@@ -236,57 +226,24 @@ class StateMachine {
       fail("setWorktree: template must not be empty");
     }
     this._worktree = templateOrFn;
+    this._worktreePlace = host.place();
     return this;
   }
 
-  addCheck(name, program, args) {
-    if (typeof name !== "string" || name.trim() === "") {
-      fail("addCheck: name must be a non-empty string");
-    }
-    if (this._checkNames.has(name)) {
-      fail(`addCheck: duplicate check "${name}"`);
-    }
-    if (typeof program !== "string" || program.trim() === "") {
-      fail(`addCheck "${name}": program must be a non-empty string`);
-    }
-    let argList = [];
-    if (args !== undefined) {
-      if (!Array.isArray(args)) {
-        fail(`addCheck "${name}": args must be an array of strings`);
-      }
-      for (const a of args) {
-        if (typeof a !== "string") {
-          fail(`addCheck "${name}": args entries must be strings`);
-        }
-        argList.push(a);
-      }
-    }
-    this._checkNames.add(name);
-    this._checks.push({ name, program, args: argList });
-    return this;
-  }
-
-  addState(name, stateOrMachine) {
+  addStep(name, step) {
     if (typeof name !== "string") {
-      fail("addState: name must be a string");
+      fail("addStep: name must be a string");
     }
     const stepErr = host.checkStep(name);
     if (stepErr) fail(stepErr);
-    if (this._states.has(name) || this._exits.has(name)) {
-      fail(`state "${name}" is already declared in "${this.name}"`);
+    if (this._steps.has(name) || this._exits.has(name)) {
+      fail(`step "${name}" is already declared in "${this.name}"`);
     }
-    if (stateOrMachine instanceof StateMachine) {
-      if (stateOrMachine._worktree !== null) {
-        fail(`nested machine "${name}" must not call setWorktree (top-level only)`);
-      }
-      if (stateOrMachine._checks.length > 0) {
-        fail(`nested machine "${name}" must not call addCheck (top-level only)`);
-      }
-    } else if (!(stateOrMachine instanceof State) && !(stateOrMachine instanceof OwnerOrCodeState)) {
-      fail(`addState "${name}": value must be a State or StateMachine`);
+    if (!(step instanceof Step) && !(step instanceof Gate) && !(step instanceof Workflow)) {
+      fail(`addStep "${name}": value must be a Step, Gate or Workflow`);
     }
-    this._states.set(name, { value: stateOrMachine, place: host.place() });
-    this._stateOrder.push(name);
+    this._steps.set(name, { value: step, place: host.place() });
+    this._stepOrder.push(name);
     return this;
   }
 
@@ -296,7 +253,7 @@ class StateMachine {
     }
     const exitErr = host.checkSegment("exit", name);
     if (exitErr) fail(exitErr);
-    if (this._states.has(name) || this._exits.has(name)) {
+    if (this._steps.has(name) || this._exits.has(name)) {
       fail(`exit "${name}" is already declared in "${this.name}"`);
     }
     this._exits.set(name, { name, place: host.place() });
@@ -304,24 +261,24 @@ class StateMachine {
     return this;
   }
 
-  setStartState(name) {
-    if (typeof name !== "string" || !this._states.has(name)) {
-      fail(`setStartState: "${name}" is not a declared state in "${this.name}"`);
+  setStartStep(name) {
+    if (typeof name !== "string" || !this._steps.has(name)) {
+      fail(`setStartStep: "${name}" is not a declared step in "${this.name}"`);
     }
     this._start = name;
     return this;
   }
 
   addTransition(from, to, condition, ...guards) {
-    if (typeof from !== "string" || !this._states.has(from)) {
-      fail(`addTransition: source state "${from}" is not declared in "${this.name}"`);
+    if (typeof from !== "string" || !this._steps.has(from)) {
+      fail(`addTransition: source step "${from}" is not declared in "${this.name}"`);
     }
-    if (typeof to !== "string" || (!this._states.has(to) && !this._exits.has(to))) {
+    if (typeof to !== "string" || (!this._steps.has(to) && !this._exits.has(to))) {
       fail(`addTransition: target "${to}" is not declared in "${this.name}"`);
     }
-    const src = this._states.get(from).value;
-    const isAgent = src instanceof State && src._kind === "agent";
-    const isOwner = src instanceof OwnerOrCodeState && src._kind === "owner";
+    const src = this._steps.get(from).value;
+    const isAgent = src instanceof Step;
+    const isGate = src instanceof Gate;
 
     let outcome = "";
     let conditionFn = null;
@@ -332,7 +289,7 @@ class StateMachine {
       outcome = condition;
     } else if (typeof condition === "function") {
       if (!isAgent) {
-        fail(`addTransition from "${from}": predicate conditions are only supported on agent states`);
+        fail(`addTransition from "${from}": predicate conditions are only supported on agent steps`);
       }
       conditionFn = condition;
     } else {
@@ -344,8 +301,8 @@ class StateMachine {
     let label = "";
     for (const g of guards) {
       if (isLimit(g)) {
-        if (isOwner) {
-          fail(`addTransition from owner state "${from}": limit() is not allowed on owner states`);
+        if (isGate) {
+          fail(`addTransition from gate "${from}": limit() is not allowed on gates`);
         }
         if (limitMax > 0) {
           fail(`addTransition from "${from}": at most one limit() per transition`);
@@ -374,6 +331,18 @@ class StateMachine {
     this._transitions.set(from, list);
     return this;
   }
+
+  addState() {
+    removed("Workflow.addState", "use addStep");
+  }
+
+  setStartState() {
+    removed("Workflow.setStartState", "use setStartStep");
+  }
+
+  addCheck() {
+    removed("Workflow.addCheck", "give a step its programs with brief.addCommand");
+  }
 }
 
 class BriefBuilder {
@@ -381,53 +350,48 @@ class BriefBuilder {
     this._kind = kind;
     this._slot = slot || "";
     this._role = role || "";
-    this._soul = "";
-    this._command = "";
-    this._keep = false;
-    this._continueRole = "";
-    this._continueInGroup = false;
-    this._continuesPath = "";
-    this._interactive = false;
     this._dynamicSkipped = false;
     this._dynamicError = "";
-    this._items = [];
     this._helpers = [];
+    this._reset();
   }
 
-  read(path) {
-    if (typeof path !== "string" || path.trim() === "") {
-      fail("brief.read: path must be a non-empty string");
+  _reset() {
+    this._soul = "";
+    this._resumeRole = "";
+    this._resumeInWorkflow = false;
+    this._interactive = false;
+    this._items = [];
+    this._commands = [];
+  }
+
+  _agentOnly(method) {
+    if (this._kind === "gate") {
+      usageFail(`gate brief: ${method} applies only to an agent launch`);
     }
-    this._items.push({ kind: "read", value: path });
+  }
+
+  addInstruction(textOrFile) {
+    if (isFile(textOrFile)) {
+      this._items.push({ kind: "file", value: textOrFile.path });
+    } else if (typeof textOrFile === "string" && textOrFile !== "") {
+      this._items.push({ kind: "text", value: textOrFile });
+    } else {
+      usageFail("brief.addInstruction: argument must be a non-empty string or file(path)");
+    }
     return this;
   }
 
-  soul(path) {
-    if (typeof path !== "string" || path.trim() === "") {
-      fail("brief.soul: path must be a non-empty string");
-    }
-    this._soul = path;
-    return this;
-  }
-
-  say(text) {
-    if (text === null || text === undefined) return this;
-    const s = String(text);
-    if (s !== "") {
-      this._items.push({ kind: "say", value: s });
-    }
-    return this;
-  }
-
-  skill(name) {
+  addSkill(name) {
+    this._agentOnly("addSkill");
     if (typeof name !== "string" || name.trim() === "") {
-      fail("brief.skill: name must be a non-empty string");
+      usageFail("brief.addSkill: name must be a non-empty string");
     }
     this._items.push({ kind: "skill", value: name });
     return this;
   }
 
-  attach(pathOrPaths) {
+  addAttachment(pathOrPaths) {
     const add = (v) => {
       if (v === null || v === undefined || v === "") return;
       if (Array.isArray(v)) {
@@ -436,70 +400,92 @@ class BriefBuilder {
       }
       const s = String(v);
       if (s !== "") {
-        this._items.push({ kind: "attach", value: s });
+        this._items.push({ kind: "attachment", value: s });
       }
     };
     add(pathOrPaths);
     return this;
   }
 
-  command(cmd) {
-    if (typeof cmd !== "string" || cmd.trim() === "") {
-      fail("brief.command: command must be a non-empty string");
+  setSoul(path) {
+    this._agentOnly("setSoul");
+    if (typeof path !== "string" || path.trim() === "") {
+      usageFail("brief.setSoul: path must be a non-empty string");
     }
-    this._command = cmd;
+    this._soul = path;
     return this;
   }
 
-  continue(refOrPath) {
-    if (isBriefRef(refOrPath)) {
-      this._keep = true;
-      this._continueRole = refOrPath.role;
-      this._continueInGroup = Boolean(refOrPath.inGroup);
-      this._continuesPath = "";
-      return this;
+  addCommand(program, args) {
+    if (typeof program !== "string" || program.trim() === "") {
+      usageFail("brief.addCommand: program must be a non-empty string");
     }
-    if (typeof refOrPath === "string" && refOrPath.trim() !== "") {
-      this._keep = true;
-      this._continueRole = "";
-      this._continueInGroup = false;
-      this._continuesPath = refOrPath;
-      return this;
+    const argList = [];
+    if (args !== undefined) {
+      if (!Array.isArray(args)) {
+        usageFail(`brief.addCommand "${program}": args must be an array of strings`);
+      }
+      for (const a of args) {
+        if (typeof a !== "string") {
+          usageFail(`brief.addCommand "${program}": args entries must be strings`);
+        }
+        argList.push(a);
+      }
     }
-    fail("brief.continue: argument must be a BriefRef from task.lastBrief(...) or a non-empty path string");
-  }
-
-  interactive() {
-    this._interactive = true;
+    this._commands.push(argList.length > 0 ? { program, args: argList } : { program });
     return this;
   }
 
-  helper(role, instructionOrFn) {
+  addLaunchInstruction(text) {
+    this._agentOnly("addLaunchInstruction");
+    if (typeof text !== "string" || text.trim() === "") {
+      usageFail("brief.addLaunchInstruction: text must be a non-empty string");
+    }
+    this._items.push({ kind: "launch-instruction", value: text });
+    return this;
+  }
+
+  addHelper(role, instructionOrFn) {
+    this._agentOnly("addHelper");
     if (!(role instanceof Role)) {
-      fail("brief.helper: first argument must be a Role");
+      usageFail("brief.addHelper: first argument must be a Role");
     }
     if (
       instructionOrFn !== undefined &&
       typeof instructionOrFn !== "string" &&
       typeof instructionOrFn !== "function"
     ) {
-      fail("brief.helper: instruction must be a string or function");
+      usageFail("brief.addHelper: instruction must be a string or function");
     }
     this._helpers.push({ role, instruction: instructionOrFn });
     return this;
   }
 
+  resume(roleOrName, opts) {
+    this._agentOnly("resume");
+    let name = "";
+    if (roleOrName instanceof Role) {
+      name = roleOrName.name;
+    } else if (typeof roleOrName === "string" && roleOrName.trim() !== "") {
+      name = roleOrName;
+    } else {
+      usageFail("brief.resume: first argument must be a Role or a role name");
+    }
+    this._resumeRole = name;
+    this._resumeInWorkflow = Boolean(opts && opts.inWorkflow);
+    return this;
+  }
+
+  setInteractive() {
+    this._agentOnly("setInteractive");
+    this._interactive = true;
+    return this;
+  }
+
   clear() {
-    this._soul = "";
-    this._command = "";
-    this._keep = false;
-    this._continueRole = "";
-    this._continueInGroup = false;
-    this._continuesPath = "";
-    this._interactive = false;
+    this._reset();
     this._dynamicSkipped = false;
     this._dynamicError = "";
-    this._items = [];
     return this;
   }
 
@@ -508,27 +494,61 @@ class BriefBuilder {
     return this;
   }
 
+  read() {
+    removed("brief.read", "use addInstruction(file(path))");
+  }
+
+  say() {
+    removed("brief.say", "use addInstruction(text)");
+  }
+
+  skill() {
+    removed("brief.skill", "use addSkill");
+  }
+
+  attach() {
+    removed("brief.attach", "use addAttachment");
+  }
+
+  soul() {
+    removed("brief.soul", "use setSoul");
+  }
+
+  command() {
+    removed("brief.command", "the harness of a role comes from harnesses in settings");
+  }
+
+  continue() {
+    removed("brief.continue", "use resume(role)");
+  }
+
+  interactive() {
+    removed("brief.interactive", "use setInteractive");
+  }
+
+  helper() {
+    removed("brief.helper", "use addHelper");
+  }
+
   toJSON(resolvedHelpers) {
     return {
       kind: this._kind,
       slot: this._slot,
       role: this._role,
       soul: this._soul,
-      command: this._command,
-      keep: this._keep,
-      continueRole: this._continueRole,
-      continueInGroup: this._continueInGroup,
-      continuesPath: this._continuesPath,
+      resumeRole: this._resumeRole,
+      resumeInWorkflow: this._resumeInWorkflow,
       interactive: this._interactive,
       dynamicSkipped: this._dynamicSkipped,
       dynamicError: this._dynamicError,
       items: this._items,
+      commands: this._commands,
       helpers: resolvedHelpers || [],
     };
   }
 }
 
-function makeTaskProxy(tc, mutableData) {
+function makeTask(tc) {
   const answersMap = tc.answers || {};
   const allAnswers = [];
   if (Array.isArray(tc.allAnswers)) {
@@ -538,7 +558,6 @@ function makeTaskProxy(tc, mutableData) {
       for (const a of answersMap[k] || []) allAnswers.push(a);
     }
   }
-  const dataStore = Object.assign({}, tc.data || {});
   const frozenHistory = Object.freeze((tc.history || []).map((h) => Object.freeze(h)));
 
   const taskObj = {
@@ -552,9 +571,6 @@ function makeTaskProxy(tc, mutableData) {
     worktree: tc.worktree || "",
     taskFile: tc.taskFile || "",
     history: frozenHistory,
-    get data() {
-      return Object.freeze(Object.assign({}, dataStore));
-    },
     answers(step) {
       if (step === undefined || step === null || step === "") {
         return allAnswers.slice();
@@ -566,47 +582,26 @@ function makeTaskProxy(tc, mutableData) {
       const list = taskObj.answers(step);
       return list.length > 0 ? list[list.length - 1] : null;
     },
-    lastBrief(roleOrName, opts) {
-      let roleName = "";
-      if (roleOrName instanceof Role) {
-        roleName = roleOrName.name;
-      } else if (typeof roleOrName === "string") {
-        roleName = roleOrName;
-      } else {
-        fail("task.lastBrief: first argument must be a Role or role name string");
-      }
-      const inGroup = Boolean(opts && opts.inGroup);
-      const path = host.lastBrief ? host.lastBrief(roleName, inGroup) : "";
-      return Object.freeze({
-        [BRIEF_REF_SYM]: true,
-        role: roleName,
-        inGroup,
-        path: path || "",
-        toString() {
-          return path || "";
-        },
-      });
+    lastBrief() {
+      removed("task.lastBrief", "use brief.resume(role)");
     },
-    get(key) {
-      const k = String(key);
-      return Object.prototype.hasOwnProperty.call(dataStore, k) ? dataStore[k] : undefined;
+    get() {
+      removed("task.get", "task data is gone; a step's commands give its agents what a program found");
     },
-    set(key, value) {
-      if (!mutableData) {
-        fail("task.set is only allowed inside a code step");
-      }
-      const k = String(key);
-      if (value === null || value === undefined) {
-        delete dataStore[k];
-      } else {
-        dataStore[k] = String(value);
-      }
+    set() {
+      removed("task.set", "task data is gone; a step's commands give its agents what a program found");
     },
   };
-  return { task: Object.freeze(taskObj), dataStore };
+  Object.defineProperty(taskObj, "data", {
+    enumerable: false,
+    get() {
+      removed("task.data", "task data is gone; a step's commands give its agents what a program found");
+    },
+  });
+  return Object.freeze(taskObj);
 }
 
-function makeResultsView(entries, allowedOutcomes, assignments, probeHooks) {
+function makeResultsView(entries, allowedOutcomes, slots, probeHooks) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
       const msg = `outcome "${o}" is not declared on this step`;
@@ -643,12 +638,12 @@ function makeResultsView(entries, allowedOutcomes, assignments, probeHooks) {
       return n;
     },
   };
-  if (assignments) {
+  if (slots) {
     view.of = (slotOrRole) => {
       const name = slotOrRole instanceof Role ? slotOrRole.name : String(slotOrRole);
-      let matched = assignments.filter((a) => a.slot === name);
+      let matched = slots.filter((a) => a.slot === name);
       if (matched.length === 0) {
-        matched = assignments.filter((a) => a.role.name === name);
+        matched = slots.filter((a) => a.role.name === name);
       }
       if (matched.length === 0) {
         const msg = `unknown slot or role "${name}" in results.of(...)`;
@@ -669,49 +664,43 @@ function makeResultsView(entries, allowedOutcomes, assignments, probeHooks) {
   return Object.freeze(view);
 }
 
-function flattenAndValidate(rootSM) {
-  const states = {};
+function flattenAndValidate(root) {
+  const steps = {};
   const order = [];
   const transitions = {};
-  const stateValues = new Map();
-  const exitTargets = new Set();
+  const stepValues = new Map();
+  const at = (place) => (place ? place + ": " : "");
 
   function exitKey(parent, exitName) {
     return parent ? `${parent}/${exitName}` : exitName;
   }
 
-  function visitMachine(sm, parentName) {
-    if (!sm._start) {
-      fail(`${sm._place ? sm._place + ": " : ""}machine "${sm.name}" has no start state`);
+  function visitWorkflow(wf, parentName) {
+    if (parentName && wf._worktree !== null) {
+      fail(`${at(wf._worktreePlace)}nested workflow "${parentName}" must not call setWorktree (top-level only)`);
     }
-    if (sm._exitOrder.length === 0) {
-      fail(`${sm._place ? sm._place + ": " : ""}machine "${sm.name}" has no exit`);
+    if (!wf._start) {
+      fail(`${at(wf._place)}workflow "${wf.name}" has no start step`);
+    }
+    if (wf._exitOrder.length === 0) {
+      fail(`${at(wf._place)}workflow "${wf.name}" has no exit`);
     }
 
-    for (const name of sm._stateOrder) {
-      const entry = sm._states.get(name);
-      if (states[name]) {
-        fail(`${entry.place ? entry.place + ": " : ""}duplicate state name "${name}" across machines`);
+    for (const name of wf._stepOrder) {
+      const entry = wf._steps.get(name);
+      if (steps[name]) {
+        fail(`${at(entry.place)}duplicate step name "${name}" across workflows`);
       }
       const val = entry.value;
       order.push(name);
-      if (val instanceof StateMachine) {
-        states[name] = {
-          name,
-          parent: parentName,
-          kind: "machine",
-          initial: val._start,
-          place: entry.place,
-        };
-        stateValues.set(name, { kind: "machine", sm: val, place: entry.place });
-        visitMachine(val, name);
-      } else if (val instanceof State) {
-        if (val._assignments.length === 0) {
-          fail(`state "${name}" has no assignments`);
-        }
-        const assignSpecs = val._assignments.map((a) => {
+      if (val instanceof Workflow) {
+        steps[name] = { name, parent: parentName, kind: "workflow", startStep: val._start, place: entry.place };
+        stepValues.set(name, { kind: "workflow", wf: val, place: entry.place });
+        visitWorkflow(val, name);
+      } else if (val instanceof Step) {
+        const slotSpecs = val._slots.map((a) => {
           if (a.outcomes.length === 0) {
-            fail(`${entry.place ? entry.place + ": " : ""}assignment "${a.slot}" at state "${name}" declares no outcomes`);
+            fail(`${at(entry.place)}slot "${a.slot}" at step "${name}" declares no outcomes`);
           }
           return {
             slot: a.slot,
@@ -719,50 +708,38 @@ function flattenAndValidate(rootSM) {
             outcomes: a.outcomes.map((o) => ({ name: o.name, meaning: o.meaning, place: o.place })),
           };
         });
-        states[name] = {
-          name,
-          parent: parentName,
-          kind: "agent",
-          assignments: assignSpecs,
-          place: entry.place,
-        };
-        stateValues.set(name, { kind: "agent", state: val, place: entry.place });
+        steps[name] = { name, parent: parentName, kind: "agent", slots: slotSpecs, place: entry.place };
+        stepValues.set(name, { kind: "agent", step: val, place: entry.place });
       } else {
         if (val._outcomes.length === 0) {
-          fail(`${entry.place ? entry.place + ": " : ""}state "${name}" declares no outcomes`);
+          fail(`${at(entry.place)}gate "${name}" declares no outcomes`);
         }
-        states[name] = {
+        steps[name] = {
           name,
           parent: parentName,
-          kind: val._kind,
+          kind: "gate",
           outcomes: val._outcomes.map((o) => ({ name: o.name, meaning: o.meaning, place: o.place })),
           place: entry.place,
         };
-        stateValues.set(name, { kind: val._kind, state: val, place: entry.place });
+        stepValues.set(name, { kind: "gate", step: val, place: entry.place });
       }
     }
 
-    for (const exName of sm._exitOrder) {
-      const ex = sm._exits.get(exName);
+    for (const exName of wf._exitOrder) {
+      const ex = wf._exits.get(exName);
       const key = exitKey(parentName, exName);
-      if (states[key]) {
-        fail(`${ex.place ? ex.place + ": " : ""}duplicate state/exit name "${key}"`);
+      if (steps[key]) {
+        fail(`${at(ex.place)}duplicate step or exit name "${key}"`);
       }
       order.push(key);
-      states[key] = {
-        name: key,
-        parent: parentName,
-        kind: "exit",
-        place: ex.place,
-      };
-      exitTargets.add(key);
+      steps[key] = { name: key, parent: parentName, kind: "exit", place: ex.place };
     }
 
-    for (const from of sm._stateOrder) {
-      const rawList = sm._transitions.get(from) || [];
-      const srcInfo = stateValues.get(from);
+    for (const from of wf._stepOrder) {
+      const rawList = wf._transitions.get(from) || [];
+      const srcInfo = stepValues.get(from);
       const list = rawList.map((t, idx) => {
-        const toKey = sm._exits.has(t.to) ? exitKey(parentName, t.to) : t.to;
+        const toKey = wf._exits.has(t.to) ? exitKey(parentName, t.to) : t.to;
         return {
           from,
           idx,
@@ -777,68 +754,63 @@ function flattenAndValidate(rootSM) {
       });
       transitions[from] = list;
 
-      if (srcInfo.kind === "machine") {
-        const childSM = srcInfo.sm;
+      if (srcInfo.kind === "workflow") {
+        const child = srcInfo.wf;
         const handledExits = new Set();
         for (const t of list) {
-          if (!childSM._exits.has(t.outcome)) {
-            fail(`${t.place ? t.place + ": " : ""}transition from "${from}" on "${t.outcome}" does not match any exit of "${from}"`);
+          if (!child._exits.has(t.outcome)) {
+            fail(`${at(t.place)}transition from "${from}" on "${t.outcome}" does not match any exit of "${from}"`);
           }
           handledExits.add(t.outcome);
         }
-        for (const exName of childSM._exitOrder) {
+        for (const exName of child._exitOrder) {
           if (!handledExits.has(exName)) {
-            const ex = childSM._exits.get(exName);
-            fail(`${ex.place ? ex.place + ": " : ""}exit "${exName}" of machine "${from}" has no outgoing transition`);
+            const ex = child._exits.get(exName);
+            fail(`${at(ex.place)}exit "${exName}" of workflow "${from}" has no outgoing transition`);
           }
         }
-      } else if (srcInfo.kind === "owner" || srcInfo.kind === "code") {
+      } else if (srcInfo.kind === "gate") {
         if (list.length === 0) {
-          fail(`${srcInfo.place ? srcInfo.place + ": " : ""}state "${from}" has no outgoing transitions`);
+          fail(`${at(srcInfo.place)}gate "${from}" has no outgoing transitions`);
         }
-        const declared = srcInfo.state._outcomeSet;
+        const declared = srcInfo.step._outcomeSet;
         const covered = new Set();
         for (const t of list) {
           if (!declared.has(t.outcome)) {
-            fail(`${t.place ? t.place + ": " : ""}transition from "${from}" names undeclared outcome "${t.outcome}"`);
+            fail(`${at(t.place)}transition from "${from}" names undeclared outcome "${t.outcome}"`);
           }
           covered.add(t.outcome);
-          if (t.outcome === REROUTED) {
-            const toState = states[t.to];
-            const toBase = toState && toState.parent ? t.to.slice(toState.parent.length + 1) : t.to;
-            if (!toState || toState.kind !== "exit" || toBase !== REROUTED) {
-              fail(`${t.place ? t.place + ": " : ""}rerouted transition from "${from}" must target a "rerouted" exit`);
-            }
+          const toStep = steps[t.to];
+          const toBase = toStep && toStep.parent ? t.to.slice(toStep.parent.length + 1) : t.to;
+          const toRerouted = Boolean(toStep && toStep.kind === "exit" && toBase === REROUTED);
+          if (t.outcome === REROUTED && !toRerouted) {
+            fail(`${at(t.place)}rerouted transition from "${from}" must target a "rerouted" exit`);
           }
-          const toState = states[t.to];
-          const toBase = toState && toState.parent ? t.to.slice(toState.parent.length + 1) : t.to;
-          if (toState && toState.kind === "exit" && toBase === REROUTED && t.outcome !== REROUTED) {
-            fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" must carry outcome "rerouted"`);
+          if (toRerouted && t.outcome !== REROUTED) {
+            fail(`${at(t.place)}transition from "${from}" to "${t.to}" must carry outcome "rerouted"`);
           }
         }
-        for (const o of srcInfo.state._outcomes) {
+        for (const o of srcInfo.step._outcomes) {
           if (!covered.has(o.name)) {
-            fail(`${o.place ? o.place + ": " : ""}declared outcome "${o.name}" at state "${from}" has no transition`);
+            fail(`${at(o.place)}declared outcome "${o.name}" at gate "${from}" has no transition`);
           }
         }
-      } else if (srcInfo.kind === "agent") {
+      } else {
         if (list.length === 0) {
-          fail(`${srcInfo.place ? srcInfo.place + ": " : ""}state "${from}" has no outgoing transitions`);
+          fail(`${at(srcInfo.place)}step "${from}" has no outgoing transitions`);
         }
-        validateAgentStepTransitions(from, srcInfo.state._assignments, list, states);
+        validateAgentStepTransitions(from, srcInfo.step._slots, list, steps);
       }
     }
   }
 
-  visitMachine(rootSM, "");
+  visitWorkflow(root, "");
 
-  // Resolve leaf start state.
-  let startLeaf = rootSM._start;
-  while (states[startLeaf] && states[startLeaf].kind === "machine") {
-    startLeaf = states[startLeaf].initial;
+  let startLeaf = root._start;
+  while (steps[startLeaf] && steps[startLeaf].kind === "workflow") {
+    startLeaf = steps[startLeaf].startStep;
   }
 
-  // Strip internal _raw from transitions for serialization.
   const cleanTransitions = {};
   for (const from of Object.keys(transitions)) {
     cleanTransitions[from] = transitions[from].map((t) => ({
@@ -855,29 +827,28 @@ function flattenAndValidate(rootSM) {
 
   return {
     graph: {
-      name: rootSM.name,
-      startState: startLeaf,
-      topInitial: rootSM._start,
+      name: root.name,
+      startStep: startLeaf,
+      topStart: root._start,
       order,
-      states,
+      steps,
       transitions: cleanTransitions,
-      checks: rootSM._checks,
-      hasWorktree: rootSM._worktree !== null,
+      hasWorktree: root._worktree !== null,
     },
-    stateValues,
+    stepValues,
     transitions,
   };
 }
 
-function buildProbeVectors(assignments) {
+function buildProbeVectors(slots) {
   let product = 1;
-  for (const a of assignments) {
+  for (const a of slots) {
     product *= a.outcomes.length;
     if (product > 256) break;
   }
   if (product <= 256) {
     let vectors = [[]];
-    for (const a of assignments) {
+    for (const a of slots) {
       const next = [];
       for (const v of vectors) {
         for (const o of a.outcomes) {
@@ -889,7 +860,7 @@ function buildProbeVectors(assignments) {
     return { exact: true, vectors };
   }
 
-  // Representative vectors strictly from each assignment's own declared set D_i.
+  // Representative vectors strictly from each slot's own declared set D_i.
   const vectors = [];
   const seen = new Set();
   const push = (vec) => {
@@ -899,23 +870,23 @@ function buildProbeVectors(assignments) {
       vectors.push(vec);
     }
   };
-  const defaults = assignments.map((a) => a.outcomes[0].name);
+  const defaults = slots.map((a) => a.outcomes[0].name);
   push(defaults);
-  for (let i = 0; i < assignments.length; i++) {
-    for (const o of assignments[i].outcomes) {
-      // Single-assignment deviating vector.
+  for (let i = 0; i < slots.length; i++) {
+    for (const o of slots[i].outcomes) {
+      // Single-slot deviating vector.
       const v1 = defaults.slice();
       v1[i] = o.name;
       push(v1);
       // Homogeneous where possible.
-      const v2 = assignments.map((a) => (a.outcomeSet.has(o.name) ? o.name : a.outcomes[0].name));
+      const v2 = slots.map((a) => (a.outcomeSet.has(o.name) ? o.name : a.outcomes[0].name));
       push(v2);
     }
   }
   return { exact: false, vectors };
 }
 
-function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, recordCall, prefix, probeHooks) {
+function makeShortCircuitProbe(boolVal, allowedOutcomes, slots, allowOf, recordCall, prefix, probeHooks) {
   const checkOutcome = (o) => {
     if (typeof o !== "string" || !allowedOutcomes.has(o)) {
       const msg = `outcome "${o}" is not declared on this step`;
@@ -934,7 +905,7 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
     }
   };
   const dummyEntries = Object.freeze(
-    (assignments || []).map((a) =>
+    (slots || []).map((a) =>
       Object.freeze({
         slot: a.slot,
         role: a.role.name,
@@ -971,9 +942,9 @@ function makeShortCircuitProbe(boolVal, allowedOutcomes, assignments, allowOf, r
   if (allowOf) {
     view.of = (slotOrRole) => {
       const name = slotOrRole instanceof Role ? slotOrRole.name : String(slotOrRole);
-      let matched = assignments.filter((a) => a.slot === name);
+      let matched = slots.filter((a) => a.slot === name);
       if (matched.length === 0) {
-        matched = assignments.filter((a) => a.role.name === name);
+        matched = slots.filter((a) => a.role.name === name);
       }
       if (matched.length === 0) {
         const msg = `unknown slot or role "${name}" in results.of(...)`;
@@ -1041,15 +1012,15 @@ function derivePredicateLabel(fn, recordedTerms) {
   return "";
 }
 
-function validateAgentStepTransitions(from, assignments, list, states) {
+function validateAgentStepTransitions(from, slots, list, steps) {
   const unionDeclared = new Set();
-  for (const a of assignments) {
+  for (const a of slots) {
     for (const o of a.outcomeSet) unionDeclared.add(o);
   }
-  const { vectors } = buildProbeVectors(assignments);
+  const { vectors } = buildProbeVectors(slots);
   const entrySets = vectors.map((vec) =>
-    assignments.map((a, i) => ({
-      assignIdx: i,
+    slots.map((a, i) => ({
+      slotIdx: i,
       slot: a.slot,
       role: a.role.name,
       model: "",
@@ -1058,21 +1029,21 @@ function validateAgentStepTransitions(from, assignments, list, states) {
       reroute: vec[i] === REROUTED ? "target" : "",
     }))
   );
-  const covered = assignments.map(() => new Set());
+  const covered = slots.map(() => new Set());
 
   for (const t of list) {
     const raw = t._raw;
-    const toState = states[t.to];
-    const toBase = toState && toState.parent ? t.to.slice(toState.parent.length + 1) : t.to;
-    const toRerouted = Boolean(toState && toState.kind === "exit" && toBase === REROUTED);
+    const toStep = steps[t.to];
+    const toBase = toStep && toStep.parent ? t.to.slice(toStep.parent.length + 1) : t.to;
+    const toRerouted = Boolean(toStep && toStep.kind === "exit" && toBase === REROUTED);
 
     if (!raw.conditionFn) {
       // A static outcome string on an agent step matches results.all(outcome),
-      // so every assignment's declared outcome set D_i must contain it.
-      for (const a of assignments) {
+      // so every slot's declared outcome set D_i must contain it.
+      for (const a of slots) {
         if (!a.outcomeSet.has(t.outcome)) {
           fail(
-            `${t.place ? t.place + ": " : ""}transition from "${from}" on "${t.outcome}" is not declared by assignment "${a.slot}"`
+            `${t.place ? t.place + ": " : ""}transition from "${from}" on "${t.outcome}" is not declared by slot "${a.slot}"`
           );
         }
       }
@@ -1082,7 +1053,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
       if (toRerouted && t.outcome !== REROUTED) {
         fail(`${t.place ? t.place + ": " : ""}transition from "${from}" to "${t.to}" must carry outcome "rerouted"`);
       }
-      for (let i = 0; i < assignments.length; i++) {
+      for (let i = 0; i < slots.length; i++) {
         covered[i].add(t.outcome);
       }
       continue;
@@ -1114,7 +1085,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     };
     for (const boolVal of [false, true]) {
       try {
-        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, assignments, true, recordCall, "", probeHooks));
+        raw.conditionFn(makeShortCircuitProbe(boolVal, unionDeclared, slots, true, recordCall, "", probeHooks));
       } catch (err) {
         if (probeValidationErr) {
           fail(`${t.place ? t.place + ": " : ""}${probeValidationErr}`);
@@ -1134,7 +1105,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     let everTrue = false;
     let trueWithoutRerouted = false;
     for (const entries of entrySets) {
-      const resView = makeResultsView(entries, unionDeclared, assignments, probeHooks);
+      const resView = makeResultsView(entries, unionDeclared, slots, probeHooks);
       let matched = false;
       try {
         matched = Boolean(raw.conditionFn(resView));
@@ -1153,7 +1124,7 @@ function validateAgentStepTransitions(from, assignments, list, states) {
           trueWithoutRerouted = true;
         }
         for (const e of entries) {
-          covered[e.assignIdx].add(e.outcome);
+          covered[e.slotIdx].add(e.outcome);
         }
       }
     }
@@ -1176,12 +1147,12 @@ function validateAgentStepTransitions(from, assignments, list, states) {
     }
   }
 
-  for (let i = 0; i < assignments.length; i++) {
-    const a = assignments[i];
+  for (let i = 0; i < slots.length; i++) {
+    const a = slots[i];
     for (const o of a.outcomes) {
       if (!covered[i].has(o.name)) {
         fail(
-          `${o.place ? o.place + ": " : ""}declared outcome "${o.name}" on "${a.slot}" at state "${from}" has no matching transition`
+          `${o.place ? o.place + ": " : ""}declared outcome "${o.name}" on "${a.slot}" at step "${from}" has no matching transition`
         );
       }
     }
@@ -1190,68 +1161,55 @@ function validateAgentStepTransitions(from, assignments, list, states) {
 
 function runInstruction(fnOrStr, b, task) {
   if (typeof fnOrStr === "string") {
-    b.say(fnOrStr);
+    b.addInstruction(fnOrStr);
   } else if (typeof fnOrStr === "function") {
     fnOrStr(b, task);
   }
 }
 
-function buildStepBriefs(stateInfo, task, probeMode) {
-  const errMsg = (e) => (e && e.message ? e.message : String(e));
-  if (stateInfo.kind === "owner") {
-    const b = new BriefBuilder("owner", "", "");
-    if (probeMode) {
-      try {
-        runInstruction(stateInfo.state._instruction, b, task);
-      } catch (e) {
-        b._dynamicSkipped = true;
-        b._dynamicError = errMsg(e);
-      }
-    } else {
-      runInstruction(stateInfo.state._instruction, b, task);
+// buildStepBriefs evaluates the briefs of a step. In probe mode an error of the workflow's own code is recorded on
+// the brief as skipped, while an error of SDK use is rethrown.
+function buildStepBriefs(info, task, probeMode) {
+  const run = (b, fn) => {
+    if (!probeMode) {
+      fn();
+      return false;
     }
-    return { briefs: [b.toJSON([])], dynamicSkipped: b._dynamicSkipped };
-  }
+    try {
+      fn();
+      return false;
+    } catch (e) {
+      if (e && e[USAGE_SYM]) throw e;
+      b._dynamicSkipped = true;
+      b._dynamicError = b._dynamicError || (e && e.message ? e.message : String(e));
+      return true;
+    }
+  };
 
-  if (stateInfo.kind !== "agent") {
+  if (info.kind === "gate") {
+    const b = new BriefBuilder("gate", "", "");
+    const skipped = run(b, () => runInstruction(info.step._instruction, b, task));
+    return { briefs: [b.toJSON([])], dynamicSkipped: skipped };
+  }
+  if (info.kind !== "agent") {
     return { briefs: [], dynamicSkipped: false };
   }
 
-  const assignments = stateInfo.state._assignments;
-  const usedSlots = new Set(assignments.map((a) => a.slot));
+  const slots = info.step._slots;
+  const usedSlots = new Set(slots.map((a) => a.slot));
   const builders = [];
   let anyDynamicSkipped = false;
 
-  for (const a of assignments) {
+  for (const a of slots) {
     const b = new BriefBuilder("assignment", a.slot, a.role.name);
     if (a.role._initFn) {
-      if (probeMode) {
-        try {
-          a.role._initFn(b, task);
-        } catch (e) {
-          b._dynamicSkipped = true;
-          b._dynamicError = b._dynamicError || errMsg(e);
-          anyDynamicSkipped = true;
-        }
-      } else {
-        a.role._initFn(b, task);
-      }
+      anyDynamicSkipped = run(b, () => a.role._initFn(b, task)) || anyDynamicSkipped;
     }
     for (const h of a.helpers) {
-      b.helper(h.role, h.instruction);
+      b._helpers.push(h);
     }
-    if (probeMode) {
-      try {
-        runInstruction(a.instruction, b, task);
-      } catch (e) {
-        b._dynamicSkipped = true;
-        b._dynamicError = b._dynamicError || errMsg(e);
-        anyDynamicSkipped = true;
-      }
-    } else {
-      runInstruction(a.instruction, b, task);
-    }
-    builders.push({ assignment: a, builder: b });
+    anyDynamicSkipped = run(b, () => runInstruction(a.instruction, b, task)) || anyDynamicSkipped;
+    builders.push({ slot: a, builder: b });
   }
 
   // Count helper role occurrences across the whole step for collision-free default slot naming.
@@ -1264,12 +1222,23 @@ function buildStepBriefs(stateInfo, task, probeMode) {
 
   const out = [];
   const stepSlots = new Set(usedSlots);
-  for (const { assignment, builder } of builders) {
+  for (const { slot, builder } of builders) {
     const helperJSONs = [];
+    // A role helping one launch twice or more gets a number per helper, as a role seated twice does.
+    const perLaunch = new Map();
+    for (const h of builder._helpers) {
+      perLaunch.set(h.role.name, (perLaunch.get(h.role.name) || 0) + 1);
+    }
+    const seen = new Map();
     for (const h of builder._helpers) {
       let hSlot = h.role.name;
       if (usedSlots.has(hSlot) || helperRoleCounts.get(h.role.name) > 1 || stepSlots.has(hSlot)) {
-        hSlot = `${assignment.slot}-${h.role.name}`;
+        hSlot = `${slot.slot}-${h.role.name}`;
+      }
+      if (perLaunch.get(h.role.name) > 1) {
+        const n = (seen.get(h.role.name) || 0) + 1;
+        seen.set(h.role.name, n);
+        hSlot = `${slot.slot}-${h.role.name}-${n}`;
       }
       const hSlotErr = host.checkRoleOrSlot("helper slot", hSlot);
       if (hSlotErr) fail(hSlotErr);
@@ -1280,29 +1249,9 @@ function buildStepBriefs(stateInfo, task, probeMode) {
 
       const hb = new BriefBuilder("helper", hSlot, h.role.name);
       if (h.role._initFn) {
-        if (probeMode) {
-          try {
-            h.role._initFn(hb, task);
-          } catch (e) {
-            hb._dynamicSkipped = true;
-            hb._dynamicError = hb._dynamicError || errMsg(e);
-            anyDynamicSkipped = true;
-          }
-        } else {
-          h.role._initFn(hb, task);
-        }
+        anyDynamicSkipped = run(hb, () => h.role._initFn(hb, task)) || anyDynamicSkipped;
       }
-      if (probeMode) {
-        try {
-          runInstruction(h.instruction, hb, task);
-        } catch (e) {
-          hb._dynamicSkipped = true;
-          hb._dynamicError = hb._dynamicError || errMsg(e);
-          anyDynamicSkipped = true;
-        }
-      } else {
-        runInstruction(h.instruction, hb, task);
-      }
+      anyDynamicSkipped = run(hb, () => runInstruction(h.instruction, hb, task)) || anyDynamicSkipped;
       helperJSONs.push(hb.toJSON([]));
     }
     out.push(builder.toJSON(helperJSONs));
@@ -1323,11 +1272,20 @@ function loadWorkflow(mod) {
   if (!hasWf || typeof mod.workflow !== "function") {
     fail("workflow module must export a workflow() function");
   }
-  const sm = mod.workflow();
-  if (!(sm instanceof StateMachine)) {
-    fail("exports.workflow() must return a StateMachine");
+  const wf = mod.workflow();
+  if (!(wf instanceof Workflow)) {
+    fail("exports.workflow() must return a Workflow");
   }
-  return { library: false, description: mod.description, sm };
+  return { library: false, description: mod.description, wf };
+}
+
+// probeStart evaluates the briefs of the step a new task enters, with the empty task it enters with, so that an error
+// of SDK use in them fails the load.
+function probeStart(built) {
+  const info = built.stepValues.get(built.graph.startStep);
+  if (info) {
+    buildStepBriefs(info, makeTask({}), true);
+  }
 }
 
 async function __dispatch(mod, op, argJSON) {
@@ -1338,8 +1296,7 @@ async function __dispatch(mod, op, argJSON) {
     if (loaded.library) {
       return JSON.stringify({ library: true });
     }
-    // Validate that the machine builds cleanly.
-    flattenAndValidate(loaded.sm);
+    probeStart(flattenAndValidate(loaded.wf));
     return JSON.stringify({ library: false, description: loaded.description });
   }
 
@@ -1347,23 +1304,24 @@ async function __dispatch(mod, op, argJSON) {
   if (loaded.library) {
     fail("module exports neither description nor workflow");
   }
-  const { description, sm } = loaded;
-  const built = flattenAndValidate(sm);
+  const { description, wf } = loaded;
+  const built = flattenAndValidate(wf);
 
   if (op === "build") {
+    probeStart(built);
     return JSON.stringify({ description, graph: built.graph });
   }
 
   if (op === "worktree") {
-    if (sm._worktree === null) {
+    if (wf._worktree === null) {
       return JSON.stringify({ worktree: "" });
     }
-    const { task } = makeTaskProxy(arg.task || {}, false);
+    const task = makeTask(arg.task || {});
     let wt;
-    if (typeof sm._worktree === "function") {
-      wt = sm._worktree(task);
+    if (typeof wf._worktree === "function") {
+      wt = wf._worktree(task);
     } else {
-      wt = sm._worktree.replace(/\{id\}/g, task.id);
+      wt = wf._worktree.replace(/\{id\}/g, task.id);
     }
     if (typeof wt !== "string") {
       fail("setWorktree must return a string");
@@ -1372,17 +1330,16 @@ async function __dispatch(mod, op, argJSON) {
   }
 
   if (op === "enter" || op === "probeEnter") {
-    const info = built.stateValues.get(arg.step);
+    const info = built.stepValues.get(arg.step);
     if (!info) {
       fail(`unknown step "${arg.step}"`);
     }
-    const { task } = makeTaskProxy(arg.task || {}, false);
-    const res = buildStepBriefs(info, task, op === "probeEnter");
+    const res = buildStepBriefs(info, makeTask(arg.task || {}), op === "probeEnter");
     return JSON.stringify(res);
   }
 
   if (op === "evaluate") {
-    const { task } = makeTaskProxy(arg.task || {}, false);
+    const task = makeTask(arg.task || {});
     const outcomes = arg.outcomes || [];
     const taken = arg.taken || {};
     const edges = [];
@@ -1396,15 +1353,15 @@ async function __dispatch(mod, op, argJSON) {
     }
 
     for (let depth = 0; depth < 64; depth++) {
-      const info = built.stateValues.get(cur);
+      const info = built.stepValues.get(cur);
       if (!info) {
-        fail(`unknown state "${cur}"`);
+        fail(`unknown step "${cur}"`);
       }
       const list = built.transitions[cur] || [];
       let chosen = null;
 
       if (curExit !== null) {
-        // Evaluating parent machine's transitions for a nested exit.
+        // Evaluating the parent workflow's transitions for a nested exit.
         for (const t of list) {
           if (t.outcome !== curExit) continue;
           if (t.limitMax > 0 && (taken[`${cur}\x00${t.idx}`] || 0) >= t.limitMax) continue;
@@ -1421,10 +1378,10 @@ async function __dispatch(mod, op, argJSON) {
         }
       } else if (info.kind === "agent") {
         const unionDeclared = new Set();
-        for (const a of info.state._assignments) {
+        for (const a of info.step._slots) {
           for (const o of a.outcomeSet) unionDeclared.add(o);
         }
-        const resView = makeResultsView(outcomes, unionDeclared, info.state._assignments);
+        const resView = makeResultsView(outcomes, unionDeclared, info.step._slots);
         for (const t of list) {
           if (t.limitMax > 0 && (taken[`${cur}\x00${t.idx}`] || 0) >= t.limitMax) continue;
           let condOk = false;
@@ -1446,7 +1403,7 @@ async function __dispatch(mod, op, argJSON) {
           break;
         }
       } else {
-        // owner or code step
+        // gate
         const ev = outcomes.length > 0 ? outcomes[0].outcome : "";
         for (const t of list) {
           if (t.outcome !== ev) continue;
@@ -1466,7 +1423,7 @@ async function __dispatch(mod, op, argJSON) {
 
       if (!chosen) {
         if (curExit !== null) {
-          fail(`no transition from machine "${cur}" matched exit "${curExit}"`);
+          fail(`no transition from workflow "${cur}" matched exit "${curExit}"`);
         }
         fail(`no transition from "${cur}" matched the reported outcomes`);
       }
@@ -1481,20 +1438,20 @@ async function __dispatch(mod, op, argJSON) {
       }
 
       edges.push({ from: cur, transitionIdx: chosen.idx, to: chosen.to });
-      const targetSpec = built.graph.states[chosen.to];
+      const targetSpec = built.graph.steps[chosen.to];
       if (!targetSpec) {
-        fail(`unknown target state "${chosen.to}"`);
+        fail(`unknown target step "${chosen.to}"`);
       }
       if (targetSpec.kind === "exit" && targetSpec.parent) {
-        // Propagate exit to parent machine.
+        // Propagate the exit to the parent workflow.
         cur = targetSpec.parent;
         curExit = chosen.to.slice(targetSpec.parent.length + 1);
         continue;
       }
-      if (targetSpec.kind === "machine") {
-        let next = targetSpec.initial;
-        while (built.graph.states[next] && built.graph.states[next].kind === "machine") {
-          next = built.graph.states[next].initial;
+      if (targetSpec.kind === "workflow") {
+        let next = targetSpec.startStep;
+        while (built.graph.steps[next] && built.graph.steps[next].kind === "workflow") {
+          next = built.graph.steps[next].startStep;
         }
         return JSON.stringify({
           next,
@@ -1514,68 +1471,30 @@ async function __dispatch(mod, op, argJSON) {
     fail("transition evaluation exceeded maximum nesting depth");
   }
 
-  if (op === "runCode") {
-    const info = built.stateValues.get(arg.step);
-    if (!info || info.kind !== "code") {
-      fail(`state "${arg.step}" is not a code step`);
-    }
-    const { task, dataStore } = makeTaskProxy(arg.task || {}, true);
-    const sh = async (program, args, opts) => {
-      if (typeof program !== "string" || program.trim() === "") {
-        fail("sh: program must be a non-empty string");
-      }
-      const argList = Array.isArray(args) ? args.map((x) => String(x)) : [];
-      const optObj = opts && typeof opts === "object" ? opts : {};
-      const resJSON = await host.sh(JSON.stringify({
-        program,
-        args: argList,
-        cwd: optObj.cwd ? String(optObj.cwd) : "",
-      }));
-      const res = JSON.parse(resJSON);
-      if (optObj.check && res.exitCode !== 0) {
-        fail(`${program} exited with code ${res.exitCode}${res.stderr ? ": " + res.stderr : ""}`);
-      }
-      return res;
-    };
-    sh.must = async (program, args, opts) => {
-      const res = await sh(program, args, opts);
-      if (res.exitCode !== 0) {
-        fail(`${program} exited with code ${res.exitCode}${res.stderr ? ": " + res.stderr : ""}`);
-      }
-      return res;
-    };
-
-    const ret = await info.state._fn(task, sh);
-    let outcome = "";
-    let rerouteWf = "";
-    if (isReroute(ret)) {
-      outcome = ret.outcome;
-      rerouteWf = ret.workflow;
-    } else if (typeof ret === "string") {
-      outcome = ret;
-    } else {
-      fail(`code step "${arg.step}" must return an outcome string or reroute(workflow)`);
-    }
-    if (!info.state._outcomeSet.has(outcome)) {
-      fail(`code step "${arg.step}" returned undeclared outcome "${outcome}"`);
-    }
-    return JSON.stringify({
-      outcome,
-      reroute: rerouteWf,
-      data: dataStore,
-    });
-  }
-
   fail(`unknown internal operation "${op}"`);
 }
 
 module.exports = {
-  StateMachine,
-  State,
+  Workflow,
+  Step,
+  Gate,
   Role,
   limit,
-  reroute,
+  file,
   REROUTED,
-  git,
   __dispatch,
 };
+
+for (const [name, instead] of [
+  ["StateMachine", "use Workflow"],
+  ["State", "use Step, Gate or a nested Workflow"],
+  ["reroute", "a code step no longer exists; an agent or a gate reports REROUTED"],
+  ["git", "give a step its programs with brief.addCommand"],
+]) {
+  Object.defineProperty(module.exports, name, {
+    enumerable: false,
+    get() {
+      removed(name, instead);
+    },
+  });
+}

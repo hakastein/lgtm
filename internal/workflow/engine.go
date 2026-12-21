@@ -73,23 +73,9 @@ func (d *driverFS) ReadFile(name string) ([]byte, error) {
 
 type hostHooks struct {
 	entryDisplay string
-	lastBrief    func(role string, inGroup bool) string
-	sh           func(ctx context.Context, req shRequest) (shResponse, error)
 }
 
-type shRequest struct {
-	Program string   `json:"program"`
-	Args    []string `json:"args"`
-	Cwd     string   `json:"cwd"`
-}
-
-type shResponse struct {
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	ExitCode int    `json:"exitCode"`
-}
-
-func makeHostModule(h hostHooks) *cliche.Object {
+func makeHostModule() *cliche.Object {
 	checkRoleOrSlot := cliche.Func(func(_ context.Context, args ...any) (any, error) {
 		if len(args) < 2 {
 			return "missing name", nil
@@ -139,39 +125,9 @@ func makeHostModule(h hostHooks) *cliche.Object {
 		}
 		return file, nil
 	})
-	lastBrief := cliche.Func(func(_ context.Context, args ...any) (any, error) {
-		if h.lastBrief == nil || len(args) < 2 {
-			return "", nil
-		}
-		role, _ := args[0].(string)
-		inGroup, _ := args[1].(bool)
-		return h.lastBrief(role, inGroup), nil
-	})
-	shFn := cliche.Async(func(ctx context.Context, args ...any) (any, error) {
-		if h.sh == nil {
-			return nil, errors.New("sh is only available inside a code step")
-		}
-		if len(args) < 1 {
-			return nil, errors.New("sh: missing request")
-		}
-		raw, _ := args[0].(string)
-		var req shRequest
-		if err := json.Unmarshal([]byte(raw), &req); err != nil {
-			return nil, err
-		}
-		resp, err := h.sh(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		b, err := json.Marshal(resp)
-		if err != nil {
-			return nil, err
-		}
-		return string(b), nil
-	})
 	return cliche.NewObject(
-		[]string{"checkRoleOrSlot", "checkSegment", "checkStep", "place", "lastBrief", "sh"},
-		[]any{checkRoleOrSlot, checkSegment, checkStep, place, lastBrief, shFn},
+		[]string{"checkRoleOrSlot", "checkSegment", "checkStep", "place"},
+		[]any{checkRoleOrSlot, checkSegment, checkStep, place},
 	)
 }
 
@@ -210,7 +166,7 @@ func callDriver(ctx context.Context, fsys fs.FS, entry, entryDisplay, op string,
 	env := cliche.Env{
 		Modules: map[string]any{
 			"lgtm":       cliche.JSFS(sdkFS(), "index.js"),
-			"_lgtm_host": makeHostModule(hooks),
+			"_lgtm_host": makeHostModule(),
 		},
 		Node: 0,
 	}
@@ -287,23 +243,29 @@ func computeDigest(modules map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// Find locates and inspects a single workflow by name, checking <repo>/lgtm/workflows/<name>.js before
-// <configDir>/lgtm/workflows/<name>.js without loading unrelated files in those directories.
-func Find(configDir, repoDir, name string) (Discovered, error) {
+type workflowDir struct {
+	dir    string
+	source string
+}
+
+// workflowDirs lists where workflows are found, the one that wins a name clash first: <repo>/.lgtm/workflows, then
+// <personalDir>/workflows.
+func workflowDirs(personalDir, repoDir string) []workflowDir {
+	return []workflowDir{
+		{dir: rundir.Workflows(rundir.Root(repoDir)), source: "repo"},
+		{dir: filepath.Join(personalDir, "workflows"), source: "personal"},
+	}
+}
+
+// Find locates and inspects a single workflow by name in the directories of workflowDirs, without loading unrelated
+// files in them.
+func Find(personalDir, repoDir, name string) (Discovered, error) {
 	if err := rundir.Segment(name); err != nil {
 		return Discovered{}, fmt.Errorf("invalid workflow name %q: %w", name, err)
 	}
-	type dirSpec struct {
-		dir    string
-		source string
-	}
-	dirs := []dirSpec{
-		{dir: filepath.Join(repoDir, "lgtm", "workflows"), source: "repo"},
-		{dir: filepath.Join(configDir, "lgtm", "workflows"), source: "personal"},
-	}
 	file := name + ".js"
 	ctx := context.Background()
-	for _, ds := range dirs {
+	for _, ds := range workflowDirs(personalDir, repoDir) {
 		root, err := os.OpenRoot(ds.dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -347,22 +309,14 @@ func Find(configDir, repoDir, name string) (Discovered, error) {
 	return Discovered{}, fmt.Errorf("workflow %q not found", name)
 }
 
-// Discover scans <repo>/lgtm/workflows/*.js then <configDir>/lgtm/workflows/*.js, skipping shared library modules
-// that export neither description nor workflow. Repository workflows win on a name clash.
-func Discover(configDir, repoDir string) ([]Discovered, error) {
-	type dirSpec struct {
-		dir    string
-		source string
-	}
-	dirs := []dirSpec{
-		{dir: filepath.Join(repoDir, "lgtm", "workflows"), source: "repo"},
-		{dir: filepath.Join(configDir, "lgtm", "workflows"), source: "personal"},
-	}
+// Discover scans the *.js files of the directories of workflowDirs, skipping shared library modules that export
+// neither description nor workflow. Repository workflows win on a name clash.
+func Discover(personalDir, repoDir string) ([]Discovered, error) {
 	seen := map[string]bool{}
 	var out []Discovered
 	ctx := context.Background()
 
-	for _, ds := range dirs {
+	for _, ds := range workflowDirs(personalDir, repoDir) {
 		root, err := os.OpenRoot(ds.dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -457,16 +411,11 @@ type jsTaskContext struct {
 	Worktree   string              `json:"worktree"`
 	TaskFile   string              `json:"taskFile"`
 	History    []HistoryEntry      `json:"history"`
-	Data       map[string]string   `json:"data"`
 	Answers    map[string][]string `json:"answers"`
 	AllAnswers []string            `json:"allAnswers,omitempty"`
 }
 
 func toJSTask(tc TaskContext) jsTaskContext {
-	data := tc.Data
-	if data == nil {
-		data = map[string]string{}
-	}
 	ans := tc.Answers
 	if ans == nil {
 		ans = map[string][]string{}
@@ -486,7 +435,6 @@ func toJSTask(tc TaskContext) jsTaskContext {
 		Worktree:   tc.Worktree,
 		TaskFile:   tc.TaskFile,
 		History:    hist,
-		Data:       data,
 		Answers:    ans,
 		AllAnswers: tc.AllAnswers,
 	}
@@ -501,7 +449,7 @@ func (s *Snapshot) Worktree(ctx context.Context, repoDir string, tc TaskContext)
 	fsys, entry := s.moduleFS()
 	raw, _, err := callDriver(ctx, fsys, entry, s.EntryFile, "worktree", map[string]any{
 		"task": toJSTask(tc),
-	}, hostHooks{entryDisplay: s.EntryFile, lastBrief: tc.LastBrief})
+	}, hostHooks{entryDisplay: s.EntryFile})
 	if err != nil {
 		return "", err
 	}
@@ -527,7 +475,7 @@ func (s *Snapshot) Enter(ctx context.Context, step string, tc TaskContext) ([]Br
 	raw, _, err := callDriver(ctx, fsys, entry, s.EntryFile, "enter", map[string]any{
 		"step": step,
 		"task": toJSTask(tc),
-	}, hostHooks{entryDisplay: s.EntryFile, lastBrief: tc.LastBrief})
+	}, hostHooks{entryDisplay: s.EntryFile})
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +496,7 @@ func (s *Snapshot) ProbeEnter(ctx context.Context, step string, tc TaskContext) 
 	raw, _, err := callDriver(ctx, fsys, entry, s.EntryFile, "probeEnter", map[string]any{
 		"step": step,
 		"task": toJSTask(tc),
-	}, hostHooks{entryDisplay: s.EntryFile, lastBrief: tc.LastBrief})
+	}, hostHooks{entryDisplay: s.EntryFile})
 	if err != nil {
 		return nil, false, err
 	}
@@ -578,7 +526,7 @@ func (s *Snapshot) Evaluate(ctx context.Context, step string, tc TaskContext, ou
 		"task":     toJSTask(tc),
 		"outcomes": outcomes,
 		"taken":    takenWire,
-	}, hostHooks{entryDisplay: s.EntryFile, lastBrief: tc.LastBrief})
+	}, hostHooks{entryDisplay: s.EntryFile})
 	if err != nil {
 		return nil, err
 	}
@@ -589,106 +537,47 @@ func (s *Snapshot) Evaluate(ctx context.Context, step string, tc TaskContext, ou
 	return &res, nil
 }
 
-// RunCode executes a State.code step with sh restricted to allowedPrograms. Even on error, the returned *CodeResult
-// retains all commands already executed.
-func (s *Snapshot) RunCode(ctx context.Context, step string, tc TaskContext, allowedPrograms []string) (*CodeResult, error) {
-	return s.runCode(ctx, step, tc, allowedPrograms, false)
+// RunCommands runs the distinct commands of cmds once each, in the order they first appear, in cwd and without a
+// shell. Every program is checked before any runs: one outside allowed or not found on PATH refuses the whole list.
+// A non-zero exit code is part of a command's log, not an error.
+func RunCommands(ctx context.Context, cmds []Command, cwd string, allowed []string) ([]CommandLog, error) {
+	distinct := DistinctCommands(cmds)
+	for _, c := range distinct {
+		if err := CheckProgram(c.Program, allowed); err != nil {
+			return nil, err
+		}
+	}
+	logs := make([]CommandLog, 0, len(distinct))
+	for _, c := range distinct {
+		log, err := execProgram(ctx, c.Program, c.Args, cwd)
+		if err != nil {
+			return nil, fmt.Errorf("program %q: %w", c.Program, err)
+		}
+		logs = append(logs, log)
+	}
+	return logs, nil
 }
 
-func (s *Snapshot) runCode(ctx context.Context, step string, tc TaskContext, allowedPrograms []string, dryRun bool) (*CodeResult, error) {
-	fsys, entry := s.moduleFS()
-	var mu sync.Mutex
-	var logs []CommandLog
-	var deniedErr error
-
-	defaultCwd := tc.Repo
-	if tc.Worktree != "" {
-		if info, err := os.Stat(tc.Worktree); err == nil && info.IsDir() {
-			defaultCwd = tc.Worktree
-		} else if dryRun {
-			defaultCwd = tc.Worktree
+// DistinctCommands returns cmds without repeats of the same program and arguments, in first-appearance order.
+func DistinctCommands(cmds []Command) []Command {
+	var out []Command
+	for _, c := range cmds {
+		if !slices.ContainsFunc(out, func(o Command) bool { return o.Program == c.Program && slices.Equal(o.Args, c.Args) }) {
+			out = append(out, c)
 		}
 	}
-
-	shHandler := func(runCtx context.Context, req shRequest) (shResponse, error) {
-		cwd := req.Cwd
-		if cwd == "" {
-			cwd = defaultCwd
-		}
-		if dryRun {
-			mu.Lock()
-			logs = append(logs, CommandLog{Program: req.Program, Args: req.Args, Cwd: cwd, ExitCode: 0})
-			mu.Unlock()
-			return shResponse{Stdout: "", Stderr: "", ExitCode: 0}, nil
-		}
-		if !slices.Contains(allowedPrograms, req.Program) {
-			err := fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", req.Program)
-			mu.Lock()
-			if deniedErr == nil {
-				deniedErr = err
-			}
-			mu.Unlock()
-			return shResponse{}, err
-		}
-		logEntry, execErr := execProgram(runCtx, req.Program, req.Args, cwd)
-		mu.Lock()
-		logs = append(logs, logEntry)
-		mu.Unlock()
-		if execErr != nil {
-			return shResponse{}, execErr
-		}
-		return shResponse{Stdout: logEntry.Stdout, Stderr: logEntry.Stderr, ExitCode: logEntry.ExitCode}, nil
-	}
-
-	raw, _, err := callDriver(ctx, fsys, entry, s.EntryFile, "runCode", map[string]any{
-		"step": step,
-		"task": toJSTask(tc),
-	}, hostHooks{entryDisplay: s.EntryFile, lastBrief: tc.LastBrief, sh: shHandler})
-
-	mu.Lock()
-	captured := slices.Clone(logs)
-	denied := deniedErr
-	mu.Unlock()
-
-	if denied != nil {
-		return &CodeResult{Commands: captured}, denied
-	}
-	if err != nil {
-		return &CodeResult{Commands: captured}, err
-	}
-	var out struct {
-		Outcome string            `json:"outcome"`
-		Reroute string            `json:"reroute"`
-		Data    map[string]string `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return &CodeResult{Commands: captured}, err
-	}
-	return &CodeResult{
-		Outcome:  out.Outcome,
-		Reroute:  out.Reroute,
-		Data:     out.Data,
-		Commands: captured,
-	}, nil
+	return out
 }
 
-// RunCheck executes one workflow CheckSpec through the same allowed-programs gate and argv execution as sh.
-func RunCheck(ctx context.Context, check CheckSpec, cwd string, allowedPrograms []string) (CommandLog, error) {
-	if !slices.Contains(allowedPrograms, check.Program) {
-		return CommandLog{}, fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", check.Program)
+// CheckProgram refuses a program that allowed-programs does not list or that is not found on PATH.
+func CheckProgram(program string, allowed []string) error {
+	if !slices.Contains(allowed, program) {
+		return fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", program)
 	}
-	logEntry, execErr := execProgram(ctx, check.Program, check.Args, cwd)
-	if execErr != nil {
-		return logEntry, execErr
+	if _, err := exec.LookPath(program); err != nil {
+		return fmt.Errorf("program %q is not found on PATH", program)
 	}
-	if logEntry.ExitCode != 0 {
-		msg := logEntry.Stderr
-		if msg == "" {
-			msg = logEntry.Stdout
-		}
-		return logEntry, fmt.Errorf("check %s (%s) exited with code %d: %s", check.Name, check.Program, logEntry.ExitCode, msg)
-	}
-	return logEntry, nil
+	return nil
 }
 
 func execProgram(ctx context.Context, program string, args []string, cwd string) (CommandLog, error) {

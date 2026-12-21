@@ -15,9 +15,15 @@ import (
 const (
 	dirName      = ".lgtm"
 	briefsDir    = "briefs"
+	commandsDir  = "commands"
 	helpersDir   = "helpers"
 	taskFileName = "task.md"
+	workflowsDir = "workflows"
 )
+
+// gitignore ignores everything in the run directory but the workflows and itself. The anchored /* matches only
+// the entries of the run directory, so the files inside workflows/ stay tracked.
+const gitignore = "/*\n!/.gitignore\n!/workflows/\n"
 
 // Launch is what a brief path in a session's prompt names.
 type Launch struct {
@@ -41,6 +47,31 @@ func Root(main string) string {
 	return filepath.Join(main, dirName)
 }
 
+// Workflows returns the folder of the repository's workflows in the run directory root.
+func Workflows(root string) string {
+	return filepath.Join(root, workflowsDir)
+}
+
+// Init creates the run directory root and writes its .gitignore when the file does not exist yet; an existing file
+// is left as it is.
+func Init(root string) error {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(root, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(gitignore); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 // Segment refuses a name that is not one path segment, begins with '-', or contains a character a brief path ends at.
 func Segment(name string) error {
 	if name == "" {
@@ -58,12 +89,12 @@ func Segment(name string) error {
 	return nil
 }
 
-// Step refuses a step name Segment refuses or a reserved task-directory entry (briefs, task.md).
+// Step refuses a step name Segment refuses or a reserved task-directory entry (briefs, commands, task.md).
 func Step(name string) error {
 	if err := Segment(name); err != nil {
 		return err
 	}
-	if name == briefsDir || name == taskFileName {
+	if name == briefsDir || name == commandsDir || name == taskFileName {
 		return fmt.Errorf("%s is a reserved step name", name)
 	}
 	return nil
@@ -96,6 +127,28 @@ func HelperBrief(root, id, step, parentSlot, parentModel string, round, attempt 
 		return "", err
 	}
 	return filepath.Join(root, "tasks", id, briefsDir, step, helpersDir, parentDir, stem+".md"), nil
+}
+
+// Command returns the path of the output of the n-th command a step runs when the task enters it for round.
+func Command(root, id, step string, round, n int) (string, error) {
+	if err := Segment(id); err != nil {
+		return "", err
+	}
+	if err := Step(step); err != nil {
+		return "", err
+	}
+	if round < 1 || n < 1 {
+		return "", fmt.Errorf("command %d of round %d: round and index start at 1", n, round)
+	}
+	return filepath.Join(root, "tasks", id, commandsDir, step, fmt.Sprintf("%d-%d.yaml", round, n)), nil
+}
+
+// WriteCommand writes the output of a command at path, creating its folders and replacing an earlier file.
+func WriteCommand(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 // Answer returns the path of a launch's answer under root.

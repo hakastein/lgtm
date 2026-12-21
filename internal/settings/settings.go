@@ -34,7 +34,8 @@ type Settings struct {
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
 	// Models maps a selector (default, <role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to models.
 	Models map[string][]string `json:"models,omitempty" yaml:"models,omitempty"`
-	// Harnesses maps a selector (<role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to a harness driver.
+	// Harnesses maps a selector (default, <role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to the
+	// harness driver a role runs in; a launch no selector matches runs in the orchestrator's harness.
 	Harnesses map[string]string `json:"harnesses,omitempty" yaml:"harnesses,omitempty"`
 	// Soul is the file of how the orchestrator speaks with the owner; empty means none.
 	Soul string `json:"soul,omitempty" yaml:"soul,omitempty"`
@@ -112,10 +113,19 @@ func (v StoredValues) CheckChange(task string, doc []byte, load func(...Layer) e
 	return nil
 }
 
+// PersonalDir returns the directory of the personal files of LGTM: ~/.lgtm (%USERPROFILE%\.lgtm on Windows).
+func PersonalDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".lgtm"), nil
+}
+
 // Paths returns the settings files of a repository in merge order.
-func Paths(configDir, repo string) []string {
+func Paths(personalDir, repo string) []string {
 	return []string{
-		filepath.Join(configDir, "lgtm", FileName),
+		filepath.Join(personalDir, FileName),
 		filepath.Join(repo, FileName),
 		filepath.Join(repo, LocalFileName),
 	}
@@ -126,18 +136,18 @@ type taggedLayer struct {
 	allowPrograms bool
 }
 
-// Load reads the settings of repo with the personal settings under configDir: the existing
+// Load reads the settings of repo with the personal settings in personalDir: the existing
 // files of Paths, and layers in that order. Each layer is decoded strictly against Settings by itself with
 // case-sensitive keys before anything is merged; if any layer fails, Load returns every layer's problems grouped by
 // source and merges nothing. allowed-programs is accepted only in personal and local files.
-func Load(configDir, repo string, layers ...Layer) (*Settings, error) {
-	return LoadWithLocalTrust(configDir, repo, true, layers...)
+func Load(personalDir, repo string, layers ...Layer) (*Settings, error) {
+	return LoadWithLocalTrust(personalDir, repo, true, layers...)
 }
 
 // LoadWithLocalTrust behaves like Load, except when trustLocal is false the local file (lgtm.local.yaml)
 // is not trusted to set allowed-programs (e.g. when tracked by git).
-func LoadWithLocalTrust(configDir, repo string, trustLocal bool, layers ...Layer) (*Settings, error) {
-	paths := Paths(configDir, repo)
+func LoadWithLocalTrust(personalDir, repo string, trustLocal bool, layers ...Layer) (*Settings, error) {
+	paths := Paths(personalDir, repo)
 	var all []taggedLayer
 	for i, path := range paths {
 		doc, err := os.ReadFile(path)
@@ -348,9 +358,10 @@ func (s *Settings) ResolveModels(workflow, step, slot, role string) []string {
 	return nil
 }
 
-// ResolveHarness returns the harness driver name for (workflow, step, slot, role) by specificity, without default.
+// ResolveHarness returns the harness driver for (workflow, step, slot, role) by the specificity of ResolveModels; empty
+// when no selector matches.
 func (s *Settings) ResolveHarness(workflow, step, slot, role string) string {
-	for _, key := range selectorCandidates(workflow, step, slot, role, false) {
+	for _, key := range selectorCandidates(workflow, step, slot, role, true) {
 		if h, ok := s.Harnesses[key]; ok {
 			return h
 		}
@@ -386,7 +397,7 @@ func (s *Settings) validate() error {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
 	for sel, list := range s.Models {
-		if err := checkSelector(sel, true); err != nil {
+		if err := checkSelector(sel); err != nil {
 			add("models.%s: %v", sel, err)
 		}
 		if len(list) == 0 {
@@ -414,7 +425,7 @@ func (s *Settings) validate() error {
 	}
 
 	for sel, harness := range s.Harnesses {
-		if err := checkSelector(sel, false); err != nil {
+		if err := checkSelector(sel); err != nil {
 			add("harnesses.%s: %v", sel, err)
 		}
 		if strings.TrimSpace(harness) == "" {
@@ -435,12 +446,9 @@ func (s *Settings) validate() error {
 	return problemBlock("settings", problems...)
 }
 
-func checkSelector(sel string, allowDefault bool) error {
+func checkSelector(sel string) error {
 	if sel == "default" {
-		if allowDefault {
-			return nil
-		}
-		return errors.New("default is not allowed")
+		return nil
 	}
 	parts := strings.Split(sel, "/")
 	if len(parts) < 1 || len(parts) > 3 {

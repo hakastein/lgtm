@@ -116,11 +116,11 @@ func Ingest(db *store.Cache, wait bool) error {
 		if err != nil {
 			return nil, err
 		}
-		configDir, err := os.UserConfigDir()
+		personalDir, err := settings.PersonalDir()
 		if err != nil {
 			return nil, err
 		}
-		s, err := settings.Load(configDir, repo, values.Layers("")...)
+		s, err := settings.Load(personalDir, repo, values.Layers("")...)
 		if err != nil {
 			return nil, err
 		}

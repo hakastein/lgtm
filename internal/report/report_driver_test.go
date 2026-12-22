@@ -120,6 +120,10 @@ func TestReportGivesEachDriverTheTotalsOfItsOwnSessions(t *testing.T) {
 
 	want := map[string]report.Totals{}
 	for _, s := range r.Sessions {
+		if s.Driver == "codex" {
+			assert.Equal(t, "reviewer", s.Role, "%s: a codex session belongs to the role whose brief it follows", s.ID)
+			assert.Equal(t, "T-1", s.Task, s.ID)
+		}
 		sum := want[s.Driver]
 		sum.Requests += s.Requests
 		sum.Cost += s.Cost

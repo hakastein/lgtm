@@ -82,6 +82,24 @@ func TestHarnessOfAnAgentRoleComesFromHarnessesAndItsLimitHoldsOnlyThatRole(t *t
 	assert.Equal(t, "codex", launches["reviewer"].Harness, "task create prints the harness too")
 }
 
+func TestLimitOfTheOrchestratorHarnessHoldsOnlyTheRolesThatRunInIt(t *testing.T) {
+	w := workspace(t, "", "harnesses:\n  reviewer: claude\n  writer: claude\nlimits:\n  codex: {seven_day: 80}\n")
+	createAs(t, w, "codex")
+	saveCodexUsage(t, w, 85)
+
+	out, err := w.runAs("codex", w.repo, "task", "show", "T-1")
+	require.NoError(t, err, out)
+	by := launchesBySlot(t, out)
+
+	assert.Equal(t, "claude", by["reviewer"].Harness)
+	assert.Empty(t, by["reviewer"].Held, "the limit of the orchestrator's harness does not hold a role that runs in another one")
+	assert.Equal(t, "codex", by["architect"].Harness)
+	assert.Contains(t, by["architect"].Held, "codex", "a role that runs in the orchestrator's harness is held by its limit")
+	require.Len(t, by["architect"].Helpers, 1)
+	assert.Equal(t, "claude", by["architect"].Helpers[0].Harness)
+	assert.Empty(t, by["architect"].Helpers[0].Held, "nor does it hold a helper that runs in another one")
+}
+
 func TestHarnessOfAHelperRoleComesFromHarnesses(t *testing.T) {
 	w := workspace(t, "", "harnesses:\n  writer: codex\nlimits:\n  codex: {seven_day: 80}\n")
 	createAs(t, w, "claude")

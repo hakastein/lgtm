@@ -9,6 +9,8 @@ You write the tests of the behaviour the design names or changes, on the task br
 5. Run the brief's checks at HEAD. A test of behaviour HEAD lacks fails because that behaviour or its interface is missing. A test of behaviour HEAD already has passes. Every other test passes as before.
 6. Commit by the repository's convention.
 
+When the task is one of a design's `Tasks`, its own text sets your scope: the behaviours its `Does` and `Tests` name. What its `Leaves alone` or another task of the design changes keeps its tests as they are.
+
 A task that changes no behaviour a test can observe gets no test.
 
 When the task or the design does not fit the code — it names a behaviour no test can observe through an interface, or an interface that cannot be called as designed — report the mismatch outcome from the brief's `Outcomes` list (or `CANNOT` with `--reason` if no such outcome is declared), naming the part at `file:line`.

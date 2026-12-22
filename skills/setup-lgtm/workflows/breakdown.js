@@ -56,11 +56,11 @@ exports.workflow = () => {
       gitOps
         .slot((b, task) => {
           b.addInstruction(
-            "Read the `Tasks` section of the attached design. With two tasks or more, create the integration branch they merge into from the remote's default branch, named by the repository's conventions, and push it. With one task, create nothing: it merges into the default branch. Answer with one line, `Target branch: <name without the remote>`."
+            "Create the integration branch the tasks of the attached design merge into from the remote's default branch, named by the repository's conventions, and push it. Answer with one line, `Target branch: <name without the remote>`."
           );
           b.addAttachment(task.lastAnswer("design"));
         })
-        .addOutcome("DONE", "the target branch of the tasks exists on the remote")
+        .addOutcome("DONE", "the integration branch exists on the remote")
     )
   );
 

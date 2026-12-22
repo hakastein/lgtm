@@ -30,6 +30,7 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("review"));
+          b.addAttachment(task.lastAnswer("review-triage"));
         })
         .addOutcome("PASS", "LLaMer found nothing above minor")
         .addOutcome("NEEDS_FIX", "LLaMer reported major or critical findings")

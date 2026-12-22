@@ -17,7 +17,7 @@ exports.workflow = () => {
         .slot((b) => {
           b.addInstruction(file("prepare.md"));
           b.addInstruction(
-            "The task branch is the existing integration branch the task's text names: create none, and report CANNOT when the remote has none. The target branch is the remote's default branch."
+            "The task branch is the existing integration branch the task's text names: create none, and report CANNOT when the remote has none. Bring the local branch to the head of the remote one before you answer: the tasks merged there. The target branch is the remote's default branch."
           );
           b.addInstruction(integrationBranchRule);
         })
@@ -45,14 +45,12 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.addInstruction(file("qa-triage.md"));
           b.addInstruction(
-            "Judge the findings of `architect-check` the same way. Write every defect as a task in the form of the `Tasks` section of `design.md`, bite-sized by `breakdown.md`."
+            "Judge the findings of `architect-check` the same way."
           );
-          b.addInstruction(file("breakdown.md"));
-          b.addInstruction(file("design.md"));
           b.addAttachment(task.answers("verify"));
         })
         .addOutcome("PASS", "every finding is dropped")
-        .addOutcome("NEEDS_FIX", "defects to fix, each written as a task")
+        .addOutcome("NEEDS_FIX", "defects to fix")
         .addOutcome("NEEDS_DECISION", "a finding the design does not settle; the owner decides")
     )
   );
@@ -92,6 +90,23 @@ exports.workflow = () => {
       .addOutcome("NEEDS_FIX", "the named remarks are fixed by tasks of their own first")
       .addOutcome("ABANDONED", "the integration branch does not land")
   );
+  wf.addStep(
+    "fix-tasks",
+    new Step(
+      architect
+        .slot((b, task) => {
+          b.addInstruction(
+            "Write what keeps the change from landing as tasks: the defects of the latest `triage`, the failures of `ci` or the owner's remarks, whichever sent it here. Your answer is a `Tasks` section in the form of `design.md`, its tasks bite-sized by `breakdown.md` and numbered on from the design's; the design itself stays as it is."
+          );
+          b.addInstruction(file("breakdown.md"));
+          b.addInstruction(file("design.md"));
+          b.addAttachment(task.lastAnswer("prepare"));
+          b.addAttachment(task.lastAnswer("triage"));
+          b.addAttachment(task.lastAnswer("ci"));
+        })
+        .addOutcome("DONE", "every fix is a bite-sized task")
+    )
+  );
   const cleanup = (meaning) =>
     new Step(gitOps.slot((b) => b.addInstruction(file("cleanup.md"))).addOutcome("DONE", meaning));
   wf.addStep("cleanup", cleanup("worktree and landed integration branch cleaned up"));
@@ -107,17 +122,18 @@ exports.workflow = () => {
   wf.addTransition("verify", "ci", (r) => r.all("PASS"), "PASS");
   wf.addTransition("verify", "triage", (r) => r.any("NEEDS_FIX"), "NEEDS_FIX");
   wf.addTransition("triage", "ci", "PASS");
-  wf.addTransition("triage", "cleanup-needs-fix", "NEEDS_FIX");
+  wf.addTransition("triage", "fix-tasks", "NEEDS_FIX");
   wf.addTransition("triage", "triage-gate", "NEEDS_DECISION");
   wf.addTransition("triage-gate", "ci", "PASS");
-  wf.addTransition("triage-gate", "cleanup-needs-fix", "NEEDS_FIX");
+  wf.addTransition("triage-gate", "fix-tasks", "NEEDS_FIX");
   wf.addTransition("triage-gate", "cleanup-abandoned", "ABANDONED");
   wf.addTransition("ci", "landing", "PASS");
-  wf.addTransition("ci", "cleanup-needs-fix", "NEEDS_FIX");
+  wf.addTransition("ci", "fix-tasks", "NEEDS_FIX");
   wf.addTransition("landing", "cleanup", "LANDED");
-  wf.addTransition("landing", "cleanup-needs-fix", "NEEDS_FIX");
+  wf.addTransition("landing", "fix-tasks", "NEEDS_FIX");
   wf.addTransition("landing", "cleanup-abandoned", "ABANDONED");
   wf.addTransition("cleanup", "done", "DONE");
+  wf.addTransition("fix-tasks", "cleanup-needs-fix", "DONE");
   wf.addTransition("cleanup-needs-fix", "needs-fix", "DONE");
   wf.addTransition("cleanup-abandoned", "abandoned", "DONE");
 

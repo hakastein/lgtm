@@ -13,7 +13,7 @@ The reference process is four workflows in [skills/setup-lgtm/workflows/](skills
 | [`breakdown`](skills/setup-lgtm/workflows/breakdown.js) | once per change | design with the list of tasks, design review, integration branch | whether to build it as designed, and on which workflow |
 | [`task`](skills/setup-lgtm/workflows/task.js) | once per task of the list | tests, development, review, CI, merge into the integration branch | only when the task is stuck, or when it merges into the default branch |
 | [`supervised-task`](skills/setup-lgtm/workflows/supervised-task.js) | instead of `task`, where you want to know the code | the same, with your decision in place of the automatic merge | every pull request |
-| [`land`](skills/setup-lgtm/workflows/land.js) | once the tasks are merged | QA, design and security checks of the whole, pull request | whether to land it |
+| [`land`](skills/setup-lgtm/workflows/land.js) | once the tasks are merged | QA, design and security checks of the whole, pull request; what fails becomes new tasks | whether to land it |
 
 The `task` workflow, drawn by `lgtm workflow draw task --format svg`:
 
@@ -155,7 +155,7 @@ Every key, path, and command contract: [SETTINGS.md](skills/setup-lgtm/SETTINGS.
 
 | Role | Workflow: steps / slots | Job |
 |---|---|---|
-| [`architect`](skills/lgtm/architect.md) | `breakdown`: `design`; `task`: `review-triage`; `land`: `verify` (`architect-check`), `triage` | designs the change (cause, domain model, solution, traps, QA scenarios) and breaks it down into bite-sized tasks ([breakdown.md](skills/lgtm/breakdown.md)); decides which review findings ([review-triage.md](skills/lgtm/review-triage.md)) and findings of the whole ([qa-triage.md](skills/lgtm/qa-triage.md)) are fixed; checks the merged tasks against the design |
+| [`architect`](skills/lgtm/architect.md) | `breakdown`: `design`; `task`: `review-triage`; `land`: `verify` (`architect-check`), `triage`, `fix-tasks` | designs the change (cause, domain model, solution, traps, QA scenarios) and breaks it down into bite-sized tasks ([breakdown.md](skills/lgtm/breakdown.md)); decides which review findings ([review-triage.md](skills/lgtm/review-triage.md)) and findings of the whole ([qa-triage.md](skills/lgtm/qa-triage.md)) are fixed; checks the merged tasks against the design |
 | [`lead`](skills/lgtm/lead.md) | `breakdown`: `design-review` | weighs the design: excess, module boundaries, smallest variant and its cost, what must stay, and whether every task is bite-sized |
 | [`security`](skills/lgtm/security.md) | `breakdown`: `design-review` (`security-assessment`); `land`: `verify` (`security-check`) | identifies threats and checkable measures before code, then verifies every measure in the diff |
 | [`git-ops`](skills/lgtm/prepare.md) | `breakdown`: `prepare`; `task`: `prepare`, `merge`, `cleanup`; `land`: `prepare`, `cleanup` | creates the integration branch, prepares branches and worktrees ([prepare.md](skills/lgtm/prepare.md)), merges tasks into the integration branch, and cleans up after exits ([cleanup.md](skills/lgtm/cleanup.md)) |

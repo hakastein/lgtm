@@ -50,6 +50,9 @@ const llamer = new Role("llamer", (b, task) => {
     "The range is what no round has read yet. With no earlier review answer in Attachments it is `--exclude \"origin/<target branch>\"`, the target branch being `Base:` in the answer of `prepare`. With one it is `--base <head of the latest review answer>`, or the first form when the target branch was merged into the task branch after that head."
   );
   b.addInstruction(
+    "With an earlier `review-triage` answer in Attachments, pass as --task a temporary file: the task's text, then the findings that answer sent to a fix, under the line `Fixed since the last round; report as major each one the code at HEAD still has:`."
+  );
+  b.addInstruction(
     "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file."
   );
   b.addInstruction(

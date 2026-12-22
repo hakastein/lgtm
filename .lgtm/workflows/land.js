@@ -57,11 +57,11 @@ exports.workflow = () => {
   wf.addStep(
     "triage-gate",
     new Gate((b, task) => {
-      b.addInstruction("Decide the findings the design does not settle.");
+      b.addInstruction("Decide the findings the design does not settle. A defect the triage confirmed is still to fix, unless the owner accepts it too.");
       b.addAttachment(task.lastAnswer("triage"));
     })
-      .addOutcome("PASS", "the findings are accepted; open the pull request")
-      .addOutcome("NEEDS_FIX", "the named defects are fixed by tasks of their own first")
+      .addOutcome("PASS", "nothing is left to fix; open the pull request")
+      .addOutcome("NEEDS_FIX", "the confirmed defects and the ones the owner named are fixed by tasks of their own first")
       .addOutcome("ABANDONED", "the integration branch does not land")
   );
   wf.addStep(
@@ -95,9 +95,8 @@ exports.workflow = () => {
     new Step(
       architect
         .slot((b, task) => {
-          b.addInstruction(
-            "Write what keeps the change from landing as tasks: the defects of the latest `triage`, the failures of `ci` or the owner's remarks, whichever sent it here. Your answer is a `Tasks` section in the form of `design.md`, its tasks bite-sized by `breakdown.md` and numbered on from the design's; the design itself stays as it is."
-          );
+          b.addInstruction(file("fix-tasks.md"));
+          b.addInstruction(`Sent here by: ${task.history.at(-1).step}`);
           b.addInstruction(file("breakdown.md"));
           b.addInstruction(file("design.md"));
           b.addAttachment(task.lastAnswer("prepare"));

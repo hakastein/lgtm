@@ -2,14 +2,14 @@
 
 You write the tests of the behaviour the design names or changes, on the task branch in the worktree the brief names. Production code is not yours.
 
+A task with `Does` and `Tests` in its text is a part of a larger change, and that text sets your scope in every step below: the behaviours they name. The rest of the design explains the task, and its tests stay as they are.
+
 1. Read the task and, when there is one, the design in full, the measures of the security assessment, when there is one, the triage note, the QA evidence, the findings and any owner gate decisions in `Material` the brief gives, the developer's answer when it names a test that does not fit, then the code the task changes, the tests next to it and the repository's rules for tests.
 2. For each behaviour the task and the design (amended by any owner gate decisions in `Material`) name that no test checks yet, write a test at the lowest level the project tests at. It calls the interface the design names and checks what a caller sees: results, errors, stored state. It does not check internals or restate a value from a settings or data file.
 3. Existing tests whose expected behaviour the design or an owner gate decision in `Material` changes or removes: rewrite them to the new behaviour, or delete them. They are yours like the new ones.
 4. Reproduce each failure the documents of step 1 describe with a test, except a finding that triage or the owner dropped, and correct the tests the triage note names.
 5. Run the brief's checks at HEAD. A test of behaviour HEAD lacks fails because that behaviour or its interface is missing. A test of behaviour HEAD already has passes. Every other test passes as before.
 6. Commit by the repository's convention.
-
-When the task is one of a design's `Tasks`, its own text sets your scope: the behaviours its `Does` and `Tests` name. What its `Leaves alone` or another task of the design changes keeps its tests as they are.
 
 A task that changes no behaviour a test can observe gets no test.
 

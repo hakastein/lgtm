@@ -2,7 +2,7 @@
 
 You decide which review findings this task fixes, so that only its defects go back and each goes to the step that owns its cause. The design may be your own: weigh each finding against the task, the design and the code, like any other. At this step, this file replaces `architect.md`'s instructions and `## Answer`: an open question for the owner takes the owner-decision outcome from the brief rather than `CANNOT`.
 
-Read the task, the design in force, the review answers of the latest round, every earlier review triage answer and the owner's decisions in `Material`. Confirm a finding by reading the code at the place it names.
+Read the task, the design in force, the review answers of the latest round, every earlier review triage answer and the owner's decisions in `Material`. A finding marked `still open` is one an earlier round sent to a fix. Confirm a finding by reading the code at the place it names.
 
 | Classification | When |
 |---|---|

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
@@ -34,11 +34,11 @@ func workflowListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			configDir, err := os.UserConfigDir()
+			personalDir, err := settings.PersonalDir()
 			if err != nil {
 				return err
 			}
-			found, err := workflow.Discover(configDir, main)
+			found, err := workflow.Discover(personalDir, main)
 			if err != nil {
 				return err
 			}
@@ -182,9 +182,9 @@ func workflowShowCmd() *cobra.Command {
 func workflowWalkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "walk <name> [step-outcome]...",
-		Short: "Walk a workflow by given outcomes without agents (code steps run with stubbed sh)",
-		Long: "Walk workflow <name> in memory by supplying step outcomes (OUTCOME, slot=OUTCOME,slot=OUTCOME, OUTCOME,OUTCOME, or OUTCOME:targetWorkflow; pass step=OUTCOME to override a code step).\n" +
-			"Runs code-step JavaScript with stubbed sh (empty output, exit 0) and prints each step's briefs, declared outcomes, fired transitions, and recorded commands.",
+		Short: "Walk a workflow by given outcomes without agents or commands",
+		Long: "Walk workflow <name> in memory by supplying step outcomes (OUTCOME, slot=OUTCOME,slot=OUTCOME, OUTCOME,OUTCOME, or OUTCOME:targetWorkflow).\n" +
+			"Prints each step's briefs with the commands they ask for, declared outcomes and fired transitions; it runs no command and writes no file.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			snap, err := buildDiscoveredWorkflow(cmd.Context(), args[:1])
@@ -215,11 +215,11 @@ func buildDiscoveredWorkflow(ctx context.Context, args []string) (*workflow.Snap
 	if err != nil {
 		return nil, err
 	}
-	configDir, err := os.UserConfigDir()
+	personalDir, err := settings.PersonalDir()
 	if err != nil {
 		return nil, err
 	}
-	d, err := findWorkflow(configDir, main, args)
+	d, err := findWorkflow(personalDir, main, args)
 	if err != nil {
 		return nil, err
 	}
@@ -231,16 +231,16 @@ func buildDiscoveredWorkflow(ctx context.Context, args []string) (*workflow.Snap
 	return snap, nil
 }
 
-func findWorkflow(configDir, main string, args []string) (workflow.Discovered, error) {
+func findWorkflow(personalDir, main string, args []string) (workflow.Discovered, error) {
 	if len(args) > 0 {
-		return workflow.Find(configDir, main, args[0])
+		return workflow.Find(personalDir, main, args[0])
 	}
-	found, err := workflow.Discover(configDir, main)
+	found, err := workflow.Discover(personalDir, main)
 	if err != nil {
 		return workflow.Discovered{}, err
 	}
 	if len(found) == 0 {
-		return workflow.Discovered{}, errors.New("no workflows found in lgtm/workflows or personal workflows directory")
+		return workflow.Discovered{}, errors.New("no workflows found in .lgtm/workflows or ~/.lgtm/workflows")
 	}
 	if len(found) == 1 {
 		return found[0], nil

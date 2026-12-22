@@ -41,9 +41,9 @@ func main() {
 Typical orchestrator flow:
   1. lgtm run start                                 start (or resume) the repository's run
   2. lgtm workflow list                             discover workflows and their descriptions
-  3. lgtm check                                     verify workflows, skills, checks, prices, hooks and limits
+  3. lgtm check                                     verify workflows, skills, command programs, prices, hooks and limits
   4. lgtm task create <id> --workflow <w> --reason <why>  enter a task at the workflow's start step
-  5. lgtm task advance <id> [event]                 advance a task once launches report or owner decides
+  5. lgtm task advance <id> [event]                 advance a task once launches report or the owner decides at a gate
   6. lgtm task show / task list                     inspect one task or all tasks at any time
 
 Read commands (check, config, limits, report, workflow list/draw/show/walk, task list, task show) never change run state.
@@ -410,7 +410,7 @@ func checkCmd() *cobra.Command {
 		Use:   "check [workflow]",
 		Short: "Verify workflows and settings can start; exits 1 on failure",
 		Long: "Verify that discovered workflows (or the named workflow) and settings can start, and exit 1 if any check fails.\n" +
-			"Builds and validates workflows, warns on unlimited loops, runs workflow tool checks through allowed-programs, checks role files, skills, command binaries, models, launch collisions, prices, hooks and subscription limits.",
+			"Builds and validates workflows, warns on unlimited loops, checks role files, skills, the programs of step commands (allowed-programs and PATH, without running them), models, launch collisions, prices, hooks and subscription limits.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := openCache()
@@ -425,7 +425,7 @@ func checkCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			configDir, err := os.UserConfigDir()
+			personalDir, err := settings.PersonalDir()
 			if err != nil {
 				return err
 			}
@@ -441,12 +441,12 @@ func checkCmd() *cobra.Command {
 			var discErr error
 			if len(args) == 1 {
 				var d workflow.Discovered
-				d, discErr = workflow.Find(configDir, root, args[0])
+				d, discErr = workflow.Find(personalDir, root, args[0])
 				if discErr == nil {
 					target = []workflow.Discovered{d}
 				}
 			} else {
-				target, discErr = workflow.Discover(configDir, root)
+				target, discErr = workflow.Discover(personalDir, root)
 			}
 			if discErr != nil {
 				failures = append(failures, discErr.Error())
@@ -467,20 +467,7 @@ func checkCmd() *cobra.Command {
 					fmt.Fprintf(out, "ok    workflow.%s (%s)\n", d.Name, d.Source)
 
 					for _, cyc := range snap.Graph.Unlimited() {
-						fmt.Fprintf(out, "WARN  workflow.%s: loop %s has no limit and no owner step (may not end)\n", d.Name, strings.Join(cyc, " → "))
-					}
-
-					for _, chk := range snap.Graph.Checks {
-						logEntry, chkErr := workflow.RunCheck(cmd.Context(), chk, root, s.AllowedPrograms)
-						if chkErr != nil {
-							failures = append(failures, chkErr.Error())
-							fmt.Fprintf(out, "FAIL  check.%s.%s: %v\n", d.Name, chk.Name, chkErr)
-							if logEntry.Stderr != "" {
-								fmt.Fprintln(out, logEntry.Stderr)
-							}
-						} else {
-							fmt.Fprintf(out, "ok    check.%s.%s\n", d.Name, chk.Name)
-						}
+						fmt.Fprintf(out, "WARN  workflow.%s: loop %s has no limit and no gate (may not end)\n", d.Name, strings.Join(cyc, " → "))
 					}
 
 					wfFailures := probeWorkflow(cmd.Context(), out, root, snap, s)
@@ -558,14 +545,16 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		RunDir:   rundir.Root(root),
 		Worktree: root,
 		TaskFile: taskFile,
-		Data:     map[string]string{},
 		Answers:  map[string][]string{},
 	}
+	// Commands run in the workflow's worktree when it exists, so a relative program is checked there.
+	worktree, _ := snap.Worktree(ctx, root, probeTC)
+	cmdDir := commandDir(root, worktree)
 
 	checkBrief := func(step string, b workflow.Brief) []rundir.LaunchKey {
 		var keys []rundir.LaunchKey
 		where := fmt.Sprintf("%s.%s.%s", snap.Name, step, b.Slot)
-		if b.Kind == "owner" {
+		if b.Kind == "gate" {
 			where = fmt.Sprintf("%s.%s", snap.Name, step)
 		}
 		if b.Soul != "" {
@@ -575,7 +564,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 		}
 		for _, it := range b.Items {
 			switch it.Kind {
-			case "read":
+			case "file":
 				if _, ok := s.File(root, it.Value); !ok {
 					addFail("%s: file %s is not found", where, it.Value)
 				}
@@ -585,17 +574,12 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				}
 			}
 		}
-		if b.Command != "" {
-			fields := strings.Fields(b.Command)
-			if len(fields) > 0 {
-				if _, err := exec.LookPath(fields[0]); err != nil {
-					addFail("%s: command %s is not on PATH", where, fields[0])
-				}
+		for _, c := range workflow.DistinctCommands(b.Commands) {
+			if err := workflow.CheckProgram(c.Program, cmdDir, s.AllowedPrograms); err != nil {
+				addFail("%s: %v", where, err)
 			}
-			if b.Slot != "" {
-				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
-			}
-		} else if b.Kind == "assignment" || b.Kind == "helper" {
+		}
+		if b.Kind == "slot" || b.Kind == "helper" {
 			models := s.ResolveModels(snap.Name, step, b.Slot, b.Role)
 			if len(models) == 0 {
 				if !b.DynamicSkipped {
@@ -613,8 +597,8 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 	}
 
 	for _, name := range snap.Graph.Order {
-		st, ok := snap.Graph.State(name)
-		if !ok || (st.Kind != workflow.KindAgent && st.Kind != workflow.KindOwner) {
+		st, ok := snap.Graph.Step(name)
+		if !ok || (st.Kind != workflow.KindAgent && st.Kind != workflow.KindGate) {
 			continue
 		}
 		tc := probeTC
@@ -659,7 +643,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 }
 
 func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
-	configDir, err := os.UserConfigDir()
+	personalDir, err := settings.PersonalDir()
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +653,7 @@ func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
 		tracked, err := repo.Tracked(root, settings.LocalFileName)
 		trustLocal = err == nil && !tracked
 	}
-	s, err := settings.LoadWithLocalTrust(configDir, root, trustLocal, layers...)
+	s, err := settings.LoadWithLocalTrust(personalDir, root, trustLocal, layers...)
 	if err != nil {
 		return nil, err
 	}

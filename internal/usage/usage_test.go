@@ -42,6 +42,8 @@ func ingested(t *testing.T, files, values string) (store.Session, []store.Reques
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
+	t.Setenv("HOME", config)
+	t.Setenv("USERPROFILE", config)
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
 	main, err := repo.Main(dir)

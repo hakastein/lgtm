@@ -10,16 +10,16 @@ import (
 )
 
 // ValidateGraph verifies structural invariants on g: start and exit existence, reroute exit integrity across nested
-// machines, forward reachability of every leaf state, and reverse reachability of a top-level exit from every leaf state.
+// workflows, and that every agent step and gate is reachable from the start and reaches a top-level exit.
 func (g *Graph) ValidateGraph() error {
-	if g.StartState == "" {
-		return fmt.Errorf("workflow %q has no start state", g.Name)
+	if g.StartStep == "" {
+		return fmt.Errorf("workflow %q has no start step", g.Name)
 	}
-	if _, ok := g.States[g.StartState]; !ok {
-		return fmt.Errorf("start state %q does not exist", g.StartState)
+	if _, ok := g.Steps[g.StartStep]; !ok {
+		return fmt.Errorf("start step %q does not exist", g.StartStep)
 	}
 	hasTopExit := false
-	for _, st := range g.States {
+	for _, st := range g.Steps {
 		if st.Kind == KindExit && st.Parent == "" {
 			hasTopExit = true
 			break
@@ -29,15 +29,15 @@ func (g *Graph) ValidateGraph() error {
 		return fmt.Errorf("workflow %q has no top-level exit", g.Name)
 	}
 
-	// Enforce reroute exit invariant on machine transitions too.
+	// Enforce the reroute exit invariant on the transitions of nested workflows too.
 	for from, list := range g.Transitions {
-		src, ok := g.States[from]
+		src, ok := g.Steps[from]
 		if !ok {
 			continue
 		}
-		if src.Kind == KindMachine {
+		if src.Kind == KindWorkflow {
 			for _, t := range list {
-				toState := g.States[t.To]
+				toState := g.Steps[t.To]
 				toBase := exitLocalName(toState)
 				toRerouted := toState.Kind == KindExit && toBase == ReroutedOutcome
 				if toRerouted && t.Outcome != ReroutedOutcome {
@@ -52,18 +52,18 @@ func (g *Graph) ValidateGraph() error {
 
 	// Build leaf-to-leaf/top-exit adjacency for reachability.
 	adj := map[string][]string{}
-	leafStates := []string{}
-	for _, name := range g.stateOrder() {
-		st := g.States[name]
-		if st.Kind == KindAgent || st.Kind == KindOwner || st.Kind == KindCode {
-			leafStates = append(leafStates, name)
+	leafSteps := []string{}
+	for _, name := range g.stepOrder() {
+		st := g.Steps[name]
+		if st.Kind == KindAgent || st.Kind == KindGate {
+			leafSteps = append(leafSteps, name)
 			adj[name] = g.leafTargets(name, false)
 		}
 	}
 
-	// Forward BFS from StartState.
-	reached := map[string]bool{g.StartState: true}
-	queue := []string{g.StartState}
+	// Forward BFS from StartStep.
+	reached := map[string]bool{g.StartStep: true}
+	queue := []string{g.StartStep}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -74,22 +74,22 @@ func (g *Graph) ValidateGraph() error {
 			}
 		}
 	}
-	for _, name := range leafStates {
+	for _, name := range leafSteps {
 		if !reached[name] {
-			return withPlace(g.States[name].Place, fmt.Sprintf("state %q is unreachable from start state %q", name, g.StartState))
+			return withPlace(g.Steps[name].Place, fmt.Sprintf("step %q is unreachable from start step %q", name, g.StartStep))
 		}
 	}
 
 	// Reverse fixed point from top-level exits.
 	canExit := map[string]bool{}
-	for name, st := range g.States {
+	for name, st := range g.Steps {
 		if st.Kind == KindExit && st.Parent == "" {
 			canExit[name] = true
 		}
 	}
 	for changed := true; changed; {
 		changed = false
-		for _, name := range leafStates {
+		for _, name := range leafSteps {
 			if canExit[name] {
 				continue
 			}
@@ -102,24 +102,24 @@ func (g *Graph) ValidateGraph() error {
 			}
 		}
 	}
-	for _, name := range leafStates {
+	for _, name := range leafSteps {
 		if !canExit[name] {
-			return withPlace(g.States[name].Place, fmt.Sprintf("state %q cannot reach any exit", name))
+			return withPlace(g.Steps[name].Place, fmt.Sprintf("step %q cannot reach any exit", name))
 		}
 	}
 	return nil
 }
 
-// Unlimited returns all elementary cycles in g that contain no limited transition and no owner step.
+// Unlimited returns all elementary cycles in g that contain no limited transition and no gate.
 func (g *Graph) Unlimited() [][]string {
 	if g == nil {
 		return nil
 	}
 	var nodes []string
 	nodeID := map[string]int64{}
-	for _, name := range g.stateOrder() {
-		st := g.States[name]
-		if st.Kind == KindAgent || st.Kind == KindCode {
+	for _, name := range g.stepOrder() {
+		st := g.Steps[name]
+		if st.Kind == KindAgent {
 			nodeID[name] = int64(len(nodes))
 			nodes = append(nodes, name)
 		}
@@ -172,7 +172,7 @@ func (g *Graph) Unlimited() [][]string {
 	return cycles
 }
 
-// leafTargets resolves all leaf states (or top-level exits) reachable in one logical move from leaf state from.
+// leafTargets resolves all agent steps and gates (or top-level exits) reachable in one logical move from from.
 // When unlimitedOnly is true, any transition with LimitMax > 0 is excluded.
 func (g *Graph) leafTargets(from string, unlimitedOnly bool) []string {
 	var out []string
@@ -182,13 +182,13 @@ func (g *Graph) leafTargets(from string, unlimitedOnly bool) []string {
 		if depth > 64 {
 			return
 		}
-		st, ok := g.States[target]
+		st, ok := g.Steps[target]
 		if !ok {
 			return
 		}
 		switch st.Kind {
-		case KindMachine:
-			follow(st.Initial, depth+1)
+		case KindWorkflow:
+			follow(st.StartStep, depth+1)
 		case KindExit:
 			if st.Parent == "" {
 				if !seen[target] {
@@ -223,19 +223,19 @@ func (g *Graph) leafTargets(from string, unlimitedOnly bool) []string {
 	return out
 }
 
-func (g *Graph) stateOrder() []string {
+func (g *Graph) stepOrder() []string {
 	if len(g.Order) > 0 {
 		return g.Order
 	}
-	names := make([]string, 0, len(g.States))
-	for name := range g.States {
+	names := make([]string, 0, len(g.Steps))
+	for name := range g.Steps {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	return names
 }
 
-func exitLocalName(st StateSpec) string {
+func exitLocalName(st StepSpec) string {
 	if st.Parent == "" {
 		return st.Name
 	}

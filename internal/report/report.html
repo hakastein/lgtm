@@ -740,9 +740,11 @@ const pages = {
           sub: (T.unrecorded || []).map(label).join(', ') || 'all recorded'},
         {label: 'drivers', value: fmt(d.drivers.length), sub: plural(sumOf(d.drivers, x => x.events), 'event')},
       ]),
-      card('Drivers', table('minmax(120px,1fr) 90px 180px 90px', ['driver', 'events', 'last event', 'sessions'],
-        d.drivers.map(x => ({key: x.name, href: x.sessions ? go.sessions({driver: x.name}) : null, sort: [x.name, x.events, ms(x.lastEvent) ?? -1, x.sessions], cells: [
-          h('span', {class: 'trunc'}, x.name), numCell(x.events), h('span', {class: 'num dim'}, local(x.lastEvent)), numCell(x.sessions)]})),
+      card('Drivers', table(`minmax(120px,1fr) 90px 180px 90px 90px 100px ${costWidth(d.drivers.map(x => x.totals))}`, ['driver', 'events', 'last event', 'sessions', 'requests', 'tokens', 'cost'],
+        d.drivers.map(x => ({key: x.name, href: x.sessions ? go.sessions({driver: x.name}) : null,
+          sort: [x.name, x.events, ms(x.lastEvent) ?? -1, x.sessions, x.totals.requests, tokSum(x.totals), x.totals.cost], cells: [
+          h('span', {class: 'trunc'}, x.name), numCell(x.events), h('span', {class: 'num dim'}, local(x.lastEvent)), numCell(x.sessions),
+          numCell(x.totals.requests), tokAll(x.totals), cost(x.totals)]})),
         {empty: 'No drivers'})),
       card('Sessions with error', table('minmax(140px,.8fr) 110px minmax(0,2fr)', ['session', 'driver', 'error'],
         errored.map(s => ({key: s.journal, href: go.session(s.journal), sort: [sessionLabel(s), s.driver, s.error], cells: [

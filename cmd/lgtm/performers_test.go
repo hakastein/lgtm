@@ -1,0 +1,121 @@
+package main_test
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/hakastein/smith/agent"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/hakastein/lgtm/internal/store"
+)
+
+const performersWorkflow = `
+const { Workflow, Step, Role } = require("lgtm");
+const writer = new Role("writer", (b) => b.addInstruction("write prose"));
+const architect = new Role("architect");
+const reviewer = new Role("reviewer");
+exports.description = "Performers come from settings";
+exports.workflow = () => {
+  const wf = new Workflow("performers");
+  wf.addStep("work", new Step(
+    architect.slot("design it").addHelper(writer, "polish").addOutcome("DONE", "done"),
+    reviewer.slot("review it").addOutcome("DONE", "done")
+  ));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", (r) => r.all("DONE"));
+  return wf;
+};
+`
+
+func createAs(t *testing.T, w env, harness string) map[string]parsedLaunch {
+	t.Helper()
+	writeWorkflow(t, w.repo, "performers", performersWorkflow)
+	startRun(t, w)
+	out, err := w.runAs(harness, w.repo, "task", "create", "T-1", "--workflow", "performers", "--reason", "performers")
+	require.NoError(t, err, out)
+	return launchesBySlot(t, out)
+}
+
+func launchesBySlot(t *testing.T, out string) map[string]parsedLaunch {
+	t.Helper()
+	var view parsedTaskView
+	require.NoError(t, yaml.Unmarshal([]byte(out), &view), out)
+	by := map[string]parsedLaunch{}
+	for _, l := range view.Launches {
+		by[l.Slot] = l
+	}
+	require.Len(t, by, 2, out)
+	return by
+}
+
+func saveCodexUsage(t *testing.T, w env, usedPercent float64) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(w.data, "lgtm", "lgtm.db"))
+	require.NoError(t, err)
+	require.NoError(t, db.SaveSubscription("codex", time.Now(), &agent.Limits{
+		Windows: map[string]agent.Window{"seven_day": {UsedPercent: usedPercent}},
+	}, nil))
+	require.NoError(t, db.Close())
+}
+
+func TestHarnessOfAnAgentRoleComesFromHarnessesAndItsLimitHoldsOnlyThatRole(t *testing.T) {
+	w := workspace(t, "", "harnesses:\n  reviewer: codex\nlimits:\n  codex: {seven_day: 80}\n")
+	launches := createAs(t, w, "claude")
+	saveCodexUsage(t, w, 85)
+
+	out, err := w.runAs("claude", w.repo, "task", "show", "T-1")
+	require.NoError(t, err, out)
+	by := launchesBySlot(t, out)
+
+	assert.Equal(t, "codex", by["reviewer"].Harness, "a role with a harnesses entry runs in that harness")
+	assert.Contains(t, by["reviewer"].Held, "codex", "and its launches are held by the limit of that harness")
+	assert.Equal(t, "claude", by["architect"].Harness, "a role with no entry runs in the harness of the orchestrator")
+	assert.Empty(t, by["architect"].Held, "and no limit of codex holds it")
+	require.Len(t, by["architect"].Helpers, 1)
+	assert.Equal(t, "claude", by["architect"].Helpers[0].Harness)
+	assert.Empty(t, by["architect"].Helpers[0].Held)
+	assert.Equal(t, "codex", launches["reviewer"].Harness, "task create prints the harness too")
+}
+
+func TestHarnessOfAHelperRoleComesFromHarnesses(t *testing.T) {
+	w := workspace(t, "", "harnesses:\n  writer: codex\nlimits:\n  codex: {seven_day: 80}\n")
+	createAs(t, w, "claude")
+	saveCodexUsage(t, w, 85)
+
+	out, err := w.runAs("claude", w.repo, "task", "show", "T-1")
+	require.NoError(t, err, out)
+	by := launchesBySlot(t, out)
+
+	require.Len(t, by["architect"].Helpers, 1)
+	assert.Equal(t, "codex", by["architect"].Helpers[0].Harness)
+	assert.Contains(t, by["architect"].Helpers[0].Held, "codex")
+	assert.Equal(t, "claude", by["architect"].Harness)
+	assert.Empty(t, by["architect"].Held)
+}
+
+func TestHarnessesDefaultAppliesToEveryRoleWithoutAnEntryOfItsOwn(t *testing.T) {
+	w := workspace(t, "", "harnesses:\n  default: codex\n  reviewer: claude\n")
+	by := createAs(t, w, "claude")
+
+	assert.Equal(t, "codex", by["architect"].Harness)
+	assert.Equal(t, "claude", by["reviewer"].Harness, "a role entry wins over default")
+	require.Len(t, by["architect"].Helpers, 1)
+	assert.Equal(t, "codex", by["architect"].Helpers[0].Harness)
+}
+
+func TestLaunchWithNoHarnessesEntryRunsInTheHarnessOfTheOrchestrator(t *testing.T) {
+	for _, harness := range []string{"claude", "codex"} {
+		t.Run(harness, func(t *testing.T) {
+			w := workspace(t, "", "")
+			by := createAs(t, w, harness)
+			for slot, l := range by {
+				assert.Equal(t, harness, l.Harness, slot)
+			}
+		})
+	}
+}

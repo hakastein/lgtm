@@ -1,6 +1,6 @@
 "use strict";
 
-const { StateMachine, State, limit, REROUTED } = require("lgtm");
+const { Workflow, Step, Gate, limit, file, REROUTED } = require("lgtm");
 const {
   architect,
   lead,
@@ -16,56 +16,56 @@ const {
 exports.description = "Full SDLC task workflow: design, design review, TDD tests, development, review, QA, CI, landing, and cleanup";
 
 exports.workflow = () => {
-  const plan = new StateMachine("plan");
-  plan.addState(
+  const plan = new Workflow("plan");
+  plan.addStep(
     "design",
-    new State(
+    new Step(
       architect
-        .task((b, task) => {
-          b.continue(task.lastBrief(architect));
-          b.attach(task.answers("design-review"));
-          b.attach(task.answers("review-triage"));
-          b.attach(task.answers("qa-triage"));
+        .slot((b, task) => {
+          b.resume(architect);
+          b.addAttachment(task.answers("design-review"));
+          b.addAttachment(task.answers("review-triage"));
+          b.addAttachment(task.answers("qa-triage"));
         })
         .addOutcome("DONE", "design is ready for review")
         .addOutcome(REROUTED, "task belongs on another workflow")
     )
   );
-  plan.addState(
+  plan.addStep(
     "design-review",
-    new State(
+    new Step(
       lead
-        .task((b, task) => b.attach(task.lastAnswer("design")))
+        .slot((b, task) => b.addAttachment(task.lastAnswer("design")))
         .addOutcome("DONE", "lead review complete"),
       security
-        .task((b, task) => {
-          b.say("Assignment: assessment");
-          b.attach(task.lastAnswer("design"));
+        .slot((b, task) => {
+          b.addInstruction("Assignment: assessment");
+          b.addAttachment(task.lastAnswer("design"));
         })
         .as("security-assessment")
         .addOutcome("DONE", "security assessment complete")
     )
   );
-  plan.addState(
+  plan.addStep(
     "approval",
-    State.owner("Review the design and design review answers and decide how to proceed.")
+    new Gate("Review the design and design review answers and decide how to proceed.")
       .addOutcome("APPROVED", "design approved; prepare worktree and start build")
       .addOutcome("CHANGES_REQUESTED", "return to architect for design changes")
       .addOutcome("REJECTED", "task rejected; clean up and end")
       .addOutcome(REROUTED, "task belongs on another workflow")
   );
-  plan.addState(
+  plan.addStep(
     "prepare",
-    new State(
+    new Step(
       gitOps
-        .task((b) => b.read("prepare.md"))
+        .slot((b) => b.addInstruction(file("prepare.md")))
         .addOutcome("DONE", "task branch and worktree are ready")
     )
   );
   plan.addExit("approved");
   plan.addExit("rejected");
   plan.addExit(REROUTED);
-  plan.setStartState("design");
+  plan.setStartStep("design");
   plan.addTransition("design", "design-review", "DONE");
   plan.addTransition("design", REROUTED, REROUTED);
   plan.addTransition("design-review", "approval", "DONE");
@@ -75,88 +75,88 @@ exports.workflow = () => {
   plan.addTransition("approval", REROUTED, REROUTED);
   plan.addTransition("prepare", "approved", "DONE");
 
-  const build = new StateMachine("build");
-  build.addState(
+  const build = new Workflow("build");
+  build.addStep(
     "tests",
-    new State(
+    new Step(
       testWriter
-        .task((b, task) => {
-          b.attach(task.lastAnswer("design"));
-          b.attach(task.lastAnswer("review-triage"));
-          b.attach(task.lastAnswer("qa-triage"));
+        .slot((b, task) => {
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("review-triage"));
+          b.addAttachment(task.lastAnswer("qa-triage"));
         })
         .addOutcome("DONE", "tests written and committed, existing coverage confirmed, or no observable behaviour to test (no test or commit needed)")
         .addOutcome("DESIGN_DOES_NOT_FIT", "design contradicts the codebase or cannot be tested as written")
     )
   );
-  build.addState(
+  build.addStep(
     "development",
-    new State(
+    new Step(
       developer
-        .task((b, task) => {
-          b.attach(task.lastAnswer("design"));
-          b.attach(task.lastAnswer("tests"));
-          b.attach(task.lastAnswer("review-triage"));
-          b.attach(task.lastAnswer("qa-triage"));
+        .slot((b, task) => {
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("tests"));
+          b.addAttachment(task.lastAnswer("review-triage"));
+          b.addAttachment(task.lastAnswer("qa-triage"));
         })
         .addOutcome("DONE", "implementation complete and tests pass")
         .addOutcome("DESIGN_DOES_NOT_FIT", "design contradicts the codebase or tests")
     )
   );
-  build.addState(
+  build.addStep(
     "review",
-    new State(
+    new Step(
       reviewer
-        .task((b, task) => {
-          b.say("Assignment: pass: task");
-          b.attach(task.lastAnswer("design"));
+        .slot((b, task) => {
+          b.addInstruction("Assignment: pass: task");
+          b.addAttachment(task.lastAnswer("design"));
         })
         .as("task")
         .addOutcome("PASS", "task changes pass review")
         .addOutcome("NEEDS_FIX", "task changes have defects to fix"),
       reviewer
-        .task((b, task) => {
-          b.say("Assignment: pass: tests");
-          b.attach(task.lastAnswer("design"));
+        .slot((b, task) => {
+          b.addInstruction("Assignment: pass: tests");
+          b.addAttachment(task.lastAnswer("design"));
         })
         .as("tests")
         .addOutcome("PASS", "tests pass review")
         .addOutcome("NEEDS_FIX", "tests have defects to fix"),
       security
-        .task((b, task) => {
-          b.say("Assignment: check");
-          b.attach(task.lastAnswer("design"));
+        .slot((b, task) => {
+          b.addInstruction("Assignment: check");
+          b.addAttachment(task.lastAnswer("design"));
         })
         .as("security-check")
         .addOutcome("PASS", "security check passed")
         .addOutcome("NEEDS_FIX", "security check found issues"),
       architect
-        .task((b, task) => {
-          b.say("Assignment: diff check");
-          b.attach(task.lastAnswer("design"));
+        .slot((b, task) => {
+          b.addInstruction("Assignment: diff check");
+          b.addAttachment(task.lastAnswer("design"));
         })
         .as("architect-check")
         .addOutcome("PASS", "diff matches the approved design")
         .addOutcome("NEEDS_FIX", "diff departs from the approved design")
     )
   );
-  build.addState(
+  build.addStep(
     "review-triage",
-    new State(
+    new Step(
       architect
-        .task((b, task) => {
-          b.continue(task.lastBrief(architect));
-          b.read("review-triage.md");
-          b.attach(task.answers("review"));
+        .slot((b, task) => {
+          b.resume(architect);
+          b.addInstruction(file("review-triage.md"));
+          b.addAttachment(task.answers("review"));
         })
         .addOutcome("FIX", "findings can be fixed in production code alone")
         .addOutcome("FIX_TESTS", "findings require test changes before code changes")
         .addOutcome("REDESIGN", "findings require changing the approved design")
     )
   );
-  build.addState(
+  build.addStep(
     "review-gate",
-    State.owner("Review findings or loop limit reached; decide the next step.")
+    new Gate("Review findings or loop limit reached; decide the next step.")
       .addOutcome("PASS", "accept the current build and proceed to QA")
       .addOutcome("NEEDS_FIX", "send back to development")
       .addOutcome("FIX_TESTS", "send back to test-writer")
@@ -170,7 +170,7 @@ exports.workflow = () => {
   build.addExit("rejected");
   build.addExit("abandoned");
   build.addExit(REROUTED);
-  build.setStartState("tests");
+  build.setStartStep("tests");
   build.addTransition("tests", "development", "DONE");
   build.addTransition("tests", "review-gate", "DESIGN_DOES_NOT_FIT");
   build.addTransition("development", "review", "DONE");
@@ -190,33 +190,33 @@ exports.workflow = () => {
   build.addTransition("review-gate", "abandoned", "ABANDONED");
   build.addTransition("review-gate", REROUTED, REROUTED);
 
-  const verify = new StateMachine("verify");
-  verify.addState(
+  const verify = new Workflow("verify");
+  verify.addStep(
     "qa",
-    new State(
+    new Step(
       qa
-        .task((b, task) => b.attach(task.lastAnswer("design")))
+        .slot((b, task) => b.addAttachment(task.lastAnswer("design")))
         .addOutcome("PASS", "all QA scenarios passed with no findings")
         .addOutcome("FAIL", "a QA scenario failed or QA recorded findings for triage")
     )
   );
-  verify.addState(
+  verify.addStep(
     "qa-triage",
-    new State(
+    new Step(
       architect
-        .task((b, task) => {
-          b.continue(task.lastBrief(architect));
-          b.read("qa-triage.md");
-          b.attach(task.answers("qa"));
+        .slot((b, task) => {
+          b.resume(architect);
+          b.addInstruction(file("qa-triage.md"));
+          b.addAttachment(task.answers("qa"));
         })
         .addOutcome("PASS", "all QA findings dropped outside scope; ready for release")
         .addOutcome("NEEDS_FIX", "valid defects need rebuilding")
         .addOutcome("NEEDS_DECISION", "doubt or scope question needs owner decision")
     )
   );
-  verify.addState(
+  verify.addStep(
     "qa-gate",
-    State.owner("Review QA findings and decide how to proceed.")
+    new Gate("Review QA findings and decide how to proceed.")
       .addOutcome("PASS", "accept build and move to release")
       .addOutcome("NEEDS_FIX", "send back to build")
       .addOutcome("REDESIGN", "return to architect for redesign")
@@ -226,7 +226,7 @@ exports.workflow = () => {
   verify.addExit("failed");
   verify.addExit("redesign");
   verify.addExit("abandoned");
-  verify.setStartState("qa");
+  verify.setStartStep("qa");
   verify.addTransition("qa", "verified", "PASS");
   verify.addTransition("qa", "qa-triage", "FAIL");
   verify.addTransition("qa-triage", "verified", "PASS");
@@ -238,23 +238,23 @@ exports.workflow = () => {
   verify.addTransition("qa-gate", "redesign", "REDESIGN");
   verify.addTransition("qa-gate", "abandoned", "ABANDONED");
 
-  const release = new StateMachine("release");
-  release.addState(
+  const release = new Workflow("release");
+  release.addStep(
     "ci",
-    new State(
+    new Step(
       ci
-        .task((b) => b.read("minor-fix.md"))
+        .slot((b) => b.addInstruction(file("minor-fix.md")))
         .addOutcome("PASS", "CI checks passed and branch is ready for landing")
         .addOutcome("FAIL", "CI failed and requires full build cycle")
         .addOutcome("MINOR_FIX", "CI failed with a minor fix that leaves tests and contract unchanged")
         .addOutcome("CONFLICT", "branch conflicts with target branch")
     )
   );
-  release.addState(
+  release.addStep(
     "landing",
-    State.owner((b) => {
-      b.read("minor-fix.md");
-      b.say("Review the pull request and decide whether to land or request changes.");
+    new Gate((b) => {
+      b.addInstruction(file("minor-fix.md"));
+      b.addInstruction("Review the pull request and decide whether to land or request changes.");
     })
       .addOutcome("LANDED", "pull request merged")
       .addOutcome("MINOR_FIX", "apply minor fix and re-run CI")
@@ -263,26 +263,26 @@ exports.workflow = () => {
       .addOutcome("REDESIGN", "return to architect for redesign")
       .addOutcome("ABANDONED", "abandon task and clean up")
   );
-  release.addState(
+  release.addStep(
     "minor-fix",
-    new State(
+    new Step(
       developer
-        .task((b, task) => {
+        .slot((b, task) => {
           b.clearHelpers();
-          b.read("minor-fix.md");
-          b.attach(task.lastAnswer("ci"));
+          b.addInstruction(file("minor-fix.md"));
+          b.addAttachment(task.lastAnswer("ci"));
         })
         .addOutcome("DONE", "minor fix applied and committed locally")
         .addOutcome("NEEDS_FIX", "fix exceeds minor scope and needs full build cycle")
     )
   );
-  release.addState(
+  release.addStep(
     "resolve-conflicts",
-    new State(
+    new Step(
       developer
-        .task((b) => {
+        .slot((b) => {
           b.clearHelpers();
-          b.say("Resolve merge conflicts with the target branch.");
+          b.addInstruction("Resolve merge conflicts with the target branch.");
         })
         .addOutcome("DONE", "conflicts resolved and committed, or target already merges cleanly")
     )
@@ -292,7 +292,7 @@ exports.workflow = () => {
   release.addExit("failed");
   release.addExit("redesign");
   release.addExit("abandoned");
-  release.setStartState("ci");
+  release.setStartStep("ci");
   release.addTransition("ci", "landing", "PASS");
   release.addTransition("ci", "failed", "FAIL", limit(3));
   release.addTransition("ci", "landing", "FAIL");
@@ -310,66 +310,66 @@ exports.workflow = () => {
   release.addTransition("minor-fix", "failed", "NEEDS_FIX");
   release.addTransition("resolve-conflicts", "resolved", "DONE");
 
-  const sm = new StateMachine("task");
-  sm.setWorktree(".lgtm/worktrees/{id}");
-  sm.addState("plan", plan);
-  sm.addState("build", build);
-  sm.addState("verify", verify);
-  sm.addState("release", release);
-  sm.addState(
+  const wf = new Workflow("task");
+  wf.setWorktree(".lgtm/worktrees/{id}");
+  wf.addStep("plan", plan);
+  wf.addStep("build", build);
+  wf.addStep("verify", verify);
+  wf.addStep("release", release);
+  wf.addStep(
     "cleanup",
-    new State(
+    new Step(
       gitOps
-        .task((b) => b.read("cleanup.md"))
+        .slot((b) => b.addInstruction(file("cleanup.md")))
         .addOutcome("DONE", "worktree and landed branch cleaned up")
     )
   );
-  sm.addState(
+  wf.addStep(
     "cleanup-rejected",
-    new State(
+    new Step(
       gitOps
-        .task((b) => b.read("cleanup.md"))
+        .slot((b) => b.addInstruction(file("cleanup.md")))
         .addOutcome("DONE", "worktree cleaned up for rejected task")
     )
   );
-  sm.addState(
+  wf.addStep(
     "cleanup-abandoned",
-    new State(
+    new Step(
       gitOps
-        .task((b) => b.read("cleanup.md"))
+        .slot((b) => b.addInstruction(file("cleanup.md")))
         .addOutcome("DONE", "worktree cleaned up for abandoned task")
     )
   );
-  sm.addExit("done");
-  sm.addExit("rejected");
-  sm.addExit("abandoned");
-  sm.addExit(REROUTED);
-  sm.setStartState("plan");
+  wf.addExit("done");
+  wf.addExit("rejected");
+  wf.addExit("abandoned");
+  wf.addExit(REROUTED);
+  wf.setStartStep("plan");
 
-  sm.addTransition("plan", "build", "approved");
-  sm.addTransition("plan", "cleanup-rejected", "rejected");
-  sm.addTransition("plan", REROUTED, REROUTED);
+  wf.addTransition("plan", "build", "approved");
+  wf.addTransition("plan", "cleanup-rejected", "rejected");
+  wf.addTransition("plan", REROUTED, REROUTED);
 
-  sm.addTransition("build", "verify", "reviewed");
-  sm.addTransition("build", "plan", "redesign");
-  sm.addTransition("build", "cleanup-rejected", "rejected");
-  sm.addTransition("build", "cleanup-abandoned", "abandoned");
-  sm.addTransition("build", REROUTED, REROUTED);
+  wf.addTransition("build", "verify", "reviewed");
+  wf.addTransition("build", "plan", "redesign");
+  wf.addTransition("build", "cleanup-rejected", "rejected");
+  wf.addTransition("build", "cleanup-abandoned", "abandoned");
+  wf.addTransition("build", REROUTED, REROUTED);
 
-  sm.addTransition("verify", "release", "verified");
-  sm.addTransition("verify", "build", "failed");
-  sm.addTransition("verify", "plan", "redesign");
-  sm.addTransition("verify", "cleanup-abandoned", "abandoned");
+  wf.addTransition("verify", "release", "verified");
+  wf.addTransition("verify", "build", "failed");
+  wf.addTransition("verify", "plan", "redesign");
+  wf.addTransition("verify", "cleanup-abandoned", "abandoned");
 
-  sm.addTransition("release", "cleanup", "landed");
-  sm.addTransition("release", "build", "resolved");
-  sm.addTransition("release", "build", "failed");
-  sm.addTransition("release", "plan", "redesign");
-  sm.addTransition("release", "cleanup-abandoned", "abandoned");
+  wf.addTransition("release", "cleanup", "landed");
+  wf.addTransition("release", "build", "resolved");
+  wf.addTransition("release", "build", "failed");
+  wf.addTransition("release", "plan", "redesign");
+  wf.addTransition("release", "cleanup-abandoned", "abandoned");
 
-  sm.addTransition("cleanup", "done", "DONE");
-  sm.addTransition("cleanup-rejected", "rejected", "DONE");
-  sm.addTransition("cleanup-abandoned", "abandoned", "DONE");
+  wf.addTransition("cleanup", "done", "DONE");
+  wf.addTransition("cleanup-rejected", "rejected", "DONE");
+  wf.addTransition("cleanup-abandoned", "abandoned", "DONE");
 
-  return sm;
+  return wf;
 };

@@ -21,14 +21,14 @@ func write(t *testing.T, path, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
-func dirs(t *testing.T) (configDir, repo string) {
+func dirs(t *testing.T) (personalDir, repo string) {
 	t.Helper()
 	return t.TempDir(), t.TempDir()
 }
 
 func TestLoadMergesPersonalRepoLocalRunAndTaskLayersAndTracksSources(t *testing.T) {
-	configDir, repo := dirs(t)
-	personalFile := filepath.Join(configDir, "lgtm", settings.FileName)
+	personalDir, repo := dirs(t)
+	personalFile := filepath.Join(personalDir, settings.FileName)
 	repoFile := filepath.Join(repo, settings.FileName)
 	localFile := filepath.Join(repo, settings.LocalFileName)
 
@@ -54,7 +54,7 @@ harnesses:
 allowed-programs: [git, go]
 `)
 
-	s, err := settings.Load(configDir, repo,
+	s, err := settings.Load(personalDir, repo,
 		settings.Layer{Source: "run", Doc: []byte(`{"limits": {"claude": {"five_hour": 90}}}`)},
 		settings.Layer{Source: "task T-1", Doc: []byte("models:\n  architect: [neon high]\nlimits:\n  claude: {seven_day: 80}\n")},
 	)
@@ -76,11 +76,11 @@ allowed-programs: [git, go]
 }
 
 func TestTheLocalFileRemovesRepositoryEntriesWithNull(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), "prices: prices.json\nsoul: SOUL.md\nmodels:\n  default: [m]\n  reviewer: [a]\n")
 	write(t, filepath.Join(repo, settings.LocalFileName), "soul: null\nmodels:\n  reviewer: null\n")
 
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 
 	require.NoError(t, err)
 	assert.Empty(t, s.Soul)
@@ -90,9 +90,9 @@ func TestTheLocalFileRemovesRepositoryEntriesWithNull(t *testing.T) {
 }
 
 func TestLoadWithoutFilesNamesThePaths(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 
-	_, err := settings.Load(configDir, repo)
+	_, err := settings.Load(personalDir, repo)
 
 	assert.ErrorContains(t, err, settings.LocalFileName)
 }
@@ -110,12 +110,12 @@ func TestLoadRefusesRemovedOldKeysAsUnknownWithNoMigrationHint(t *testing.T) {
 		{"orchestrator", "orchestrator:\n  soul: SOUL.md\n"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
-			configDir, repo := dirs(t)
-			write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings)
+			personalDir, repo := dirs(t)
+			write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 			repoFile := filepath.Join(repo, settings.FileName)
 			write(t, repoFile, tc.doc)
 
-			_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(personalDir, repo)
 
 			assert.EqualError(t, err, repoFile+":\n  has invalid keys: "+tc.key)
 		})
@@ -123,12 +123,12 @@ func TestLoadRefusesRemovedOldKeysAsUnknownWithNoMigrationHint(t *testing.T) {
 }
 
 func TestLoadRefusesDerivedSourcesKeyAsUnknown(t *testing.T) {
-	configDir, repo := dirs(t)
-	write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings)
+	personalDir, repo := dirs(t)
+	write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 	repoFile := filepath.Join(repo, settings.FileName)
 	write(t, repoFile, "sources: {prices: elsewhere}\n")
 
-	_, err := settings.Load(configDir, repo)
+	_, err := settings.Load(personalDir, repo)
 
 	require.EqualError(t, err, repoFile+":\n  has invalid keys: sources")
 	assert.NotContains(t, err.Error(), "is derived")
@@ -136,11 +136,11 @@ func TestLoadRefusesDerivedSourcesKeyAsUnknown(t *testing.T) {
 
 func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 	t.Run("personal and local layers accepted", func(t *testing.T) {
-		configDir, repo := dirs(t)
-		write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings+"allowed-programs: [git]\n")
+		personalDir, repo := dirs(t)
+		write(t, filepath.Join(personalDir, settings.FileName), minimalSettings+"allowed-programs: [git]\n")
 		write(t, filepath.Join(repo, settings.LocalFileName), "allowed-programs: [git, go]\n")
 
-		s, err := settings.Load(configDir, repo)
+		s, err := settings.Load(personalDir, repo)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{"git", "go"}, s.AllowedPrograms)
@@ -152,12 +152,12 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 		"null":  "allowed-programs: null\n",
 	} {
 		t.Run("repo layer refused with "+name, func(t *testing.T) {
-			configDir, repo := dirs(t)
-			write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings)
+			personalDir, repo := dirs(t)
+			write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 			repoFile := filepath.Join(repo, settings.FileName)
 			write(t, repoFile, doc)
 
-			_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(personalDir, repo)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), repoFile)
@@ -167,10 +167,10 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 		})
 
 		t.Run("run layer refused with "+name, func(t *testing.T) {
-			configDir, repo := dirs(t)
-			write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings)
+			personalDir, repo := dirs(t)
+			write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 
-			_, err := settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: []byte(doc)})
+			_, err := settings.Load(personalDir, repo, settings.Layer{Source: "run", Doc: []byte(doc)})
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "run")
@@ -180,10 +180,10 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 		})
 
 		t.Run("task layer refused with "+name, func(t *testing.T) {
-			configDir, repo := dirs(t)
-			write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings)
+			personalDir, repo := dirs(t)
+			write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 
-			_, err := settings.Load(configDir, repo, settings.Layer{Source: "task T-1", Doc: []byte(doc)})
+			_, err := settings.Load(personalDir, repo, settings.Layer{Source: "task T-1", Doc: []byte(doc)})
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "task T-1")
@@ -194,11 +194,11 @@ func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
 	}
 
 	t.Run("empty program name refused even in local layer", func(t *testing.T) {
-		configDir, repo := dirs(t)
-		write(t, filepath.Join(configDir, "lgtm", settings.FileName), minimalSettings)
+		personalDir, repo := dirs(t)
+		write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 		write(t, filepath.Join(repo, settings.LocalFileName), "allowed-programs: [git, \"\"]\n")
 
-		_, err := settings.Load(configDir, repo)
+		_, err := settings.Load(personalDir, repo)
 
 		assert.Error(t, err)
 	})
@@ -223,7 +223,7 @@ func TestValuesRefusesAllowedProgramsUnconditionally(t *testing.T) {
 }
 
 func TestResolveModelsAndResolveHarnessFollowSpecificityPrecedence(t *testing.T) {
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), `
 prices: prices.json
 models:
@@ -241,7 +241,7 @@ harnesses:
   feature/verify/qa-smoke: codex
 `)
 
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"m-wf-step-slot"}, s.ResolveModels("feature", "review", "task-check", "reviewer"))
@@ -256,15 +256,15 @@ harnesses:
 	assert.Equal(t, "antigravity", s.ResolveHarness("bugfix", "verify", "qa-smoke", "qa"))
 	assert.Equal(t, "codex", s.ResolveHarness("bugfix", "verify", "other", "qa"))
 	assert.Equal(t, "claude", s.ResolveHarness("bugfix", "smoke", "other", "qa"))
-	assert.Empty(t, s.ResolveHarness("bugfix", "smoke", "other", "developer"), "harnesses has no default fallback")
+	assert.Empty(t, s.ResolveHarness("bugfix", "smoke", "other", "developer"), "no entry and no default: the caller falls back to the orchestrator's harness")
 }
 
 func TestLoadValidatesModelsAndHarnessesSelectorsAndEntries(t *testing.T) {
 	t.Run("accepts single model with slash because it is not in file names", func(t *testing.T) {
-		configDir, repo := dirs(t)
+		personalDir, repo := dirs(t)
 		write(t, filepath.Join(repo, settings.FileName), "prices: prices.json\nmodels:\n  default: [provider/model]\n")
 
-		s, err := settings.Load(configDir, repo)
+		s, err := settings.Load(personalDir, repo)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{"provider/model"}, s.Models["default"])
@@ -283,16 +283,15 @@ func TestLoadValidatesModelsAndHarnessesSelectorsAndEntries(t *testing.T) {
 		"selector invalid segment":      "models:\n  ../x: [m]\n",
 		"selector ending in .md":        "models:\n  notes.md: [m]\n",
 		"selector segment ending in md": "models:\n  review/notes.md: [m]\n",
-		"harnesses refuses default":     "harnesses:\n  default: claude\n",
 		"harnesses bad selector":        "harnesses:\n  a/b/c/d: claude\n",
 		"harnesses segment ending md":   "harnesses:\n  notes.md: claude\n",
 		"harnesses empty value":         "harnesses:\n  qa: \"\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			configDir, repo := dirs(t)
+			personalDir, repo := dirs(t)
 			write(t, filepath.Join(repo, settings.FileName), "prices: prices.json\n"+doc)
 
-			_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(personalDir, repo)
 
 			assert.Error(t, err)
 		})
@@ -305,12 +304,12 @@ func TestTheRepositorySettingsFileLoadsWithItsSoul(t *testing.T) {
 	skills, err := filepath.Abs(filepath.Join("..", "..", "skills"))
 	require.NoError(t, err)
 
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), string(reference))
-	write(t, filepath.Join(configDir, "lgtm", settings.FileName),
+	write(t, filepath.Join(personalDir, settings.FileName),
 		"models:\n  default: [m]\nskill-dirs: ["+strconv.Quote(skills)+"]\n")
 
-	s, err := settings.Load(configDir, repo)
+	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 	if s.Soul != "" {
 		_, ok := s.File(repo, s.Soul)
@@ -415,10 +414,10 @@ func TestUnsetKeepsANullThatHidesAKeyOfTheLayersBelow(t *testing.T) {
 
 func loadWith(t *testing.T, files string) func(...settings.Layer) error {
 	t.Helper()
-	configDir, repo := dirs(t)
+	personalDir, repo := dirs(t)
 	write(t, filepath.Join(repo, settings.FileName), files)
 	return func(layers ...settings.Layer) error {
-		_, err := settings.Load(configDir, repo, layers...)
+		_, err := settings.Load(personalDir, repo, layers...)
 		return err
 	}
 }
@@ -450,10 +449,10 @@ func TestCheckChangeProtectsScopesThatLoadedAndAllowsRepairingBrokenOnes(t *test
 	})
 
 	t.Run("run change refused when it breaks a task with values", func(t *testing.T) {
-		configDir, repo := dirs(t)
+		personalDir, repo := dirs(t)
 		write(t, filepath.Join(repo, settings.FileName), minimalSettings)
 		load := func(layers ...settings.Layer) error {
-			s, err := settings.Load(configDir, repo, layers...)
+			s, err := settings.Load(personalDir, repo, layers...)
 			if err != nil {
 				return err
 			}
@@ -499,11 +498,11 @@ func TestCheckChangeProtectsScopesThatLoadedAndAllowsRepairingBrokenOnes(t *test
 	})
 
 	t.Run("custom caller check enforced through load callback", func(t *testing.T) {
-		configDir, repo := dirs(t)
+		personalDir, repo := dirs(t)
 		write(t, filepath.Join(repo, settings.FileName), minimalSettings)
 		known := map[string]bool{"claude": true}
 		load := func(layers ...settings.Layer) error {
-			s, err := settings.Load(configDir, repo, layers...)
+			s, err := settings.Load(personalDir, repo, layers...)
 			if err != nil {
 				return err
 			}
@@ -522,4 +521,59 @@ func TestCheckChangeProtectsScopesThatLoadedAndAllowsRepairingBrokenOnes(t *test
 		assert.Contains(t, err.Error(), "the run would no longer load")
 		assert.Contains(t, err.Error(), "limits.claud: no such harness")
 	})
+}
+
+func TestHarnessesAcceptsDefaultAsTheLeastSpecificSelectorLikeModels(t *testing.T) {
+	personalDir, repo := dirs(t)
+	write(t, filepath.Join(repo, settings.FileName), `
+prices: prices.json
+models:
+  default: [m]
+harnesses:
+  default: codex
+  qa: claude
+`)
+
+	s, err := settings.Load(personalDir, repo)
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude", s.ResolveHarness("feature", "verify", "qa", "qa"), "a role entry wins over default")
+	assert.Equal(t, "codex", s.ResolveHarness("feature", "build", "developer", "developer"), "default answers for every other role")
+}
+
+func TestPersonalDirIsTheLgtmFolderInTheHomeDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	dir, err := settings.PersonalDir()
+
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".lgtm"), dir)
+}
+
+func TestPathsPutThePersonalFileDirectlyInThePersonalDirectory(t *testing.T) {
+	personalDir, repo := dirs(t)
+
+	assert.Equal(t, []string{
+		filepath.Join(personalDir, settings.FileName),
+		filepath.Join(repo, settings.FileName),
+		filepath.Join(repo, settings.LocalFileName),
+	}, settings.Paths(personalDir, repo))
+}
+
+func TestLoadReadsThePersonalSettingsFromTheLgtmFolderOfTheHome(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	personalDir, err := settings.PersonalDir()
+	require.NoError(t, err)
+	personalFile := filepath.Join(home, ".lgtm", settings.FileName)
+	write(t, personalFile, "prices: prices.json\nmodels:\n  default: [from-home]\n")
+
+	s, err := settings.Load(personalDir, repo)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"from-home"}, s.Models["default"])
+	assert.Equal(t, personalFile, s.Sources["models.default"])
 }

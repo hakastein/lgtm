@@ -54,7 +54,7 @@ Propose complete JavaScript workflow(s) and lean YAML settings for the developer
 Fit the workflow(s) to what the repository's commits change: take the roles of the `lgtm` skill that the process needs, add custom roles or specialized workflows (for example a quick-fix or docs workflow reachable via `REROUTED`) where helpful, and leave out steps that have no work there. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
-- the diagram `lgtm workflow draw <name>` draws for each proposed workflow, listing: each role with its slots, `models` and `harnesses` selectors, helpers, and `soul` (if any); required skills; the orchestrator's `soul` (the owner's own when their instructions say how they want to be spoken to, otherwise `SOUL.md` of the `lgtm` skill);
+- the page `lgtm workflow draw <name>` prints for each proposed workflow, saved to a file the owner can open, and next to it: each role with its slots, `models` and `harnesses` selectors, helpers, and `soul` (if any); required skills; the orchestrator's `soul` (the owner's own when their instructions say how they want to be spoken to, otherwise `SOUL.md` of the `lgtm` skill);
 - every `addCommand` of the workflows, naming each program so the owner explicitly approves adding it to `allowed-programs`;
 - proposed roles or skills that neither the owner nor LGTM has yet, for rules and recurring issues recorded in memory or instructions;
 - preparation and cleanup: ask what the owner does before a task starts and after it ends (branch, working tree, test stands, boards or tracker, releases), and propose `git-ops` agent steps (`prepare.md`, `cleanup.md`, or custom instructions), with `addCommand` where a program's result helps the agents;

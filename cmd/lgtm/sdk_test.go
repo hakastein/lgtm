@@ -664,10 +664,22 @@ exports.workflow = () => {
 
 	out, err := w.run(w.repo, "workflow", "draw", "named")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "flowchart")
-	assert.Contains(t, out, "approve")
-	assert.Contains(t, out, "gate")
-	assert.NotContains(t, out, "owner")
+	assert.Contains(t, out, `data-state="approve" data-kind="gate"`)
+	assert.Contains(t, out, `data-state="work" data-kind="agent"`)
+
+	out, err = w.run(w.repo, "workflow", "draw", "named", "--format", "svg", "--theme", "light")
+	require.NoError(t, err, out)
+	assert.True(t, strings.HasPrefix(out, "<svg "), out)
+
+	for want, args := range map[string][]string{
+		`unknown --format "png"`:     {"--format", "png"},
+		`unknown --theme "sepia"`:    {"--format", "svg", "--theme", "sepia"},
+		"--theme needs --format svg": {"--theme", "light"},
+	} {
+		out, err = w.run(w.repo, append([]string{"workflow", "draw", "named"}, args...)...)
+		require.Error(t, err, args)
+		assert.Contains(t, out, want, args)
+	}
 
 	out, err = w.run(w.repo, "workflow", "show", "named")
 	require.NoError(t, err, out)

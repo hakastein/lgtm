@@ -118,7 +118,7 @@ func Walk(ctx context.Context, snap *Snapshot, inputs []WalkInput) (*WalkResult,
 	for stepCount := 0; stepCount < maxWalkSteps; stepCount++ {
 		st, ok := snap.Graph.Step(cur)
 		if !ok {
-			return res, fmt.Errorf("unknown state %q", cur)
+			return res, fmt.Errorf("unknown step %q", cur)
 		}
 		if st.Kind == KindExit {
 			res.Exit = cur

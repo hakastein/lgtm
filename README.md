@@ -149,7 +149,7 @@ A minor fix found by CI or on the pull request goes to `developer` at `minor-fix
 
 ## Why
 
-- **Your process in real code.** Define steps, roles, dynamic briefs, multi-role outcome predicates, runtime task guards, and programs that run when a step starts in JavaScript using the typed LGTM SDK (`require("lgtm")`), with zero hardcoded workflow assumptions in the engine.
+- **Your process in real code.** Define steps, roles, dynamic briefs, multi-role outcome predicates, and runtime task guards in JavaScript using the typed LGTM SDK (`require("lgtm")`), with zero hardcoded workflow assumptions in the engine. `addCommand` runs a program when a step starts and hands its output to the step's agents; `addLaunchInstruction` tells the orchestrator how to launch an agent, printed with the launch as `launch-instructions` and kept out of the agent's brief.
 - **Explicit outcomes and safe loops.** Every slot and gate declares its outcomes with meanings. `lgtm task report` validates every agent report against those outcomes, and `lgtm task advance` evaluates transition conditions and exact edge-counted `limit(n)` guards. Loops with no `limit` and no gate build and are marked with warnings in `lgtm check` and `lgtm workflow draw`.
 - **Snapshot isolation with live environment settings.** Each task freezes its workflow modules and built graph at `lgtm task create` so edits on disk never disrupt running tasks, while `models`, `harnesses`, `limits`, `hooks`, and `allowed-programs` stay live.
 - **You approve before code is written.** Every design reaches you once, whole: the cause, module boundaries, what a lead thinks is excess, and security threats with checkable measures.

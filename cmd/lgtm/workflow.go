@@ -13,10 +13,13 @@ import (
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
+const workflowLocations = "Workflows are read from <repo>/.lgtm/workflows/*.js (source: repo) and ~/.lgtm/workflows/*.js (source: personal); the repository one wins a name clash."
+
 func workflowCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "workflow",
 		Short: "List, draw, inspect, and walk JavaScript workflows",
+		Long:  "List, draw, inspect, and walk JavaScript workflows.\n" + workflowLocations,
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -28,6 +31,7 @@ func workflowListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List discovered workflows with their descriptions as YAML",
+		Long:  "List discovered workflows with their descriptions as YAML.\n" + workflowLocations,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			main, err := mainRepo()

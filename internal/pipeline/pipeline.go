@@ -144,11 +144,8 @@ func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string
 		return a.Seq - b.Seq
 	})
 
-	if len(liveModels) <= 1 {
-		model := ""
-		if len(liveModels) == 1 {
-			model = liveModels[0]
-		}
+	if len(liveModels) == 1 {
+		model := liveModels[0]
 		var openAny, openModel, doneAny, doneModel *LaunchReport
 		for i := range active {
 			r := &active[i]

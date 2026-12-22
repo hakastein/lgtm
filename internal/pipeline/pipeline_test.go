@@ -153,18 +153,6 @@ func TestMatchLaunchReportsHandlesSingleMultiModelLiveSwitchesAndSuperseding(t *
 		assert.Equal(t, 2, shrunk[0].Report.Seq, "surviving model A's PASS must win over dropped model B's open row")
 		assert.Equal(t, "PASS", shrunk[0].Report.Outcome)
 	})
-
-	t.Run("command role with no live models returns one empty-model slot", func(t *testing.T) {
-		reports := []pipeline.LaunchReport{
-			{Seq: 1, Slot: "ci", Attempt: 1, Role: "ci", Model: "", Outcome: "PASS"},
-		}
-
-		matched := pipeline.MatchLaunchReports(reports, "ci", nil)
-		require.Len(t, matched, 1)
-		assert.Empty(t, matched[0].Model)
-		require.NotNil(t, matched[0].Report)
-		assert.Equal(t, 1, matched[0].Report.Seq)
-	})
 }
 
 func TestTaskAnswersReturnsActiveNonSupersededReportsInOrder(t *testing.T) {

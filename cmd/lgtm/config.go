@@ -16,7 +16,7 @@ func configCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "config",
 		Short: "Print merged settings and their sources as YAML, or manage run/task overrides",
-		Long: "Print the merged settings as YAML, with sources naming which layer set each key (personal file, lgtm.yaml, lgtm.local.yaml, run, or task <id>).\n" +
+		Long: "Print the merged settings as YAML, with sources naming which layer set each key (~/.lgtm/lgtm.yaml, lgtm.yaml, lgtm.local.yaml, run, or task <id>).\n" +
 			"Use --task <id> to include a task's overrides. Exits 1 if settings do not load.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

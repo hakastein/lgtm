@@ -46,6 +46,9 @@ Typical orchestrator flow:
   5. lgtm task advance <id> [event]                 advance a task once launches report or the owner decides at a gate
   6. lgtm task show / task list                     inspect one task or all tasks at any time
 
+Workflows are read from <repo>/.lgtm/workflows/*.js and ~/.lgtm/workflows/*.js; the repository one wins a name clash.
+Settings are read from ~/.lgtm/lgtm.yaml, <repo>/lgtm.yaml and <repo>/lgtm.local.yaml; a later file overrides an earlier one.
+
 Read commands (check, config, limits, report, workflow list/draw/show/walk, task list, task show) never change run state.
 State-changing commands (run start, task create/report/relaunch/advance/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
 Run "lgtm <command> --help" for flags and details.`,

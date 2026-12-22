@@ -1,11 +1,9 @@
 "use strict";
 
 const { Workflow, Step, Gate, limit, file } = require("lgtm");
-const { epicBranch, architect, testWriter, developer, llamer, qa, gitOps, ci } = require("./roles");
+const { epicBranchRule, addTargetBranch, architect, testWriter, developer, llamer, qa, gitOps, ci } = require("./roles");
 
-const target = `Target branch: ${epicBranch}.`;
-
-exports.description = `A task of the epic on ${epicBranch}: design, optional tests, code, LLaMer review, QA, a pull request into ${epicBranch}; triage decides what is fixed, doubts go to the owner`;
+exports.description = "One task: design, optional tests, code, LLaMer review, QA, a pull request into the branch of its parent epic, or into the default branch when it has none; triage decides what is fixed, doubts go to the owner";
 
 exports.workflow = () => {
   const wf = new Workflow("quick");
@@ -17,8 +15,14 @@ exports.workflow = () => {
       gitOps
         .slot((b) => {
           b.addInstruction(file("prepare.md"));
-          b.addInstruction(target);
-          b.addInstruction(`When ${epicBranch} does not exist on the remote, create it from origin/main and push it first.`);
+          b.addInstruction(
+            "Determine the target branch from the task: the branch of its parent epic when the tracker or the task's text names one, the remote's default branch otherwise."
+          );
+          b.addInstruction(epicBranchRule);
+          b.addInstruction("When the parent epic has no branch yet, create it from the remote's default branch and push it first.");
+          b.addInstruction(
+            "Create the task branch from the target branch on the remote. Start `Base:` with the target branch's name without the remote: later steps take the target branch from there."
+          );
         })
         .addOutcome("DONE", "task branch and worktree are ready")
     )
@@ -56,6 +60,7 @@ exports.workflow = () => {
     new Step(
       developer
         .slot((b, task) => {
+          addTargetBranch(b, task);
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("tests"));
           b.addAttachment(task.lastAnswer("review-triage"));
@@ -71,7 +76,7 @@ exports.workflow = () => {
     "review",
     new Step(
       llamer
-        .slot()
+        .slot(addTargetBranch)
         .addOutcome("PASS", "LLaMer found nothing")
         .addOutcome("NEEDS_FIX", "LLaMer reported findings")
     )
@@ -84,6 +89,7 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.resume(architect);
           b.addInstruction(file(".lgtm/workflows/review-triage-scope.md"));
+          addTargetBranch(b, task);
           b.addAttachment(task.answers("review"));
         })
         .addOutcome("PASS", "every finding is dropped")
@@ -141,9 +147,10 @@ exports.workflow = () => {
     "pr",
     new Step(
       ci
-        .slot((b) => {
+        .slot((b, task) => {
           b.addInstruction(file("minor-fix.md"));
-          b.addInstruction(`${target} The pull request goes into ${epicBranch}.`);
+          addTargetBranch(b, task);
+          b.addInstruction("The pull request goes into the target branch.");
         })
         .addOutcome("PASS", "pull request open and CI green")
         .addOutcome("FAIL", "CI failed on the branch")
@@ -152,8 +159,11 @@ exports.workflow = () => {
 
   wf.addStep(
     "landing",
-    new Gate(`Review the pull request into ${epicBranch} and decide whether to land it.`)
-      .addOutcome("LANDED", "pull request merged into the epic branch")
+    new Gate((b, task) => {
+      b.addInstruction("Review the pull request into the target branch and decide whether to land it.");
+      addTargetBranch(b, task);
+    })
+      .addOutcome("LANDED", "pull request merged into the target branch")
       .addOutcome("FIX", "send the named remarks to development")
       .addOutcome("ABANDONED", "abandon the task")
   );
@@ -162,9 +172,9 @@ exports.workflow = () => {
     "cleanup",
     new Step(
       gitOps
-        .slot((b) => {
+        .slot((b, task) => {
           b.addInstruction(file("cleanup.md"));
-          b.addInstruction(target);
+          addTargetBranch(b, task);
         })
         .addOutcome("DONE", "worktree and landed task branch cleaned up")
     )

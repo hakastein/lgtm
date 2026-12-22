@@ -370,7 +370,7 @@ func reportCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "report",
 		Short: "Serve the HTML report of run time, tokens and cost",
-		Long: "Ingest recorded session journals and serve an HTML report of time, tokens, cache, cost and owner waiting by task, role, model and session.\n" +
+		Long: "Ingest recorded session journals and serve an HTML report of time, tokens, cache, cost and owner waiting by task, role, model, harness and session.\n" +
 			"Prints the local URL to stdout and serves until stopped (Ctrl+C). Use --open to open the URL in a browser.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

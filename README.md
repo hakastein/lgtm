@@ -157,7 +157,7 @@ A minor fix found by CI or on the pull request goes to `developer` at `minor-fix
 - **One concern per agent.** Narrow parallel slots (`task`, `tests`, `security-check`, `architect-check`) catch more defects than one general review pass.
 - **State lives outside the context.** `lgtm` stores every task's step, briefs, reports, and history in SQLite, so context compaction loses nothing.
 - **A run stops before your subscriptions run out.** `lgtm` reads harness subscription windows, warns the orchestrator near a limit, and holds launches on that harness until reset.
-- **You see what a run cost.** Harness hooks record sessions; `lgtm report` aggregates time, tokens with cache, API-equivalent cost, and owner wait time by task (with workflow and reason), role, model, and session.
+- **You see what a run cost.** Harness hooks record sessions; `lgtm report` aggregates time, tokens with cache, API-equivalent cost, and owner wait time by task (with workflow and reason), role, model, harness, and session.
 
 Every decision and its basis: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).
 

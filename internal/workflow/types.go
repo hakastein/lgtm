@@ -1,5 +1,5 @@
 // Package workflow executes JavaScript workflows written against the embedded LGTM SDK on cliche,
-// builds and validates their graphs, draws Mermaid diagrams, computes step briefs, evaluates transitions,
+// builds and validates their graphs, computes step briefs, evaluates transitions,
 // runs the commands of an entered step, and walks workflows without agents.
 package workflow
 

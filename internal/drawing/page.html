@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}} · LGTM workflow</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --page: #0d1117; --text: #e6edf3; --muted: #9ea8b4; --line: #4a5563; --box: #1b222c;
+    --main: #58a6ff; --back: #f0883e; --gate: #d29922; --start: #3fb950; --ends: #f85149; }
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: light; --page: #ffffff; --text: #1f2328; --muted: #59636e; --line: #afb8c1; --box: #ffffff;
+      --main: #0969da; --back: #bc4c00; --gate: #9a6700; --start: #1a7f37; --ends: #cf222e; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1680px; margin: 0 auto; padding: 20px 24px 40px; }
+  h1 { margin: 0; font-size: 20px; } h2 { margin: 16px 0 8px; font-size: 15px; } h2 span { color: var(--muted); font-weight: 400; }
+  p { margin: 4px 0 0; color: var(--muted); max-width: 90ch; } p b { color: var(--text); } .warn { color: var(--ends); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 14px 0 10px; font-size: 12.5px; color: var(--muted); }
+  .bar i { display: inline-block; width: 22px; border-top: 3px solid; vertical-align: middle; margin-right: 6px; }
+  .pane { border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 10px; overflow-x: auto;
+    background: radial-gradient(color-mix(in srgb, var(--text) 13%, transparent) 1px, transparent 1px) 0 0 / 20px 20px; }
+  .pane svg { display: block; margin: 0 auto; height: auto; max-width: max(100%, 860px); }
+  [hidden] { display: none; }
+  .state, .line, .tag[data-leads] { cursor: pointer; } .state { outline: none; }
+  .state:hover > .shape, .tag[data-leads]:hover .shape { filter: brightness(1.2); }
+  .line:hover .stroke, .line.on .stroke { stroke-width: 5; }
+  .names { display: none; } .names.on { display: inline; } .count.off { display: none; }
+  .open > .shape { fill: color-mix(in srgb, var(--main) 24%, var(--box)); }
+  .current > .shape { stroke: var(--start); stroke-width: 4; fill: color-mix(in srgb, var(--start) 20%, var(--box)); }
+  .state:focus-visible > .shape, .picked > .shape { stroke: var(--main); stroke-width: 4; }
+  #details { margin-top: 14px; min-height: 150px; color: var(--muted); font-size: 13px; }
+  #details h3 { margin: 0 0 4px; font-size: 14px; color: var(--text); } #details h3 span { font-weight: 400; color: var(--muted); }
+  #details td { padding: 2px 18px 2px 0; vertical-align: top; } #details b { color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <h1>{{.Name}}</h1>
+  {{with .Description}}<p>{{.}}</p>{{end}}
+  {{with .Step}}<p>The task is on <b>{{.}}</b>.</p>{{end}}
+  {{range .Loops}}<p class="warn">Loop {{.}} has no limit and no gate: it may never end.</p>{{end}}
+  <div class="bar">
+    <span><i style="color:var(--main)"></i>main path</span>
+    <span><i style="color:var(--back)"></i>return</span>
+    <span><i style="color:var(--gate)"></i>owner decides</span>
+    <span><i style="color:var(--muted)"></i>other</span>
+    <span><i style="color:var(--ends)"></i>ends the task early</span>
+  </div>
+  {{range .Levels}}<section data-level="{{.Box}}"{{if .Box}} hidden{{end}}>
+    {{if .Box}}<h2><span>{{range .Outer}}{{.}} › {{end}}</span>{{.Box}}</h2>{{end}}
+    <div class="pane">{{.Drawing}}</div>
+  </section>
+  {{end}}
+  <div id="details" aria-live="polite"></div>
+</main>
+<script>
+const data = {{.Data}};
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const details = document.getElementById("details"), outcomes = {};
+for (const [step, s] of Object.entries(data.steps)) for (const o of s.outcomes || []) outcomes[o.id] = { ...o, step };
+
+const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+
+function table(list) {
+  const t = document.createElement("table");
+  for (const o of list) {
+    const row = t.insertRow();
+    row.insertCell().append(element("b", o.label));
+    row.insertCell().textContent = o.routes.join(", then ");
+    row.insertCell().textContent = o.meaning;
+  }
+  return t;
+}
+
+function describe(name, note, list) {
+  const head = element("h3", name);
+  if (note) head.append(element("span", " · " + note));
+  details.replaceChildren(head, table(list));
+}
+
+function open(box) {
+  const chain = ["", ...(data.boxes[box] || [])];
+  for (const s of $$("section")) s.hidden = !chain.includes(s.dataset.level);
+  for (const s of $$(".state[data-kind=workflow]")) s.classList.toggle("open", chain.includes(s.dataset.state));
+}
+
+function clear() {
+  for (const c of ["picked", "on", "off"]) for (const e of $$("." + c)) e.classList.remove(c);
+  details.textContent = "Select a step or a line to see its outcomes.";
+}
+
+function light(line) {
+  line.classList.add("on");
+  for (const n of $$(".names, .count", line.closest("svg"))) {
+    if (n.dataset.takes === line.dataset.takes) n.classList.add(n.matches(".names") ? "on" : "off");
+  }
+}
+
+function pickState(el) {
+  const id = el.dataset.state, step = data.steps[id];
+  el.classList.add("picked");
+  for (const line of $$(".line", el.closest("svg"))) if (line.dataset.a === id) light(line);
+  describe(id, step ? step.who : "", step ? step.outcomes : []);
+}
+
+// Opens the nested workflow of a step and selects the step there.
+function go(step) {
+  const boxes = data.steps[step].boxes, box = boxes.length ? boxes.at(-1) : "";
+  if (box) open(box);
+  const level = $$("section").find(s => s.dataset.level === box);
+  pickState($$(".state", level).find(s => s.dataset.state === step));
+  level.scrollIntoView({ block: "nearest" });
+}
+
+function pickLine(el) {
+  const list = [...new Set(el.dataset.takes.split(" ").map(t => outcomes[t.split(".")[0]]))];
+  light(el);
+  const steps = [...new Set(list.map(o => o.step))];
+  describe(steps[0], data.steps[steps[0]].who, list.filter(o => o.step === steps[0]));
+  for (const s of steps.slice(1)) {
+    const kept = [...details.childNodes];
+    describe(s, data.steps[s].who, list.filter(o => o.step === s));
+    details.prepend(...kept);
+  }
+}
+
+function select(target) {
+  const el = target.closest(".tag[data-leads], .line, .state"), picked = el && el.classList.contains("picked");
+  clear();
+  if (!el || picked) return;
+  if (el.dataset.leads) return go(el.dataset.leads);
+  if (el.dataset.kind === "workflow") return open(el.dataset.state);
+  el.matches(".state") ? pickState(el) : pickLine(el);
+}
+
+document.querySelector("main").addEventListener("click", e => { if (e.target.closest(".pane")) select(e.target); });
+for (const s of $$(".state")) {
+  s.tabIndex = 0;
+  s.setAttribute("role", "button");
+  s.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(s); } });
+}
+open(data.open);
+clear();
+</script>
+</body>
+</html>

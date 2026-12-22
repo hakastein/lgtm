@@ -507,7 +507,7 @@ exports.workflow = () => {
 
 	out, err = w.run(w.repo, "workflow", "draw", "--task", "T-1")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "flowchart")
+	assert.Contains(t, out, "The task is on <b>rerouted</b>")
 }
 
 func TestLiveModelsRelaunchPathPreservationModelUpdateAndConcurrentReports(t *testing.T) {

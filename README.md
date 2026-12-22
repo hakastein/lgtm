@@ -4,146 +4,16 @@ A development workflow engine that agents run and you control. LGTM is the confi
 
 You hand over a queue of tasks. An orchestrator discovers the repository's workflows, creates each task on the workflow that fits, and drives it through design, design review, your approval, worktree preparation, TDD tests, development, parallel review passes, QA, CI, landing, and cleanup. Each workflow is a JavaScript module using `require("lgtm")` that says only what the process is, while the model and harness of every role, limits, hooks, and allowed programs live in lean YAML settings. `lgtm` snapshots every task's workflow at creation, validates declared outcomes on every report, enforces transition order and loop limits, runs the programs a step lists when a task enters it, and checks your setup before a run starts.
 
-The reference workflow in [skills/setup-lgtm/workflows/task.js](skills/setup-lgtm/workflows/task.js) (with shared roles in [skills/setup-lgtm/workflows/roles.js](skills/setup-lgtm/workflows/roles.js)), drawn by `lgtm workflow draw task`:
+The reference workflow in [skills/setup-lgtm/workflows/task.js](skills/setup-lgtm/workflows/task.js) (with shared roles in [skills/setup-lgtm/workflows/roles.js](skills/setup-lgtm/workflows/roles.js)), drawn by `lgtm workflow draw task --format svg`:
 
-```mermaid
-flowchart LR
-  start(( )) ==> s0
-  subgraph s0 ["plan"]
-    direction LR
-    s1["design<br/><small>architect</small>"]
-    s2["design-review<br/><small>lead, security-assessment (security)</small>"]
-    s3{{"approval<br/><small>gate</small>"}}
-    s4["prepare<br/><small>git-ops</small>"]
-    s5(("approved"))
-    s6(("rejected"))
-    s7(("rerouted"))
-    s1 -->|"DONE"| s2
-    s1 -->|"rerouted"| s7
-    s2 -->|"DONE"| s3
-    s3 -->|"APPROVED"| s4
-    s1 <---|"CHANGES_REQUESTED"| s3
-    s3 -->|"REJECTED"| s6
-    s3 -->|"rerouted"| s7
-    s4 -->|"DONE"| s5
-  end
-  subgraph s8 ["build"]
-    direction LR
-    s9["tests<br/><small>test-writer</small>"]
-    s10["development<br/><small>developer</small>"]
-    s11["review<br/><small>task (reviewer), tests (reviewer), security-check (security), architect-check (architect)</small>"]
-    s12["review-triage<br/><small>architect</small>"]
-    s13{{"review-gate<br/><small>gate</small>"}}
-    s14(("reviewed"))
-    s15(("redesign"))
-    s16(("rejected"))
-    s17(("abandoned"))
-    s18(("rerouted"))
-    s9 -->|"DONE"| s10
-    s9 -->|"DESIGN_DOES_NOT_FIT"| s13
-    s10 -->|"DONE"| s11
-    s10 -->|"DESIGN_DOES_NOT_FIT"| s13
-    s11 -->|"PASS"| s14
-    s11 -->|"NEEDS_FIX"| s12
-    s10 <-.-|"FIX ≤ 3"| s12
-    s12 -->|"FIX"| s13
-    s9 <-.-|"FIX_TESTS ≤ 3"| s12
-    s12 -->|"FIX_TESTS"| s13
-    s12 -->|"REDESIGN"| s13
-    s13 -->|"PASS"| s14
-    s10 <---|"NEEDS_FIX"| s13
-    s9 <---|"FIX_TESTS"| s13
-    s13 -->|"REDESIGN"| s15
-    s13 -->|"REJECTED"| s16
-    s13 -->|"ABANDONED"| s17
-    s13 -->|"rerouted"| s18
-  end
-  subgraph s19 ["verify"]
-    direction LR
-    s20["qa<br/><small>qa</small>"]
-    s21["qa-triage<br/><small>architect</small>"]
-    s22{{"qa-gate<br/><small>gate</small>"}}
-    s23(("verified"))
-    s24(("failed"))
-    s25(("redesign"))
-    s26(("abandoned"))
-    s20 -->|"PASS"| s23
-    s20 -->|"FAIL"| s21
-    s21 -->|"PASS"| s23
-    s21 -.->|"NEEDS_FIX ≤ 3"| s24
-    s21 -->|"NEEDS_FIX"| s22
-    s21 -->|"NEEDS_DECISION"| s22
-    s22 -->|"PASS"| s23
-    s22 -->|"NEEDS_FIX"| s24
-    s22 -->|"REDESIGN"| s25
-    s22 -->|"ABANDONED"| s26
-  end
-  subgraph s27 ["release"]
-    direction LR
-    s28["ci<br/><small>ci</small>"]
-    s29{{"landing<br/><small>gate</small>"}}
-    s30["minor-fix<br/><small>developer</small>"]
-    s31["resolve-conflicts<br/><small>developer</small>"]
-    s32(("landed"))
-    s33(("resolved"))
-    s34(("failed"))
-    s35(("redesign"))
-    s36(("abandoned"))
-    s28 -->|"PASS"| s29
-    s28 -.->|"FAIL ≤ 3"| s34
-    s28 -->|"FAIL"| s29
-    s28 -.->|"MINOR_FIX ≤ 2"| s30
-    s28 -->|"MINOR_FIX"| s29
-    s28 -.->|"CONFLICT ≤ 3"| s31
-    s28 -->|"CONFLICT"| s29
-    s29 -->|"LANDED"| s32
-    s29 -->|"MINOR_FIX"| s30
-    s29 -->|"CONFLICT"| s31
-    s29 -->|"NEEDS_FIX"| s34
-    s29 -->|"REDESIGN"| s35
-    s29 -->|"ABANDONED"| s36
-    s28 <---|"DONE"| s30
-    s30 -->|"NEEDS_FIX"| s34
-    s31 -->|"DONE"| s33
-  end
-  s37["cleanup<br/><small>git-ops</small>"]
-  s38["cleanup-rejected<br/><small>git-ops</small>"]
-  s39["cleanup-abandoned<br/><small>git-ops</small>"]
-  s40(["done"])
-  s41(["rejected"])
-  s42(["abandoned"])
-  s43(["rerouted"])
-  s0 -->|"approved"| s8
-  s0 -->|"rejected"| s38
-  s0 -->|"rerouted"| s43
-  s8 -->|"reviewed"| s19
-  s0 <---|"redesign"| s8
-  s8 -->|"rejected"| s38
-  s8 -->|"abandoned"| s39
-  s8 -->|"rerouted"| s43
-  s19 -->|"verified"| s27
-  s8 <---|"failed"| s19
-  s0 <---|"redesign"| s19
-  s19 -->|"abandoned"| s39
-  s27 -->|"landed"| s37
-  s8 <---|"resolved"| s27
-  s8 <---|"failed"| s27
-  s0 <---|"redesign"| s27
-  s27 -->|"abandoned"| s39
-  s37 -->|"DONE"| s40
-  s38 -->|"DONE"| s41
-  s39 -->|"DONE"| s42
-  classDef gate fill:#fff4d6,stroke:#d28e05
-  classDef final fill:#eee,stroke:#888,color:#555
-  class s3,s13,s22,s29 gate
-  class s5,s6,s7,s14,s15,s16,s17,s18,s23,s24,s25,s26,s32,s33,s34,s35,s36,s40,s41,s42,s43 final
-  %% review-triage --FIX--> development ≤ 3
-  %% review-triage --FIX_TESTS--> tests ≤ 3
-  %% qa-triage --NEEDS_FIX--> verify/failed ≤ 3
-  %% ci --FAIL--> release/failed ≤ 3
-  %% ci --MINOR_FIX--> minor-fix ≤ 2
-  %% ci --CONFLICT--> resolve-conflicts ≤ 3
-```
+<a href="https://hakastein.github.io/lgtm/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/workflow-dark.svg">
+    <img alt="One pass of a task through the reference workflow: plan, build, verify, release and cleanup, with one return from review to development" src="docs/workflow-light.svg">
+  </picture>
+</a>
+
+The picture plays one pass of a task. On the [interactive page](https://hakastein.github.io/lgtm/), open a nested workflow and select a step or a line to see its outcomes, what they mean and where they lead.
 
 A minor fix found by CI or on the pull request goes to `developer` at `minor-fix` (without helpers) and back to `ci`; everything larger goes back through `build`. When the branch conflicts with the target branch, `developer` resolves conflicts at `resolve-conflicts` and the task passes tests, development, review, QA, and CI again. A task that belongs on another workflow exits through `rerouted` with its collected answers as material for the new task.
 
@@ -289,7 +159,7 @@ Every key, path, and command contract: [SETTINGS.md](skills/setup-lgtm/SETTINGS.
 |---|---|
 | `lgtm run start` | starts (or keeps) the repository's run, writes `.lgtm/.gitignore` when it is missing, and prints the run directory as YAML |
 | `lgtm workflow list` | lists discovered workflows as YAML |
-| `lgtm workflow draw [<name> \| --task <id>]` | draws a workflow (or a task's snapshotted graph with current step and loop counts) as a Mermaid flowchart |
+| `lgtm workflow draw [<name> \| --task <id>] [--format html\|svg] [--theme dark\|light]` | prints a workflow drawn as nested state machines: an interactive HTML page (the default) or an animated SVG picture; with `--task`, the task's snapshotted graph with its current step and the used part of every limit |
 | `lgtm workflow show [<name> \| --task <id>]` | prints a workflow's built graph (and with `--task`, current step and counts) as YAML |
 | `lgtm workflow walk <name> [step-outcome]…` | walks a workflow in memory by given outcomes without launching agents; lists the commands of each brief and runs none |
 | `lgtm check [workflow]` | validates workflows and settings, warns on unlimited loops, probes briefs and checks each command's program against `allowed-programs` and `PATH` without running it, and verifies prices, hooks, and limits |

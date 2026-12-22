@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -916,7 +915,7 @@ exports.workflow = () => {
 	assert.Contains(t, err.Error(), "check")
 }
 
-func TestUnlimitedLoopBuildsIsReportedAndMarkedOnDiagram(t *testing.T) {
+func TestUnlimitedLoopBuildsAndIsReported(t *testing.T) {
 	snap := mustBuild(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
@@ -939,74 +938,6 @@ exports.workflow = () => {
 	require.Len(t, loops, 1)
 	assert.Contains(t, loops[0], "code")
 	assert.Contains(t, loops[0], "review")
-
-	diagram := snap.Graph.Mermaid("", nil)
-	assert.Contains(t, diagram, "flowchart")
-	assert.Contains(t, diagram, "WARN")
-	assert.Contains(t, diagram, "may not end")
-	assert.Contains(t, diagram, "unlimited")
-}
-
-func TestMermaidDrawsStepsAgentsOutcomesLimitsCountsAndCurrentState(t *testing.T) {
-	snap := mustBuild(t, `
-const { Workflow, Step, Gate, Role, limit } = require("lgtm");
-const dev = new Role("dev");
-const rev = new Role("rev");
-exports.description = "diagram test";
-exports.workflow = () => {
-  const sm = new Workflow("wf");
-  sm.addStep("code", new Step(dev.slot().addOutcome("DONE", "coded")));
-  sm.addStep("review", new Step(rev.slot().addOutcome("PASS", "ok").addOutcome("FIX", "fix")));
-  sm.addStep("gate", new Gate("decide").addOutcome("PASS", "ok"));
-  sm.addExit("done");
-  sm.setStartStep("code");
-  sm.addTransition("code", "review", "DONE");
-  sm.addTransition("review", "code", "FIX", limit(3));
-  sm.addTransition("review", "gate", "FIX");
-  sm.addTransition("review", "done", "PASS");
-  sm.addTransition("gate", "done", "PASS");
-  return sm;
-};
-`)
-
-	plain := snap.Graph.Mermaid("", nil)
-	assert.Contains(t, plain, "code")
-	assert.Contains(t, plain, "dev")
-	assert.Contains(t, plain, "review")
-	assert.Contains(t, plain, "rev")
-	assert.Contains(t, plain, "gate")
-	assert.Contains(t, plain, "DONE")
-	assert.Contains(t, plain, "FIX")
-	assert.Contains(t, plain, "3")
-	assert.NotContains(t, plain, "current")
-
-	taken := map[workflow.TransitionKey]int{{From: "review", Idx: 0}: 2}
-	active := snap.Graph.Mermaid("review", taken)
-	assert.Contains(t, active, "2/3")
-	assert.Contains(t, active, "current")
-}
-
-func TestMermaidDrawsAGateWithTheGateClassAndNoOwnerOrCodeShape(t *testing.T) {
-	snap := mustBuild(t, `
-const { Workflow, Step, Gate, Role } = require("lgtm");
-const dev = new Role("dev");
-exports.description = "gate diagram";
-exports.workflow = () => {
-  const sm = new Workflow("wf");
-  sm.addStep("work", new Step(dev.slot().addOutcome("DONE", "ok")));
-  sm.addStep("approve", new Gate("decide").addOutcome("PASS", "ship"));
-  sm.addExit("done");
-  sm.setStartStep("work");
-  sm.addTransition("work", "approve", "DONE");
-  sm.addTransition("approve", "done", "PASS");
-  return sm;
-};
-`)
-	diagram := snap.Graph.Mermaid("", nil)
-	assert.Contains(t, diagram, "classDef gate")
-	assert.Regexp(t, `class \S+ gate`, diagram)
-	assert.NotContains(t, diagram, "owner")
-	assert.NotContains(t, diagram, "classDef code")
 }
 
 func TestUnlimitedLoopThroughAGateIsNotReportedBecauseTheGateIsADecision(t *testing.T) {
@@ -1029,55 +960,8 @@ exports.workflow = () => {
 	assert.Empty(t, snap.Graph.Unlimited())
 }
 
-func TestMermaidLinkStyleMatchesEmittedSubgraphEdgeOrderAndDrawsDescriptivePredicateLabels(t *testing.T) {
-	t.Run("linkStyle index points at unlimited subgraph edge, not top-level exit edge", func(t *testing.T) {
-		snap := mustBuild(t, `
-const { Workflow, Step, Gate, Role } = require("lgtm");
-const dev = new Role("dev");
-exports.description = "subgraph unlimited loop";
-exports.workflow = () => {
-  const sub = new Workflow("sub");
-  sub.addStep("work", new Step(dev.slot().addOutcome("LOOP", "again").addOutcome("DONE", "ok")));
-  sub.addExit("out");
-  sub.setStartStep("work");
-  sub.addTransition("work", "work", "LOOP");
-  sub.addTransition("work", "out", "DONE");
-
-  const sm = new Workflow("wf");
-  sm.addStep("sub", sub);
-  sm.addExit("done");
-  sm.setStartStep("sub");
-  sm.addTransition("sub", "done", "out");
-  return sm;
-};
-`)
-		diagram := snap.Graph.Mermaid("", nil)
-		var edges []string
-		var linkIndices []int
-		linkRe := regexp.MustCompile(`^\s*linkStyle\s+(\d+)\b`)
-		for _, line := range strings.Split(diagram, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.Contains(trimmed, "==>") ||
-				strings.Contains(trimmed, "-->") ||
-				strings.Contains(trimmed, "<---") ||
-				strings.Contains(trimmed, "-.->") ||
-				strings.Contains(trimmed, "<-.-") {
-				edges = append(edges, trimmed)
-			}
-			if m := linkRe.FindStringSubmatch(line); m != nil {
-				idx, err := strconv.Atoi(m[1])
-				require.NoError(t, err)
-				linkIndices = append(linkIndices, idx)
-			}
-		}
-		require.NotEmpty(t, linkIndices, "unlimited loop must emit linkStyle:\n%s", diagram)
-		for _, idx := range linkIndices {
-			require.Less(t, idx, len(edges), "linkStyle index %d out of range:\n%s", idx, diagram)
-			assert.Contains(t, edges[idx], "LOOP", "linkStyle %d highlighted wrong edge %q:\n%s", idx, edges[idx], diagram)
-		}
-	})
-
-	t.Run("unlabeled predicates draw descriptive labels instead of cond", func(t *testing.T) {
+func TestUnlabeledPredicatesGetDescriptiveLabels(t *testing.T) {
+	t.Run("a predicate is named by its outcomes", func(t *testing.T) {
 		snap := mustBuild(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const rev = new Role("rev");
@@ -1093,10 +977,10 @@ exports.workflow = () => {
   return sm;
 };
 `)
-		diagram := snap.Graph.Mermaid("", nil)
-		assert.Contains(t, diagram, "CLEAN")
-		assert.Contains(t, diagram, "FOUND")
-		assert.NotContains(t, diagram, `"cond"`)
+		transitions := snap.Graph.Transitions["review"]
+		require.Len(t, transitions, 2)
+		assert.Contains(t, transitions[0].Label, "CLEAN")
+		assert.Contains(t, transitions[1].Label, "FOUND")
 	})
 
 	t.Run("unlabeled negated and comparison predicates preserve operators and stay distinct", func(t *testing.T) {
@@ -1122,9 +1006,6 @@ exports.workflow = () => {
 		assert.NotEqual(t, negTrans[0].Label, negTrans[1].Label, "!r.any(FAIL) and r.any(FAIL) must have distinct labels")
 		assert.Contains(t, negTrans[0].Label, "!")
 		assert.NotContains(t, negTrans[1].Label, "!")
-		negDiagram := negSnap.Graph.Mermaid("", nil)
-		assert.Contains(t, negDiagram, `|"!any(FAIL)"|`)
-		assert.Contains(t, negDiagram, `|"any(FAIL)"|`)
 
 		cmpSnap := mustBuild(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
@@ -1148,9 +1029,6 @@ exports.workflow = () => {
 		assert.NotEqual(t, cmpTrans[0].Label, cmpTrans[1].Label, "count(PASS) >= 2 and count(PASS) < 2 must have distinct labels")
 		assert.Contains(t, cmpTrans[0].Label, ">=")
 		assert.Contains(t, cmpTrans[1].Label, "<")
-		cmpDiagram := cmpSnap.Graph.Mermaid("", nil)
-		assert.Contains(t, cmpDiagram, `|"count(PASS) >= 2"|`)
-		assert.Contains(t, cmpDiagram, `|"count(PASS) < 2"|`)
 
 		factorySnap := mustBuild(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
@@ -1172,9 +1050,6 @@ exports.workflow = () => {
 		require.Len(t, factoryTrans, 2)
 		assert.Equal(t, "any(PASS)", factoryTrans[0].Label)
 		assert.Equal(t, "any(FAIL)", factoryTrans[1].Label)
-		factoryDiagram := factorySnap.Graph.Mermaid("", nil)
-		assert.Contains(t, factoryDiagram, `|"any(PASS)"|`)
-		assert.Contains(t, factoryDiagram, `|"any(FAIL)"|`)
 	})
 }
 

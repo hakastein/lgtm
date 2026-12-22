@@ -53,7 +53,7 @@ func (g *Graph) ValidateGraph() error {
 	// Build leaf-to-leaf/top-exit adjacency for reachability.
 	adj := map[string][]string{}
 	leafSteps := []string{}
-	for _, name := range g.stepOrder() {
+	for _, name := range g.StepOrder() {
 		st := g.Steps[name]
 		if st.Kind == KindAgent || st.Kind == KindGate {
 			leafSteps = append(leafSteps, name)
@@ -117,7 +117,7 @@ func (g *Graph) Unlimited() [][]string {
 	}
 	var nodes []string
 	nodeID := map[string]int64{}
-	for _, name := range g.stepOrder() {
+	for _, name := range g.StepOrder() {
 		st := g.Steps[name]
 		if st.Kind == KindAgent {
 			nodeID[name] = int64(len(nodes))
@@ -223,7 +223,9 @@ func (g *Graph) leafTargets(from string, unlimitedOnly bool) []string {
 	return out
 }
 
-func (g *Graph) stepOrder() []string {
+// StepOrder returns the names of all steps, nested workflows and exits in declaration order; a graph without a
+// recorded order returns them sorted.
+func (g *Graph) StepOrder() []string {
 	if len(g.Order) > 0 {
 		return g.Order
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hakastein/lgtm/internal/drawing"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
@@ -63,50 +64,71 @@ func workflowListCmd() *cobra.Command {
 }
 
 func workflowDrawCmd() *cobra.Command {
-	var taskID string
+	var taskID, format, theme string
 	c := &cobra.Command{
 		Use:   "draw [<name>]",
-		Short: "Draw a workflow as a Mermaid flowchart",
-		Long: "Draw a workflow as a Mermaid flowchart showing steps, agents, outcomes, limits, and unlimited-loop warnings.\n" +
-			"With --task <id>, draws the task's stored workflow graph with its current step highlighted and loop counts shown.",
-		Args: cobra.MaximumNArgs(1),
+		Short: "Draw a workflow as an HTML page or an SVG picture",
+		Long: "Draw a workflow as nested state machines and print the drawing: every nested workflow is one state that opens as a machine of its own.\n" +
+			"The html format is a self-contained page: select a step or a line to see its outcomes, or a way out of a nested workflow to follow it.\n" +
+			"The svg format is a picture for a README: it animates one pass of a task.\n" +
+			"The main path is the first declared outcome of every step that leads to a new step. Loops with no limit and no gate are marked.\n" +
+			"With --task <id>, draws the task's stored workflow with its current step highlighted and the used part of every limit; the picture is still.",
+		Example: "  lgtm workflow draw task > task.html\n  lgtm workflow draw task --format svg --theme light > task.svg",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Changed("task") {
-				if len(args) > 0 {
-					return errors.New("workflow draw: pass either a workflow name or --task, not both")
-				}
-				db, err := openCache()
-				if err != nil {
-					return err
-				}
-				defer db.Close()
-				r, err := readRun(db.Reader)
-				if err != nil {
-					return err
-				}
-				if err := r.find(taskID); err != nil {
-					return err
-				}
-				if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
-					return err
-				}
-				snap, err := r.db.TaskSnapshot(r.id, r.taskID)
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprint(cmd.OutOrStdout(), snap.Graph.Mermaid(r.task.Step, r.task.Taken(&snap.Graph)))
-				return err
+			if format != "html" && format != "svg" {
+				return fmt.Errorf("workflow draw: unknown --format %q: use html or svg", format)
 			}
-			snap, err := buildDiscoveredWorkflow(cmd.Context(), args)
+			if theme != "dark" && theme != "light" {
+				return fmt.Errorf("workflow draw: unknown --theme %q: use dark or light", theme)
+			}
+			if format == "html" && cmd.Flags().Changed("theme") {
+				return errors.New("workflow draw: --theme needs --format svg; the page follows the theme of the browser")
+			}
+			snap, task, err := drawnWorkflow(cmd, args, taskID)
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), snap.Graph.Mermaid("", nil))
-			return err
+			if format == "svg" {
+				return drawing.SVG(cmd.OutOrStdout(), &snap.Graph, task, theme == "dark")
+			}
+			return drawing.Page(cmd.OutOrStdout(), &snap.Graph, snap.Description, task)
 		},
 	}
 	c.Flags().StringVar(&taskID, "task", "", "draw the stored workflow of this task with its current step and counts")
+	c.Flags().StringVar(&format, "format", "html", "html for an interactive page, svg for a picture")
+	c.Flags().StringVar(&theme, "theme", "dark", "colours of the svg picture: dark or light")
 	return c
+}
+
+func drawnWorkflow(cmd *cobra.Command, args []string, taskID string) (*workflow.Snapshot, *drawing.Task, error) {
+	if !cmd.Flags().Changed("task") {
+		snap, err := buildDiscoveredWorkflow(cmd.Context(), args)
+		return snap, nil, err
+	}
+	if len(args) > 0 {
+		return nil, nil, errors.New("workflow draw: pass either a workflow name or --task, not both")
+	}
+	db, err := openCache()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer db.Close()
+	r, err := readRun(db.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := r.find(taskID); err != nil {
+		return nil, nil, err
+	}
+	if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
+		return nil, nil, err
+	}
+	snap, err := r.db.TaskSnapshot(r.id, r.taskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return snap, &drawing.Task{Step: r.task.Step, Taken: r.task.Taken(&snap.Graph)}, nil
 }
 
 func workflowShowCmd() *cobra.Command {

@@ -12,12 +12,13 @@ LGTM is the configuration and visualisation of the software development life cyc
 
 | Change | Also update |
 |---|---|
-| a role or workflow of the reference | `skills/setup-lgtm/workflows/roles.js`, `skills/setup-lgtm/workflows/task.js`, `README.md` (the diagram is the output of `lgtm workflow draw task`) |
+| a role or workflow of the reference | `skills/setup-lgtm/workflows/roles.js`, `skills/setup-lgtm/workflows/task.js`, `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
 | the workflow SDK or its API | `internal/workflow/` (including `internal/workflow/sdk/lgtm.d.ts`) and `skills/setup-lgtm/workflows/lgtm.d.ts` (keep both copies identical) |
 | task state, visits, launch reports, or edge-counted limits | `internal/pipeline/` |
 | a settings key | `internal/settings/`, `skills/setup-lgtm/SETTINGS.md` |
 | a decision about how workflows or the engine work | a row in `skills/setup-lgtm/PRINCIPLES.md` with its basis: a link to a measurement, or whose requirement it is |
 | a command, its flags or its output | `cmd/lgtm/` (including `--help`), the command table of `README.md`, `skills/setup-lgtm/SETTINGS.md`. Commands are noun-verb groups named as cliche command paths (`task/create.js` is `lgtm task create`). A change of a command's contract breaks its callers with no alias, and the callers change in the same PR |
+| how a workflow is drawn | `internal/drawing/` and its page `internal/drawing/page.html`, `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
 | what the report counts | `internal/report/report.go` and the page `internal/report/report.html` |
 | the database schema | a new migration in `internal/store/migrations/`: LGTM is in use, every database it made opens in the next version. A migration in a release tag stays as it is |
 

@@ -33,4 +33,4 @@ LGTM is the configuration and visualisation of the software development life cyc
 
 `lgtm check` passes on the reference workflows (`skills/setup-lgtm/workflows/`) with `models` given and on the smallest example in `README.md`.
 
-Run any binary built from a branch with temporary `XDG_DATA_HOME` and `XDG_CONFIG_HOME` so it uses an isolated database and config.
+Run any binary built from a branch with temporary `HOME` (`USERPROFILE` on Windows) and `XDG_DATA_HOME` so it uses an isolated database and config.

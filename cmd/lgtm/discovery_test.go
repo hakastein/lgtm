@@ -188,3 +188,47 @@ func TestSettingsLeftInThePreviousPersonalLocationAreNotRead(t *testing.T) {
 	assert.NotContains(t, out, "old-location-model")
 	assert.NotContains(t, out, w.config)
 }
+
+func TestOutsideGitBelowTheHomeDirectoryTheRunIsNotTheHomeDirectorys(t *testing.T) {
+	w := workspace(t, "", "")
+	writePersonalWorkflow(t, w, "task", minimal("task", "personal task"))
+	home, err := filepath.EvalSymlinks(w.home)
+	require.NoError(t, err)
+	dir := filepath.Join(home, "proj", "sub")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	// Listed before the run starts: run start gives dir an .lgtm of its own.
+	out, err := w.run(dir, "workflow", "list")
+	require.NoError(t, err, out)
+	var rows []struct {
+		Name   string `yaml:"name"`
+		Source string `yaml:"source"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(out), &rows), out)
+	require.Len(t, rows, 1, out)
+	assert.Equal(t, "task", rows[0].Name)
+	assert.Equal(t, "personal", rows[0].Source)
+
+	out, err = w.run(dir, "run", "start")
+	require.NoError(t, err, out)
+	var started struct {
+		Run string `yaml:"run"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(out), &started), out)
+	assert.Equal(t, dir, started.Run)
+	assert.FileExists(t, filepath.Join(dir, ".lgtm", ".gitignore"))
+	assert.NoFileExists(t, filepath.Join(home, ".lgtm", ".gitignore"))
+}
+
+func TestWithoutAnySettingsFileTheRefusalNamesThePersonalOne(t *testing.T) {
+	w := workspace(t, "", "")
+	personal := filepath.Join(w.home, ".lgtm", "lgtm.yaml")
+	require.NoError(t, os.Remove(personal))
+	require.NoError(t, os.Remove(filepath.Join(w.repo, "lgtm.yaml")))
+
+	out, err := w.run(w.repo, "config")
+
+	require.Error(t, err, out)
+	assert.Contains(t, out, "no settings")
+	assert.Contains(t, out, personal)
+}

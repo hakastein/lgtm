@@ -47,10 +47,10 @@ type pageData struct {
 func Page(w io.Writer, g *workflow.Graph, description string, task *Task) error {
 	c := newChart(g)
 	r := &renderer{c: c, colors: pageColors, at: map[string]string{}}
-	data := pageData{Steps: map[string]pageStep{}, Boxes: map[string][]string{}, Open: c.busiest()}
+	data := pageData{Steps: map[string]pageStep{}, Boxes: map[string][]string{}}
 	step := ""
 	if task != nil {
-		step, r.counts = task.Step, task.counts()
+		step, r.step, r.counts = task.Step, task.Step, task.counts()
 		boxes := append([]string{""}, c.boxes(step)...)
 		for _, box := range boxes {
 			r.at[box] = c.within(box, step)
@@ -60,6 +60,7 @@ func Page(w io.Writer, g *workflow.Graph, description string, task *Task) error 
 		}
 	}
 	var levels []pageLevel
+	busiest, most := "", 0
 	for _, name := range append([]string{""}, g.StepOrder()...) {
 		if name != "" && g.Steps[name].Kind != workflow.KindWorkflow {
 			continue
@@ -67,9 +68,16 @@ func Page(w io.Writer, g *workflow.Graph, description string, task *Task) error 
 		if name != "" {
 			data.Boxes[name] = append(c.boxes(name), name)
 		}
-		s := r.level(c.level(name))
+		l := c.level(name)
+		if name != "" && len(l.states) > most {
+			busiest, most = name, len(l.states)
+		}
+		s := r.level(l)
 		levels = append(levels, pageLevel{Box: name, Outer: append([]string{g.Name}, c.boxes(name)...), Drawing: template.HTML(fmt.Sprintf(
 			`<svg viewBox="0 0 %.0f %.0f" style="width:%.0fpx" xmlns="http://www.w3.org/2000/svg">%s</svg>`, s.w, s.h, s.w, s.body.String()))})
+	}
+	if data.Open == "" {
+		data.Open = busiest
 	}
 	slices.SortStableFunc(levels, func(a, b pageLevel) int { return len(a.Outer) - len(b.Outer) })
 	for name, list := range c.out {
@@ -105,16 +113,4 @@ func (r *renderer) describe(rt route) string {
 		text += " (" + r.limit(rt) + ")"
 	}
 	return text
-}
-
-func (c *chart) busiest() string {
-	best, most := "", 0
-	for _, name := range c.g.StepOrder() {
-		if c.g.Steps[name].Kind == workflow.KindWorkflow {
-			if n := len(c.level(name).states); n > most {
-				best, most = name, n
-			}
-		}
-	}
-	return best
 }

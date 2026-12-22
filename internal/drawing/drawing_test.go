@@ -283,6 +283,32 @@ func TestAWorkflowThatOnlyLoopsIsDrawn(t *testing.T) {
 	assert.Equal(t, []string{"watch"}, column(lineRe, html, 1))
 }
 
+func TestAnEndlessLoopInsideANestedWorkflowIsMarkedOnItsLevel(t *testing.T) {
+	drawn := levels(page(t, build(t, `
+  const sub = new Workflow("sub");
+  sub.addStep("work", step("LOOP", "DONE"));
+  sub.addExit("out");
+  sub.setStartStep("work");
+  sub.addTransition("work", "work", "LOOP");
+  sub.addTransition("work", "out", "DONE");
+  const wf = new Workflow("wf");
+  wf.addStep("sub", sub);
+  wf.addExit("done");
+  wf.setStartStep("sub");
+  wf.addTransition("sub", "done", "out");
+  return wf;`), nil))
+	assert.Equal(t, []string{"↻ work no limit"}, column(tagRe, drawn["sub"], 1))
+	assert.Empty(t, column(countRe, drawn[""], 1))
+}
+
+func TestAnEndedTaskIsHighlightedOnThePicture(t *testing.T) {
+	snap := reference(t)
+	still := func(step string) string { return picture(t, snap, &drawing.Task{Step: step}, true) }
+	assert.NotEqual(t, still(""), still("rerouted"), "an exit drawn as a state")
+	assert.NotEqual(t, still(""), still("abandoned"), "an exit drawn as a tag")
+	assert.NotEqual(t, still("rejected"), still("abandoned"))
+}
+
 func TestThePictureIsWellFormedXML(t *testing.T) {
 	d := xml.NewDecoder(strings.NewReader(picture(t, build(t, `
   const wf = new Workflow("a<b&c");

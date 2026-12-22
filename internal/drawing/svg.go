@@ -3,6 +3,7 @@ package drawing
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/hakastein/lgtm/internal/workflow"
@@ -33,8 +34,8 @@ func SVG(w io.Writer, g *workflow.Graph, task *Task, dark bool) error {
 	r := &renderer{c: c, colors: colors}
 	visits := c.tour()
 	if task != nil {
-		r.counts, visits = task.counts(), nil
-		if _, ok := c.out[task.Step]; ok {
+		r.step, r.counts, visits = task.Step, task.counts(), nil
+		if _, ok := g.Steps[task.Step]; ok {
 			visits = []visit{{step: task.Step}}
 		}
 	}
@@ -123,7 +124,7 @@ func (f *film) when(match func(visit) bool) []bool {
 
 func (f *film) draw(w *strings.Builder, p *panel, width, y float64, shown []bool) {
 	colors := f.r.colors
-	fmt.Fprintf(w, `<g transform="translate(1 %.0f)"%s>`, y+1+legendRow, f.reveal(shown, true))
+	fmt.Fprintf(w, `<g transform="translate(1 %.0f)"%s>`, y+1+legendRow, f.reveal(shown, f.first(shown)))
 	if p.box != "" {
 		fmt.Fprintf(w, `<text x="2" y="-10" font-size="15" fill="%s">%s › <tspan font-weight="650" fill="%s">%s</tspan></text>`,
 			colors.muted, esc(strings.Join(append([]string{f.r.c.g.Name}, f.r.c.boxes(p.box)...), " › ")), colors.text, esc(p.box))
@@ -139,45 +140,47 @@ func (f *film) draw(w *strings.Builder, p *panel, width, y float64, shown []bool
 			}
 			return false
 		})
-		if hasTrue(fired) {
+		if slices.Contains(fired, true) {
 			fmt.Fprintf(w, `<path d="%s" fill="none" stroke="%s" stroke-width="4"%s/>`, p.sheet.lines[e], colors.start, f.reveal(fired, false))
 		}
 	}
 	for _, s := range p.level.states {
 		active := f.when(func(v visit) bool { return f.r.c.within(p.box, v.step) == s.id })
-		if hasTrue(active) {
+		if slices.Contains(active, true) {
 			fmt.Fprintf(w, `%s fill="%s" fill-opacity=".18" stroke="%s" stroke-width="3.5"%s/>`, p.sheet.shapes[s.id], colors.start, colors.start, f.reveal(active, false))
 		}
 	}
 	w.WriteString(`</g></g>`)
 }
 
-func hasTrue(list []bool) bool {
-	for _, v := range list {
-		if v {
-			return true
-		}
-	}
-	return false
-}
-
-func (f *film) reveal(shown []bool, isPanel bool) string {
+// resting is whether the element is visible when the reader turned animation off.
+func (f *film) reveal(shown []bool, resting bool) string {
 	if f.still || shown == nil {
 		return ""
 	}
 	f.clips++
 	total := float64(len(shown)) * stepTime
-	fmt.Fprintf(&f.styles, ".c%d{opacity:%d;animation:c%d %.1fs step-end infinite}@keyframes c%d{", f.clips, map[bool]int{true: 1}[isPanel && f.first(shown)], f.clips, total, f.clips)
+	fmt.Fprintf(&f.styles, ".c%d{opacity:%d;animation:c%d %.1fs step-end infinite}@keyframes c%d{", f.clips, bit(resting), f.clips, total, f.clips)
 	for i, on := range shown {
 		if i == 0 || on != shown[i-1] {
-			fmt.Fprintf(&f.styles, "%.3f%%{opacity:%d}", float64(i)/float64(len(shown))*100, map[bool]int{true: 1}[on])
+			fmt.Fprintf(&f.styles, "%.3f%%{opacity:%d}", float64(i)/float64(len(shown))*100, bit(on))
 		}
 	}
 	f.styles.WriteString("}")
 	return fmt.Sprintf(` class="c%d"`, f.clips)
 }
 
+func bit(on bool) int {
+	if on {
+		return 1
+	}
+	return 0
+}
+
 func (f *film) first(shown []bool) bool {
+	if shown == nil {
+		return false
+	}
 	for i, v := range f.visits {
 		if len(f.r.c.boxes(v.step)) > 0 {
 			return shown[i]

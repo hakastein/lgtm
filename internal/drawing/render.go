@@ -47,6 +47,7 @@ type renderer struct {
 	colors palette
 	// counts is nil for a workflow without a task.
 	counts map[workflow.TransitionKey]int
+	step   string
 	// at is the state to highlight on each level.
 	at map[string]string
 }
@@ -105,51 +106,64 @@ func (r *renderer) level(l *level) *sheet {
 	return out
 }
 
+type course struct {
+	path        string
+	arrow, note point // note is where the count of the line goes
+	angle       float64
+}
+
+func (l *level) arc(e *edge, z size, a, b point) course {
+	lift, forward, angle := l.lift(e), 1.0, 0.0
+	if b.x < a.x {
+		forward, angle = -1, 180
+	}
+	spread := (math.Abs(e.a.x-e.b.x) - 1) * 12
+	p, q := point{a.x + forward*(22+spread/2), a.y - z.h/2}, point{b.x - forward*(18+spread), b.y - z.h/2}
+	top := point{(p.x + q.x) / 2, p.y - lift*.75}
+	return course{
+		path:  fmt.Sprintf("M%.1f %.1fC%.1f %.1f %.1f %.1f %.1f %.1f", p.x, p.y, p.x+forward*10, p.y-lift, q.x-forward*10, q.y-lift, q.x, q.y),
+		arrow: top, note: point{top.x, top.y - 15}, angle: angle,
+	}
+}
+
+func (r *renderer) straight(l *level, e *edge, z size, a, b point) course {
+	length := math.Hypot(b.x-a.x, b.y-a.y)
+	u := point{(b.x - a.x) / length, (b.y - a.y) / length}
+	var off point
+	pair := l.edge(e.b, e.a)
+	if pair != nil && !l.curved(pair) {
+		off = point{-u.y * twin, u.x * twin}
+	}
+	p, q := border(a, u, off, r.width(e.a, z), z.h), border(b, point{-u.x, -u.y}, off, r.width(e.b, z), z.h)
+	arrow := p.to(q, arrowAt(e, pair != nil))
+	note := point{arrow.x, arrow.y - 15}
+	if math.Abs(u.x) < .8 {
+		note = point{arrow.x + 24, arrow.y}
+		if off.x < 0 {
+			note.x = arrow.x - 24
+		}
+	}
+	return course{path: fmt.Sprintf("M%.1f %.1fL%.1f %.1f", p.x, p.y, q.x, q.y), arrow: arrow, note: note, angle: math.Atan2(u.y, u.x) * 180 / math.Pi}
+}
+
+func arrowAt(e *edge, paired bool) float64 {
+	switch {
+	case paired || e.a.y == 0 && e.b.y == 0:
+		return .5
+	case e.a.y*e.b.y < 0: // the middle of the line is on the main path
+		return .3
+	default:
+		return .4
+	}
+}
+
 func (r *renderer) edge(out *sheet, notes *strings.Builder, l *level, e *edge, z size, a, b point) {
 	color := r.colors.of(e.class)
-	var path string
-	var mid point
-	angle := 0.0
-	noteAt := func(p point) point { return point{p.x, p.y - 15} }
+	var line course
 	if l.curved(e) {
-		lift := l.lift(e)
-		forward := 1.0
-		if b.x < a.x {
-			forward, angle = -1, 180
-		}
-		spread := (math.Abs(e.a.x-e.b.x) - 1) * 12
-		p, q := point{a.x + forward*(22+spread/2), a.y - z.h/2}, point{b.x - forward*(18+spread), b.y - z.h/2}
-		path = fmt.Sprintf("M%.1f %.1fC%.1f %.1f %.1f %.1f %.1f %.1f", p.x, p.y, p.x+forward*10, p.y-lift, q.x-forward*10, q.y-lift, q.x, q.y)
-		mid = point{(p.x + q.x) / 2, p.y - lift*.75}
+		line = l.arc(e, z, a, b)
 	} else {
-		length := math.Hypot(b.x-a.x, b.y-a.y)
-		u := point{(b.x - a.x) / length, (b.y - a.y) / length}
-		var off point
-		pair := l.edge(e.b, e.a)
-		if pair != nil && !l.curved(pair) {
-			off = point{-u.y * twin, u.x * twin}
-		}
-		p, q := border(a, u, off, r.width(e.a, z), z.h), border(b, point{-u.x, -u.y}, off, r.width(e.b, z), z.h)
-		path = fmt.Sprintf("M%.1f %.1fL%.1f %.1f", p.x, p.y, q.x, q.y)
-		// A line through the row has its middle on the main path, so the arrow sits before it.
-		t := .4
-		if pair != nil {
-			t = .5
-		} else if e.a.y*e.b.y < 0 {
-			t = .3
-		}
-		if e.a.y == 0 && e.b.y == 0 {
-			t = .5
-		}
-		mid, angle = p.to(q, t), math.Atan2(u.y, u.x)*180/math.Pi
-		if math.Abs(u.x) < .8 {
-			noteAt = func(p point) point {
-				if off.x < 0 {
-					return point{p.x - 24, p.y}
-				}
-				return point{p.x + 24, p.y}
-			}
-		}
+		line = r.straight(l, e, z, a, b)
 	}
 	width, dash := 2.0, ""
 	if e.class == classMain {
@@ -158,14 +172,14 @@ func (r *renderer) edge(out *sheet, notes *strings.Builder, l *level, e *edge, z
 	if e.endless {
 		color, dash = r.colors.ends, ` stroke-dasharray="6 5"`
 	}
-	out.lines[e] = path
+	out.lines[e] = line.path
 	fmt.Fprintf(&out.body, `<g class="line" data-a="%s" data-b="%s" data-takes="%s"><path d="%s" fill="none" stroke="transparent" stroke-width="16"/>`+
 		`<path class="stroke" d="%s" fill="none" stroke="%s" stroke-width="%.1f"%s/><path class="head" d="M-7 -6L7 0L-7 6Z" transform="translate(%.1f %.1f) rotate(%.0f)" fill="%s"/></g>`,
-		esc(e.a.id), esc(e.b.id), takes(e.takes), path, path, color, width, dash, mid.x, mid.y, angle, color)
+		esc(e.a.id), esc(e.b.id), takes(e.takes), line.path, line.path, color, width, dash, line.arrow.x, line.arrow.y, line.angle, color)
 	if count := r.count(e.takes); count != "" {
-		r.note(notes, "count", takes(e.takes), noteAt(mid), count, color, false)
+		r.note(notes, "count", takes(e.takes), line.note, count, color, false)
 	}
-	r.note(notes, "names", takes(e.takes), mid, r.names(e.takes), color, true)
+	r.note(notes, "names", takes(e.takes), line.arrow, r.names(e.takes), color, true)
 }
 
 func border(from, u, off point, w, h float64) point {
@@ -213,17 +227,21 @@ func (r *renderer) state(out *sheet, l *level, s *state, z size, p point) {
 	case s.kind == workflow.KindExit:
 		stroke = col.start
 	}
-	shape := fmt.Sprintf(`<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.0f"`, p.x-w/2, p.y-h/2, w, h, map[bool]float64{true: h / 2, false: 6}[s.kind == workflow.KindExit])
+	radius := 6.0
+	if s.kind == workflow.KindExit {
+		radius = h / 2
+	}
+	shape := fmt.Sprintf(`<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.0f"`, p.x-w/2, p.y-h/2, w, h, radius)
 	if s.kind == workflow.KindWorkflow {
 		shape = fmt.Sprintf(`<path d="M%.1f %.1fh%.1fl14 %.1fl-14 %.1fh-%.1fl-14 -%.1fZ"`, p.x-w/2+14, p.y-h/2, w-28, h/2, h/2, w-28, h/2)
 	}
 	out.shapes[s.id] = shape
-	class := "state"
+	css := "state"
 	if r.at[l.box] == s.id {
-		class += " current"
+		css += " current"
 	}
 	fmt.Fprintf(&out.body, `<g class="%s" data-state="%s" data-kind="%s"%s><title>%s</title>%s class="shape" fill="%s" stroke="%s" stroke-width="%.1f"%s/>`,
-		class, esc(s.id), s.kind, leads(s.ghost, s.leaf), esc(title(s)), shape, col.box, stroke, thick, attrs)
+		css, esc(s.id), s.kind, leads(s.ghost, s.leaf), esc(title(s)), shape, col.box, stroke, thick, attrs)
 	room := w - 20
 	name := clip(s.id, int(room/6))
 	nameSize, nameColor := min(13.5, room/textWidth(name, .6)), col.text
@@ -312,9 +330,13 @@ func (r *renderer) tags(w *strings.Builder, l *level, s *state, z size, p point)
 			if slices.ContainsFunc(t.takes, func(k taken) bool { return k.route().endless }) {
 				color = r.colors.ends
 			}
+			fill, ink := r.colors.page, color
+			if leaf == r.step && r.c.isExit(leaf) {
+				fill, ink, color = r.colors.start, r.colors.page, r.colors.start
+			}
 			fmt.Fprintf(w, `<g class="tag" data-takes="%s"%s><title>%s</title><rect class="shape" x="%.1f" y="%.1f" width="%.1f" height="18" rx="9" fill="%s" stroke="%s" stroke-width="1.3"/>`+
 				`<text x="%.1f" y="%.1f" text-anchor="middle" font-size="11" font-weight="600" fill="%s">%s</text></g>`,
-				takes(t.takes), leads(!t.self && !r.c.isExit(leaf), leaf), esc(r.names(t.takes)), x, y-9, width, r.colors.page, color, x+width/2, y+4, color, esc(text))
+				takes(t.takes), leads(!t.self && !r.c.isExit(leaf), leaf), esc(r.names(t.takes)), x, y-9, width, fill, color, x+width/2, y+4, ink, esc(text))
 			x += width + tagGap
 		}
 	}

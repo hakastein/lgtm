@@ -32,7 +32,6 @@ type state struct {
 	who   string
 	ghost bool // a step of another level the main path goes on to
 	leaf  string
-	main  bool
 	free  bool // placed by arrange
 	// closing marks a step or an exit after which the task never returns to the main path.
 	closing bool
@@ -139,7 +138,7 @@ func (c *chart) levelPath(l *level) map[*outcome]bool {
 		}
 		if l.state(name) == nil {
 			s := c.newState(name)
-			s.main, s.x = true, column
+			s.x = column
 			column++
 			l.states = append(l.states, s)
 		}

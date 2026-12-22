@@ -831,7 +831,6 @@ function flattenAndValidate(root) {
     graph: {
       name: root.name,
       startStep: startLeaf,
-      topStart: root._start,
       order,
       steps,
       transitions: cleanTransitions,

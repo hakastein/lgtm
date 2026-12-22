@@ -83,9 +83,7 @@ type TransitionSpec struct {
 type Graph struct {
 	Name string `json:"name,omitempty" yaml:"name,omitempty"`
 	// StartStep is the agent step or gate a new task enters, resolved through nested workflows.
-	StartStep string `json:"startStep" yaml:"start-step"`
-	// TopStart is the step the top-level workflow's setStartStep names.
-	TopStart    string                      `json:"topStart,omitempty" yaml:"-"`
+	StartStep   string                      `json:"startStep" yaml:"start-step"`
 	Order       []string                    `json:"order,omitempty" yaml:"order,omitempty"`
 	Steps       map[string]StepSpec         `json:"steps" yaml:"steps"`
 	Transitions map[string][]TransitionSpec `json:"transitions,omitempty" yaml:"transitions,omitempty"`

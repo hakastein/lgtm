@@ -39,7 +39,7 @@ func (p point) to(q point, t float64) point { return point{p.x + (q.x-p.x)*t, p.
 
 func (l *level) center(s *state, z size) point { return point{s.x * z.dx, s.y * z.dy} }
 
-// curved reports whether e runs between states of the row that a straight line would cross.
+// On a level with nested workflows even a return to the neighbour is an arc, like the longer returns around it.
 func (l *level) curved(e *edge) bool {
 	return e.a.y == 0 && e.b.y == 0 && (math.Abs(e.a.x-e.b.x) > 1.01 || l.nested && e.b.x < e.a.x)
 }
@@ -143,22 +143,33 @@ func (l *level) arrange() {
 	}
 }
 
+const (
+	forbidden    = 5000.0
+	throughState = 600.0
+	throughTags  = 300.0
+	underArc     = 200.0
+	crossing     = 110.0
+	fromTags     = 90.0
+	wrongSide    = 25.0
+	perPixel     = .1
+)
+
 func (l *level) cost() float64 {
 	z := l.size()
 	total := 0.0
 	for i, s := range l.states {
 		for _, o := range l.states[:i] {
 			if math.Abs(s.x-o.x)*z.dx < z.w+20 && math.Abs(s.y-o.y)*z.dy < z.h+12 {
-				total += 5000
+				total += forbidden
 			}
 		}
 		// Decisions read above the row and side steps below it.
 		if s.free && (s.kind == workflow.KindGate) != (s.y < 0) {
-			total += 25
+			total += wrongSide
 		}
 		// Returns curve above the row, endings stay below it.
 		if s.closing && s.y < 0 {
-			total += 5000
+			total += forbidden
 		}
 	}
 	for i, e := range l.edges {
@@ -167,18 +178,18 @@ func (l *level) cost() float64 {
 			reach := z.h/2 + l.lift(e)*.75
 			for _, s := range l.states {
 				if c := l.center(s, z); s.free && c.y < 0 && c.y+z.h/2 > -reach && c.x > min(a.x, b.x) && c.x < max(a.x, b.x) {
-					total += 200
+					total += underArc
 				}
 			}
 			continue
 		}
 		if e.a.free || e.b.free {
-			total += math.Hypot(a.x-b.x, a.y-b.y) * .1
+			total += math.Hypot(a.x-b.x, a.y-b.y) * perPixel
 		}
 		for _, s := range l.states {
 			c := l.center(s, z)
 			if s != e.a && s != e.b && hits(a, b, c, z.w/2+8, z.h/2+8) {
-				total += 600
+				total += throughState
 			}
 			if len(s.tags) == 0 || s.y != 0 {
 				continue
@@ -188,10 +199,10 @@ func (l *level) cost() float64 {
 				side = 1
 			}
 			if s != e.a && s != e.b && hits(a, b, point{c.x, c.y + side*(z.h+tagRoom)/2}, z.w/2, tagRoom/2) {
-				total += 300
+				total += throughTags
 			}
 			if !below && (s == e.a && e.b.y < 0 || s == e.b && e.a.y < 0) {
-				total += 90
+				total += fromTags
 			}
 		}
 		for _, o := range l.edges[:i] {
@@ -199,7 +210,7 @@ func (l *level) cost() float64 {
 				continue
 			}
 			if crosses(a, b, l.center(o.a, z), l.center(o.b, z)) {
-				total += 110
+				total += crossing
 			}
 		}
 	}

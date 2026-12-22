@@ -671,10 +671,14 @@ exports.workflow = () => {
 	require.NoError(t, err, out)
 	assert.True(t, strings.HasPrefix(out, "<svg "), out)
 
-	for _, args := range [][]string{{"--format", "png"}, {"--format", "svg", "--theme", "sepia"}, {"--theme", "light"}} {
+	for want, args := range map[string][]string{
+		`unknown --format "png"`:     {"--format", "png"},
+		`unknown --theme "sepia"`:    {"--format", "svg", "--theme", "sepia"},
+		"--theme needs --format svg": {"--theme", "light"},
+	} {
 		out, err = w.run(w.repo, append([]string{"workflow", "draw", "named"}, args...)...)
 		require.Error(t, err, args)
-		assert.Contains(t, out, args[len(args)-2], args)
+		assert.Contains(t, out, want, args)
 	}
 
 	out, err = w.run(w.repo, "workflow", "show", "named")

@@ -31,7 +31,7 @@ var (
 )
 
 func (p palette) of(k class) string {
-	return [...]string{p.main, p.back, p.gate, p.muted, p.ends}[k]
+	return map[class]string{classMain: p.main, classBack: p.back, classGate: p.gate, classPlain: p.muted, classEnd: p.ends}[k]
 }
 
 // sheet is a rendered level with the shapes its highlights repeat.
@@ -283,13 +283,9 @@ const (
 )
 
 func (r *renderer) tagText(t *tag) string {
-	glyph := "→"
+	glyph := r.c.glyph(t.takes[0].route())
 	if t.self {
 		glyph = "↻"
-	} else if r.c.isExit(t.takes[0].route().leaf) {
-		glyph = "■"
-	} else if t.takes[0].route().back {
-		glyph = "↩"
 	}
 	return strings.TrimSpace(glyph + " " + t.to + " " + r.count(t.takes))
 }

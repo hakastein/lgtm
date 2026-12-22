@@ -153,7 +153,7 @@ func (f *film) draw(w *strings.Builder, p *panel, width, y float64, shown []bool
 	w.WriteString(`</g></g>`)
 }
 
-// resting is whether the element is visible when the reader turned animation off.
+// resting is its visibility for a reader who turned animation off.
 func (f *film) reveal(shown []bool, resting bool) string {
 	if f.still || shown == nil {
 		return ""

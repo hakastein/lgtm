@@ -129,6 +129,17 @@ func (c *chart) enter(step string) string {
 
 func (c *chart) isExit(step string) bool { return c.g.Steps[step].Kind == workflow.KindExit }
 
+func (c *chart) glyph(r route) string {
+	switch {
+	case c.isExit(r.leaf):
+		return "■"
+	case r.back:
+		return "↩"
+	default:
+		return "→"
+	}
+}
+
 func (c *chart) ahead(step string, seen map[string]bool) *outcome {
 	for _, o := range c.out[step] {
 		if !seen[o.routes[0].leaf] {

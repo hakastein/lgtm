@@ -101,14 +101,7 @@ func Page(w io.Writer, g *workflow.Graph, description string, task *Task) error 
 }
 
 func (r *renderer) describe(rt route) string {
-	glyph := "→"
-	switch {
-	case r.c.isExit(rt.leaf):
-		glyph = "■"
-	case rt.back:
-		glyph = "↩"
-	}
-	text := glyph + " " + rt.to
+	text := r.c.glyph(rt) + " " + rt.to
 	if len(rt.limits) > 0 {
 		text += " (" + r.limit(rt) + ")"
 	}

@@ -2,7 +2,13 @@
 
 const { Role, file } = require("lgtm");
 
-const epicBranch = "epic-63-sdk-v2";
+const epicBranchRule =
+  "The branch of an epic is the one on the remote named `epic-<number of the epic>-<short name>`; every task of the epic shares it. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
+
+const addTargetBranch = (b, task) => {
+  b.addAttachment(task.lastAnswer("prepare"));
+  b.addInstruction("The target branch is the one `Base:` names in the attached answer of `prepare`.");
+};
 
 const writer = new Role("writer", (b) => {
   b.addInstruction(file("writer.md"));
@@ -36,7 +42,7 @@ const developer = new Role("developer", (b) => {
 
 const llamer = new Role("llamer", (b, task) => {
   b.addInstruction(
-    `Run LLaMer once, in Worktree, and report its result; judging and fixing the findings is the work of other steps. Command: llamer --config "${task.repo}/.llamer.json" --head HEAD --exclude origin/${epicBranch} --task "${task.taskFile}"`
+    `Run LLaMer once, in Worktree, and report its result; judging and fixing the findings is the work of other steps. Command: llamer --config "${task.repo}/.llamer.json" --head HEAD --exclude "origin/<target branch>" --task "${task.taskFile}"`
   );
   b.addInstruction(
     "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file."
@@ -61,4 +67,4 @@ const ci = new Role("ci", (b) => {
   b.addSkill("writing-mr-descriptions");
 });
 
-module.exports = { epicBranch, writer, architect, testWriter, developer, llamer, qa, gitOps, ci };
+module.exports = { epicBranchRule, addTargetBranch, writer, architect, testWriter, developer, llamer, qa, gitOps, ci };

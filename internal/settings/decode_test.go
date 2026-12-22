@@ -17,11 +17,11 @@ models:
   default: [m]
 `
 
-func writeBase(t *testing.T) (configDir, repo string) {
+func writeBase(t *testing.T) (personalDir, repo string) {
 	t.Helper()
-	configDir, repo = dirs(t)
-	write(t, filepath.Join(configDir, "lgtm", settings.FileName), baseConfig)
-	return configDir, repo
+	personalDir, repo = dirs(t)
+	write(t, filepath.Join(personalDir, settings.FileName), baseConfig)
+	return personalDir, repo
 }
 
 func TestLoadRefusesStrictDecodingViolationsNamingLayerAndPath(t *testing.T) {
@@ -76,11 +76,11 @@ func TestLoadRefusesStrictDecodingViolationsNamingLayerAndPath(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			configDir, repo := writeBase(t)
+			personalDir, repo := writeBase(t)
 			repoFile := filepath.Join(repo, settings.FileName)
 			write(t, repoFile, tc.doc)
 
-			_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(personalDir, repo)
 
 			require.Error(t, err)
 			if tc.exact != "" {
@@ -96,13 +96,13 @@ func TestLoadRefusesStrictDecodingViolationsNamingLayerAndPath(t *testing.T) {
 }
 
 func TestLoadRefusesBrokenLowerLayerHiddenByHigherLayer(t *testing.T) {
-	configDir, repo := writeBase(t)
+	personalDir, repo := writeBase(t)
 	repoFile := filepath.Join(repo, settings.FileName)
 	localFile := filepath.Join(repo, settings.LocalFileName)
 	write(t, repoFile, "hooks: 5\n")
 	write(t, localFile, "hooks: [claude]\n")
 
-	_, err := settings.Load(configDir, repo)
+	_, err := settings.Load(personalDir, repo)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), repoFile+":\n  hooks: ")
@@ -110,13 +110,13 @@ func TestLoadRefusesBrokenLowerLayerHiddenByHigherLayer(t *testing.T) {
 }
 
 func TestLoadGathersEveryProblemOfEveryLayerWithoutMerging(t *testing.T) {
-	configDir, repo := writeBase(t)
+	personalDir, repo := writeBase(t)
 	repoFile := filepath.Join(repo, settings.FileName)
 	localFile := filepath.Join(repo, settings.LocalFileName)
 	write(t, repoFile, "limits:\n  h1: {daily: \"high\"}\nmodls: {}\n")
 	write(t, localFile, "extra: 1\n")
 
-	_, err := settings.Load(configDir, repo, settings.Layer{
+	_, err := settings.Load(personalDir, repo, settings.Layer{
 		Source: "run",
 		Doc:    []byte("limits:\n  h1: {weekly: \"wide\"}\n"),
 	})
@@ -134,29 +134,29 @@ func TestLoadGathersEveryProblemOfEveryLayerWithoutMerging(t *testing.T) {
 }
 
 func TestLoadStopsBeforeMergeAndValidationWhenALayerFailsDecode(t *testing.T) {
-	configDir, repo := writeBase(t)
+	personalDir, repo := writeBase(t)
 	write(t, filepath.Join(repo, settings.FileName), "prices: \"\"\n")
 	localFile := filepath.Join(repo, settings.LocalFileName)
 	write(t, localFile, "extra: 1\n")
 
-	_, err := settings.Load(configDir, repo)
+	_, err := settings.Load(personalDir, repo)
 
 	assert.EqualError(t, err, localFile+":\n  has invalid keys: extra")
 }
 
 func TestLoadRemovesNulledMapAndPrunesSourcesEvenWhenLaterLayerSetsItAgain(t *testing.T) {
-	configDir, repo := writeBase(t)
+	personalDir, repo := writeBase(t)
 	write(t, filepath.Join(repo, settings.FileName), "limits:\n  claude: {five_hour: 90, seven_day: 95}\n")
 	write(t, filepath.Join(repo, settings.LocalFileName), "limits:\n  claude: null\n")
 
-	removed, err := settings.Load(configDir, repo)
+	removed, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 	assert.NotContains(t, removed.Limits, "claude")
 	assert.NotContains(t, removed.Sources, "limits.claude")
 	assert.NotContains(t, removed.Sources, "limits.claude.five_hour")
 	assert.NotContains(t, removed.Sources, "limits.claude.seven_day")
 
-	restored, err := settings.Load(configDir, repo, settings.Layer{
+	restored, err := settings.Load(personalDir, repo, settings.Layer{
 		Source: "run",
 		Doc:    []byte("limits:\n  claude: {five_hour: 80}\n"),
 	})
@@ -209,8 +209,8 @@ func TestValuesLeavesBrokenBaseAloneForRepairByValuesAndUnset(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"hooks": ["claude"]}`, string(step2))
 
-	configDir, repo := writeBase(t)
-	s, err := settings.Load(configDir, repo, settings.Layer{Source: "run", Doc: step2})
+	personalDir, repo := writeBase(t)
+	s, err := settings.Load(personalDir, repo, settings.Layer{Source: "run", Doc: step2})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"claude"}, s.Hooks)
 }
@@ -221,10 +221,10 @@ func TestValidateRequiresPrices(t *testing.T) {
 		"null":         "prices: null\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			configDir, repo := writeBase(t)
+			personalDir, repo := writeBase(t)
 			write(t, filepath.Join(repo, settings.FileName), doc)
 
-			_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(personalDir, repo)
 
 			assert.EqualError(t, err, "settings:\n  prices: is required")
 		})
@@ -243,10 +243,10 @@ func TestValidateLimitsRange(t *testing.T) {
 		"at 100":    {value: "100"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			configDir, repo := writeBase(t)
+			personalDir, repo := writeBase(t)
 			write(t, filepath.Join(repo, settings.FileName), "limits:\n  h1: {daily: "+tc.value+"}\n")
 
-			_, err := settings.Load(configDir, repo)
+			_, err := settings.Load(personalDir, repo)
 
 			if tc.want == "" {
 				assert.NoError(t, err)

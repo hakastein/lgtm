@@ -37,7 +37,7 @@ The owner answers in their own words. What they tell you counts as found; look o
 Find what the setup needs and the starting point lacks:
 
 - the host you run in: a harness itself, or an application that runs several harnesses and launches agents in them;
-- every agent harness installed: whether it is logged in, the models it offers, how the orchestrator launches an agent in it — a child agent of the host, or a command — how such an agent is continued, and how it gets the longest prompt cache;
+- every agent harness installed: whether it is logged in, the models it offers, how the orchestrator launches an agent in it, how such an agent is continued, and how it gets the longest prompt cache;
 - the directories each harness reads skills from, and every skill in them;
 - the owner's agent memory and instructions: rules, model preferences, existing workflows and roles;
 - every tool the owner's skills, memory and instructions call, set up for this repository or not;
@@ -49,20 +49,20 @@ The step ends when every harness, skill, tool and relevant rule from memory and 
 
 ## 4. Propose
 
-Propose complete JavaScript workflow(s) and lean YAML settings for the developer's process in this repository from what step 3 found. Read the reference workflow files in `workflows/` next to this skill (`lgtm.d.ts`, `roles.js`, `task.js`) for the LGTM SDK API: `Role`, `State`, `State.owner`, `State.code`, `StateMachine`, `limit`, `reroute`, `REROUTED`, `brief.continue(task.lastBrief(...))`, `brief.soul(...)`, `sm.setWorktree(...)`, and `sm.addCheck(...)`.
+Propose complete JavaScript workflow(s) and lean YAML settings for the developer's process in this repository from what step 3 found. Read the reference workflow files in `workflows/` next to this skill (`lgtm.d.ts`, `roles.js`, `task.js`) for the LGTM SDK API: `Workflow`, `Step`, `Gate`, `Role` and `Role.slot`, `file`, `limit`, `REROUTED`, and the brief methods `addInstruction`, `addSkill`, `addAttachment`, `setSoul`, `addCommand`, `addLaunchInstruction`, `addHelper`, `resume`, and `setInteractive`, and `Workflow.setWorktree`.
 
 Fit the workflow(s) to what the repository's commits change: take the roles of the `lgtm` skill that the process needs, add custom roles or specialized workflows (for example a quick-fix or docs workflow reachable via `REROUTED`) where helpful, and leave out steps that have no work there. Show the owner:
 
 - the inventory as bare names, so the owner sees what is missing;
-- the diagram `lgtm workflow draw <name>` draws for each proposed workflow, listing: each role with its slots, models selector, command/harness, helpers, and `soul` (if any); required skills and `sm.addCheck` tool checks; the orchestrator's `soul` (the owner's own when their instructions say how they want to be spoken to, otherwise `SOUL.md` of the `lgtm` skill);
-- any `State.code` steps and `sm.addCheck` checks, naming every executable they invoke so the owner explicitly approves adding them to `allowed-programs`;
+- the diagram `lgtm workflow draw <name>` draws for each proposed workflow, listing: each role with its slots, `models` and `harnesses` selectors, helpers, and `soul` (if any); required skills; the orchestrator's `soul` (the owner's own when their instructions say how they want to be spoken to, otherwise `SOUL.md` of the `lgtm` skill);
+- every `addCommand` of the workflows, naming each program so the owner explicitly approves adding it to `allowed-programs`;
 - proposed roles or skills that neither the owner nor LGTM has yet, for rules and recurring issues recorded in memory or instructions;
-- preparation and cleanup: ask what the owner does before a task starts and after it ends (branch, working tree, test stands, boards or tracker, releases), and propose `git-ops` agent steps (`prepare.md`, `cleanup.md`, or custom instructions) or `State.code` steps;
-- for workflows using `brief.continue(task.lastBrief(...))`, how continuing a kept agent and preserving prompt cache works in each harness;
+- preparation and cleanup: ask what the owner does before a task starts and after it ends (branch, working tree, test stands, boards or tracker, releases), and propose `git-ops` agent steps (`prepare.md`, `cleanup.md`, or custom instructions), with `addCommand` where a program's result helps the agents;
+- for workflows using `resume`, how continuing a kept agent and preserving prompt cache works in each harness;
 - `limits`: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles pause;
 - `hooks`, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator hearing of subscription windows near their limits. Hooks go to every harness the orchestrator and the roles run in.
 
-A role's performer is either a harness agent (selected via `models` in YAML) or a command (`brief.command(...)` in workflow JS, paired with `harnesses` in YAML when it spends a harness subscription). Leave the rationale of the reference workflow to [PRINCIPLES.md](PRINCIPLES.md).
+A workflow holds only the process: a role's model comes from `models` and its harness from `harnesses` in YAML, never from workflow code, and `limits` hold a role's launches by its harness. Leave the rationale of the reference workflow to [PRINCIPLES.md](PRINCIPLES.md).
 
 The message holds what the owner decides or did not know; a downside goes in where it hits this repository's work. Ask in prose for adjustments, each open question as the choice itself in one line with your recommendation. The step ends when the owner accepts the proposal.
 
@@ -70,9 +70,9 @@ The message holds what the owner decides or did not know; a downside goes in whe
 
 Write the JavaScript workflows and YAML settings to the locations in [SETTINGS.md](SETTINGS.md):
 
-- **Workflows:** copy `workflows/lgtm.d.ts` and write the accepted workflow modules (such as `roles.js` and `task.js`) into `<repo>/lgtm/workflows/` (committed in git for team workflows) or `<configDir>/lgtm/workflows/` (for personal workflows shared across repositories). Repository workflows win on a name clash.
+- **Workflows:** copy `workflows/lgtm.d.ts` and write the accepted workflow modules (such as `roles.js` and `task.js`) into `<repo>/.lgtm/workflows/` (tracked in git for team workflows) or `~/.lgtm/workflows/` (for personal workflows shared across repositories). Repository workflows win on a name clash. When a root `.gitignore` or `.git/info/exclude` ignores `.lgtm/`, ask the owner to remove that rule: `lgtm run start` writes `.lgtm/.gitignore`, which tracks only `.lgtm/workflows/`, and a root rule would hide the workflows from git.
 - **Repository YAML (`<repo>/lgtm.yaml`, in git):** portable repository settings such as `prices` and `soul` (when using a repository or `lgtm` skill soul). Never write `allowed-programs` here; `lgtm` refuses it in `<repo>/lgtm.yaml` and in a git-tracked `<repo>/lgtm.local.yaml`.
-- **Personal (`<configDir>/lgtm/lgtm.yaml`) or local (`<repo>/lgtm.local.yaml`, out of git) YAML:** machine- and owner-specific settings — `skill-dirs` (including the directory holding LGTM's own skills), `models`, `harnesses`, `soul` (for a personal soul), `hooks`, `limits`, and `allowed-programs`.
+- **Personal (`~/.lgtm/lgtm.yaml`) or local (`<repo>/lgtm.local.yaml`, out of git) YAML:** machine- and owner-specific settings — `skill-dirs` (including the directory holding LGTM's own skills), `models`, `harnesses`, `soul` (for a personal soul), `hooks`, `limits`, and `allowed-programs`.
 
 Outside a git repository, `<repo>` is the run directory of [SETTINGS.md](SETTINGS.md). Create any new role, step, skill, or soul files the owner accepted in step 4.
 
@@ -89,7 +89,7 @@ Run `lgtm run start` in the repository so hooks have a started run to record in,
 
 ## 7. Check
 
-Run `lgtm check`. Inspect any `WARN` lines for unlimited loops with the owner. For each `FAIL` line the owner chooses: install what is missing, add an approved program to `allowed-programs` in personal/local settings, or drop the entry. A harness in `hooks` without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
+Run `lgtm check`. Inspect any `WARN` lines for unlimited loops with the owner. For each `FAIL` line the owner chooses: install what is missing, add an approved program of an `addCommand` to `allowed-programs` in personal/local settings, or drop the entry. A harness in `hooks` without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
 
 ## 8. Show
 

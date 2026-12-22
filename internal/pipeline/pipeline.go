@@ -18,7 +18,7 @@ type VisitEdge struct {
 	To            string
 }
 
-// BriefItem is one ordered entry (read, say, skill, attach) stored on a VisitBrief.
+// BriefItem is one ordered entry of a VisitBrief; its kinds are those of workflow.BriefItem.
 type BriefItem struct {
 	Kind  string
 	Value string
@@ -26,19 +26,17 @@ type BriefItem struct {
 
 // VisitBrief is a stored instruction block computed once upon entering a step.
 type VisitBrief struct {
-	Seq             int
-	Kind            string // "assignment", "owner", "helper"
-	ParentSeq       *int
-	Slot            string
-	Role            string
-	Soul            string
-	Command         string
-	Keep            bool
-	ContinueRole    string
-	ContinueInGroup bool
-	ContinuesPath   string
-	Interactive     bool
-	Items           []BriefItem
+	Seq       int
+	Kind      string // "slot", "gate", "helper"
+	ParentSeq *int
+	Slot      string
+	Role      string
+	Soul      string
+	// ResumeRole names the role whose last kept agent this launch continues; a brief with one is kept itself.
+	ResumeRole       string
+	ResumeInWorkflow bool
+	Interactive      bool
+	Items            []BriefItem
 }
 
 // LaunchReport records one launch attempt (open or reported) of a slot during a visit.
@@ -83,14 +81,13 @@ type Task struct {
 	Workflow        string
 	WorkflowFile    string
 	WorkflowDigest  string
-	StartState      string
+	StartStep       string
 	Reason          string
 	SDKVersion      int
 	RerouteWorkflow string
 	Step            string
 	// Round counts the task's entries into Step, this one included; 0 at a final exit.
 	Round int
-	Data  map[string]string
 	// Visits are the steps the task entered, the current one last; an exit gets no visit.
 	Visits []Visit
 }
@@ -114,7 +111,8 @@ func (t *Task) CurrentVisit() *Visit {
 	return nil
 }
 
-// Taken sums stored Visit.Edges since the last ended owner step; an owner's decision resets all earlier loop counts.
+// Taken sums stored Visit.Edges since the last ended gate; the owner's decision at a gate resets all earlier loop
+// counts.
 func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 	taken := map[workflow.TransitionKey]int{}
 	for _, v := range t.Visits {
@@ -122,7 +120,7 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 			continue
 		}
 		if g != nil {
-			if st, ok := g.State(v.Step); ok && st.Kind == workflow.KindOwner && v.Outcome != "" {
+			if st, ok := g.Step(v.Step); ok && st.Kind == workflow.KindGate && v.Outcome != "" {
 				clear(taken)
 			}
 		}
@@ -146,11 +144,8 @@ func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string
 		return a.Seq - b.Seq
 	})
 
-	if len(liveModels) <= 1 {
-		model := ""
-		if len(liveModels) == 1 {
-			model = liveModels[0]
-		}
+	if len(liveModels) == 1 {
+		model := liveModels[0]
 		var openAny, openModel, doneAny, doneModel *LaunchReport
 		for i := range active {
 			r := &active[i]
@@ -204,7 +199,7 @@ func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string
 }
 
 // Answers returns active (non-superseded, reported, non-empty path) answer paths across visits in order of
-// (visit_seq, assignment_seq, report.seq). When step is empty, all steps are included.
+// (visit_seq, slot seq, report.seq). When step is empty, all steps are included.
 func (t *Task) Answers(step string) []string {
 	var out []string
 	for _, v := range t.Visits {
@@ -213,7 +208,7 @@ func (t *Task) Answers(step string) []string {
 		}
 		slotOrder := map[string]int{}
 		for _, b := range v.Briefs {
-			if b.Kind == "assignment" {
+			if b.Kind == "slot" {
 				slotOrder[b.Slot] = b.Seq
 			}
 		}
@@ -253,13 +248,13 @@ func (t *Task) Answers(step string) []string {
 	return out
 }
 
-// LastBrief finds the newest kept (Keep == true), non-superseded, reported brief path for role and model
-// (when model is empty, matches any model). When inGroup is true, it stops upon encountering any visit outside
-// the current step's parent group or any edge that leaves or self-transitions that group.
-func (t *Task) LastBrief(role, model string, inGroup bool, g *workflow.Graph) string {
+// Resume finds the brief of the newest kept agent of role and model to continue: a non-superseded, reported launch
+// whose brief resumes a role (when model is empty, any model matches). With inWorkflow it stops at any visit outside
+// the nested workflow of the current step and at any edge that leaves or re-enters that workflow.
+func (t *Task) Resume(role, model string, inWorkflow bool, g *workflow.Graph) string {
 	group := ""
 	if g != nil {
-		if st, ok := g.State(t.Step); ok {
+		if st, ok := g.Step(t.Step); ok {
 			group = st.Parent
 		}
 	}
@@ -269,8 +264,8 @@ func (t *Task) LastBrief(role, model string, inGroup bool, g *workflow.Graph) st
 	}
 	for i := start; i >= 0; i-- {
 		v := t.Visits[i]
-		if inGroup && group != "" {
-			if g == nil || !g.InMachine(v.Step, group) {
+		if inWorkflow && group != "" {
+			if g == nil || !g.InWorkflow(v.Step, group) {
 				break
 			}
 			if leavesGroup(v.Edges, group, g) {
@@ -279,7 +274,7 @@ func (t *Task) LastBrief(role, model string, inGroup bool, g *workflow.Graph) st
 		}
 		keptSlots := map[string]bool{}
 		for _, b := range v.Briefs {
-			if b.Kind == "assignment" && b.Role == role && b.Keep {
+			if b.Kind == "slot" && b.Role == role && b.ResumeRole != "" {
 				keptSlots[b.Slot] = true
 			}
 		}
@@ -317,12 +312,12 @@ func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
 		if e.From == group {
 			return true
 		}
-		if st, ok := g.State(e.To); ok {
+		if st, ok := g.Step(e.To); ok {
 			if st.Kind == workflow.KindExit && st.Parent == group {
 				return true
 			}
 		}
-		if !g.InMachine(e.To, group) {
+		if !g.InWorkflow(e.To, group) {
 			return true
 		}
 	}

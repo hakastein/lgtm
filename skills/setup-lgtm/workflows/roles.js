@@ -1,51 +1,51 @@
 "use strict";
 
-const { Role } = require("lgtm");
+const { Role, file } = require("lgtm");
 
 const writer = new Role("writer", (b) => {
-  b.read("writer.md");
-  b.skill("domain-naming");
+  b.addInstruction(file("writer.md"));
+  b.addSkill("domain-naming");
 });
 
 const architect = new Role("architect", (b) => {
-  b.read("architect.md");
-  b.skill("domain-naming");
+  b.addInstruction(file("architect.md"));
+  b.addSkill("domain-naming");
 });
 
 const lead = new Role("lead", (b) => {
-  b.read("lead.md");
-  b.skill("domain-naming");
+  b.addInstruction(file("lead.md"));
+  b.addSkill("domain-naming");
 });
 
 const security = new Role("security", (b) => {
-  b.read("security.md");
+  b.addInstruction(file("security.md"));
 });
 
 const gitOps = new Role("git-ops", (b) => {
-  b.say("Perform the repository git and worktree operation described below.");
+  b.addInstruction("Perform the repository git and worktree operation described below.");
 });
 
 const testWriter = new Role("test-writer", (b) => {
-  b.read("test-writer.md");
-  b.skill("domain-naming");
+  b.addInstruction(file("test-writer.md"));
+  b.addSkill("domain-naming");
 });
 
 const developer = new Role("developer", (b) => {
-  b.read("developer.md");
-  b.skill("domain-naming");
-  b.helper(writer);
+  b.addInstruction(file("developer.md"));
+  b.addSkill("domain-naming");
+  b.addHelper(writer);
 });
 
 const reviewer = new Role("reviewer", (b) => {
-  b.read("reviewer.md");
+  b.addInstruction(file("reviewer.md"));
 });
 
 const qa = new Role("qa", (b) => {
-  b.read("qa.md");
+  b.addInstruction(file("qa.md"));
 });
 
 const ci = new Role("ci", (b) => {
-  b.read("ci.md");
+  b.addInstruction(file("ci.md"));
 });
 
 module.exports = {

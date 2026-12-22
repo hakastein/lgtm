@@ -21,33 +21,11 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 	for rows.Next() {
 		var id string
 		t := &pipeline.Task{}
-		if err := rows.Scan(&id, &t.Step, &t.Round, &t.Workflow, &t.WorkflowFile, &t.WorkflowDigest, &t.StartState, &t.Reason, &t.SDKVersion, &t.RerouteWorkflow); err != nil {
+		if err := rows.Scan(&id, &t.Step, &t.Round, &t.Workflow, &t.WorkflowFile, &t.WorkflowDigest, &t.StartStep, &t.Reason, &t.SDKVersion, &t.RerouteWorkflow); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		tasks[id] = t
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = r.db.Query("SELECT task, key, value FROM task_data WHERE run = ?", run)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var taskID, k, v string
-		if err := rows.Scan(&taskID, &k, &v); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if t := tasks[taskID]; t != nil {
-			if t.Data == nil {
-				t.Data = map[string]string{}
-			}
-			t.Data[k] = v
-		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -111,7 +89,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		briefSeq int
 	}
 	briefIndex := map[briefKey]int{}
-	rows, err = r.db.Query(`SELECT task, visit_seq, seq, kind, parent_seq, slot, role, soul, command, keep, continue_role, continue_in_group, continues_path, interactive
+	rows, err = r.db.Query(`SELECT task, visit_seq, seq, kind, parent_seq, slot, role, soul, resume_role, resume_in_workflow, interactive
 		FROM visit_briefs WHERE run = ? ORDER BY task, visit_seq, seq`, run)
 	if err != nil {
 		return nil, err
@@ -121,9 +99,9 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		var visitSeq int
 		var parentSeq sql.NullInt64
 		var slot, role sql.NullString
-		var keep, contInGroup, interactive int
+		var resumeInWorkflow, interactive int
 		var b pipeline.VisitBrief
-		if err := rows.Scan(&taskID, &visitSeq, &b.Seq, &b.Kind, &parentSeq, &slot, &role, &b.Soul, &b.Command, &keep, &b.ContinueRole, &contInGroup, &b.ContinuesPath, &interactive); err != nil {
+		if err := rows.Scan(&taskID, &visitSeq, &b.Seq, &b.Kind, &parentSeq, &slot, &role, &b.Soul, &b.ResumeRole, &resumeInWorkflow, &interactive); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -137,8 +115,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		if role.Valid {
 			b.Role = role.String
 		}
-		b.Keep = keep != 0
-		b.ContinueInGroup = contInGroup != 0
+		b.ResumeInWorkflow = resumeInWorkflow != 0
 		b.Interactive = interactive != 0
 		if t := tasks[taskID]; t != nil {
 			if vIdx, ok := visitIndex[visitKey{taskID, visitSeq}]; ok {
@@ -207,14 +184,14 @@ func (r *Reader) TaskSnapshot(run int64, task string) (*workflow.Snapshot, error
 	snap := &workflow.Snapshot{
 		Modules: map[string]string{},
 		Graph: workflow.Graph{
-			States:      map[string]workflow.StateSpec{},
+			Steps:       map[string]workflow.StepSpec{},
 			Transitions: map[string][]workflow.TransitionSpec{},
 		},
 	}
 	var hasWorktree int
 	if err := r.db.QueryRow(`SELECT workflow, workflow_file, workflow_digest, start_state, sdk_version, has_worktree, entry_key
 		FROM tasks WHERE run = ? AND id = ?`, run, task).Scan(
-		&snap.Name, &snap.EntryFile, &snap.Digest, &snap.Graph.StartState, &snap.SDKVersion, &hasWorktree, &snap.EntryKey); err != nil {
+		&snap.Name, &snap.EntryFile, &snap.Digest, &snap.Graph.StartStep, &snap.SDKVersion, &hasWorktree, &snap.EntryKey); err != nil {
 		return nil, err
 	}
 	snap.Graph.Name = snap.Name
@@ -242,15 +219,15 @@ func (r *Reader) TaskSnapshot(run int64, task string) (*workflow.Snapshot, error
 		return nil, err
 	}
 	for rows.Next() {
-		var st workflow.StateSpec
+		var st workflow.StepSpec
 		var kind string
-		if err := rows.Scan(&st.Name, &st.Parent, &kind, &st.Initial); err != nil {
+		if err := rows.Scan(&st.Name, &st.Parent, &kind, &st.StartStep); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		st.Kind = workflow.StateKind(kind)
+		st.Kind = workflow.StepKind(kind)
 		snap.Graph.Order = append(snap.Graph.Order, st.Name)
-		snap.Graph.States[st.Name] = st
+		snap.Graph.Steps[st.Name] = st
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -269,15 +246,15 @@ func (r *Reader) TaskSnapshot(run int64, task string) (*workflow.Snapshot, error
 	for rows.Next() {
 		var state string
 		var seq int
-		var a workflow.AssignmentSpec
+		var a workflow.SlotSpec
 		if err := rows.Scan(&state, &seq, &a.Slot, &a.Role); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		st := snap.Graph.States[state]
-		assignIdx[assignKey{state, seq}] = len(st.Assignments)
-		st.Assignments = append(st.Assignments, a)
-		snap.Graph.States[state] = st
+		st := snap.Graph.Steps[state]
+		assignIdx[assignKey{state, seq}] = len(st.Slots)
+		st.Slots = append(st.Slots, a)
+		snap.Graph.Steps[state] = st
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -296,15 +273,15 @@ func (r *Reader) TaskSnapshot(run int64, task string) (*workflow.Snapshot, error
 			rows.Close()
 			return nil, err
 		}
-		st := snap.Graph.States[state]
+		st := snap.Graph.Steps[state]
 		if aSeq.Valid {
 			if idx, ok := assignIdx[assignKey{state, int(aSeq.Int64)}]; ok {
-				st.Assignments[idx].Outcomes = append(st.Assignments[idx].Outcomes, o)
+				st.Slots[idx].Outcomes = append(st.Slots[idx].Outcomes, o)
 			}
 		} else {
 			st.Outcomes = append(st.Outcomes, o)
 		}
-		snap.Graph.States[state] = st
+		snap.Graph.Steps[state] = st
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -330,62 +307,26 @@ func (r *Reader) TaskSnapshot(run int64, task string) (*workflow.Snapshot, error
 		return nil, err
 	}
 
-	checkIdx := map[int]int{}
-	rows, err = r.db.Query("SELECT seq, name, program FROM task_checks WHERE run = ? AND task = ? ORDER BY seq", run, task)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var seq int
-		var chk workflow.CheckSpec
-		if err := rows.Scan(&seq, &chk.Name, &chk.Program); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		checkIdx[seq] = len(snap.Graph.Checks)
-		snap.Graph.Checks = append(snap.Graph.Checks, chk)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = r.db.Query("SELECT check_seq, arg FROM task_check_args WHERE run = ? AND task = ? ORDER BY check_seq, arg_seq", run, task)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var checkSeq int
-		var arg string
-		if err := rows.Scan(&checkSeq, &arg); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if idx, ok := checkIdx[checkSeq]; ok {
-			snap.Graph.Checks[idx].Args = append(snap.Graph.Checks[idx].Args, arg)
-		}
-	}
-	rows.Close()
 	return snap, rows.Err()
 }
 
-// RunTaskStates returns stored task_states and task_assignments for every task in run (used by report.Build).
-func (r *Reader) RunTaskStates(run int64) (map[string][]workflow.StateSpec, error) {
+// RunTaskStates returns the stored steps and their slots for every task in run (used by report.Build).
+func (r *Reader) RunTaskStates(run int64) (map[string][]workflow.StepSpec, error) {
 	rows, err := r.db.Query("SELECT task, name, parent, kind, initial_state FROM task_states WHERE run = ? ORDER BY task, seq", run)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]workflow.StateSpec{}
+	out := map[string][]workflow.StepSpec{}
 	type stKey struct{ task, name string }
 	idxMap := map[stKey]int{}
 	for rows.Next() {
 		var taskID, kind string
-		var st workflow.StateSpec
-		if err := rows.Scan(&taskID, &st.Name, &st.Parent, &kind, &st.Initial); err != nil {
+		var st workflow.StepSpec
+		if err := rows.Scan(&taskID, &st.Name, &st.Parent, &kind, &st.StartStep); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		st.Kind = workflow.StateKind(kind)
+		st.Kind = workflow.StepKind(kind)
 		idxMap[stKey{taskID, st.Name}] = len(out[taskID])
 		out[taskID] = append(out[taskID], st)
 	}
@@ -400,20 +341,20 @@ func (r *Reader) RunTaskStates(run int64) (map[string][]workflow.StateSpec, erro
 	}
 	for rows.Next() {
 		var taskID, state string
-		var a workflow.AssignmentSpec
+		var a workflow.SlotSpec
 		if err := rows.Scan(&taskID, &state, &a.Slot, &a.Role); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if idx, ok := idxMap[stKey{taskID, state}]; ok {
-			out[taskID][idx].Assignments = append(out[taskID][idx].Assignments, a)
+			out[taskID][idx].Slots = append(out[taskID][idx].Slots, a)
 		}
 	}
 	rows.Close()
 	return out, rows.Err()
 }
 
-// SaveTask upserts the task, its data, and its visits/edges/briefs/reports without deleting historical visits.
+// SaveTask upserts the task and its visits/edges/briefs/reports without deleting historical visits.
 func (tx *Tx) SaveTask(id string, t *pipeline.Task) error {
 	if _, err := tx.tx.Exec(`INSERT INTO tasks (run, id, step, round, workflow, workflow_file, workflow_digest, start_state, reason, sdk_version, reroute_workflow)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -421,25 +362,10 @@ func (tx *Tx) SaveTask(id string, t *pipeline.Task) error {
 			step = excluded.step,
 			round = excluded.round,
 			reroute_workflow = excluded.reroute_workflow`,
-		tx.run, id, t.Step, t.Round, t.Workflow, t.WorkflowFile, t.WorkflowDigest, t.StartState, t.Reason, t.SDKVersion, t.RerouteWorkflow); err != nil {
-		return err
-	}
-	if err := tx.syncTaskData(id, t.Data); err != nil {
+		tx.run, id, t.Step, t.Round, t.Workflow, t.WorkflowFile, t.WorkflowDigest, t.StartStep, t.Reason, t.SDKVersion, t.RerouteWorkflow); err != nil {
 		return err
 	}
 	return tx.upsertVisits(id, t.Visits)
-}
-
-func (tx *Tx) syncTaskData(id string, data map[string]string) error {
-	if _, err := tx.tx.Exec("DELETE FROM task_data WHERE run = ? AND task = ?", tx.run, id); err != nil {
-		return err
-	}
-	for _, k := range slices.Sorted(maps.Keys(data)) {
-		if _, err := tx.tx.Exec("INSERT INTO task_data (run, task, key, value) VALUES (?, ?, ?, ?)", tx.run, id, k, data[k]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (tx *Tx) upsertVisits(id string, visits []pipeline.Visit) error {
@@ -475,10 +401,10 @@ func (tx *Tx) upsertVisits(id string, visits []pipeline.Visit) error {
 			if b.Role != "" {
 				role = b.Role
 			}
-			if _, err := tx.tx.Exec(`INSERT INTO visit_briefs (run, task, visit_seq, seq, kind, parent_seq, slot, role, soul, command, keep, continue_role, continue_in_group, continues_path, interactive)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			if _, err := tx.tx.Exec(`INSERT INTO visit_briefs (run, task, visit_seq, seq, kind, parent_seq, slot, role, soul, resume_role, resume_in_workflow, interactive)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (run, task, visit_seq, seq) DO NOTHING`,
-				tx.run, id, seq, b.Seq, b.Kind, parentSeq, slot, role, b.Soul, b.Command, boolInt(b.Keep), b.ContinueRole, boolInt(b.ContinueInGroup), b.ContinuesPath, boolInt(b.Interactive)); err != nil {
+				tx.run, id, seq, b.Seq, b.Kind, parentSeq, slot, role, b.Soul, b.ResumeRole, boolInt(b.ResumeInWorkflow), boolInt(b.Interactive)); err != nil {
 				return err
 			}
 			for itemSeq, it := range b.Items {
@@ -520,7 +446,7 @@ func (tx *Tx) CurrentVisit(id string) (int, *pipeline.Visit, error) {
 	v.Entered, v.Left = ParseTime(entered), ParseTime(left)
 
 	briefIdx := map[int]int{}
-	rows, err := tx.tx.Query(`SELECT seq, kind, parent_seq, slot, role, soul, command, keep, continue_role, continue_in_group, continues_path, interactive
+	rows, err := tx.tx.Query(`SELECT seq, kind, parent_seq, slot, role, soul, resume_role, resume_in_workflow, interactive
 		FROM visit_briefs WHERE run = ? AND task = ? AND visit_seq = ? ORDER BY seq`, tx.run, id, seq)
 	if err != nil {
 		return 0, nil, err
@@ -528,9 +454,9 @@ func (tx *Tx) CurrentVisit(id string) (int, *pipeline.Visit, error) {
 	for rows.Next() {
 		var parentSeq sql.NullInt64
 		var slot, role sql.NullString
-		var keep, contInGroup, interactive int
+		var resumeInWorkflow, interactive int
 		var b pipeline.VisitBrief
-		if err := rows.Scan(&b.Seq, &b.Kind, &parentSeq, &slot, &role, &b.Soul, &b.Command, &keep, &b.ContinueRole, &contInGroup, &b.ContinuesPath, &interactive); err != nil {
+		if err := rows.Scan(&b.Seq, &b.Kind, &parentSeq, &slot, &role, &b.Soul, &b.ResumeRole, &resumeInWorkflow, &interactive); err != nil {
 			rows.Close()
 			return 0, nil, err
 		}
@@ -544,8 +470,7 @@ func (tx *Tx) CurrentVisit(id string) (int, *pipeline.Visit, error) {
 		if role.Valid {
 			b.Role = role.String
 		}
-		b.Keep = keep != 0
-		b.ContinueInGroup = contInGroup != 0
+		b.ResumeInWorkflow = resumeInWorkflow != 0
 		b.Interactive = interactive != 0
 		briefIdx[b.Seq] = len(v.Briefs)
 		v.Briefs = append(v.Briefs, b)
@@ -634,7 +559,7 @@ func (tx *Tx) RecordLaunchReport(id string, visitSeq int, lr pipeline.LaunchRepo
 	return lr.Seq, nil
 }
 
-// CreateTask stores a new task with its workflow snapshot, visits, data, and values; nil values store none.
+// CreateTask stores a new task with its workflow snapshot, visits, and values; nil values store none.
 // An ID the run already has is refused.
 func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, values []byte) error {
 	var hasWorktree bool
@@ -646,7 +571,7 @@ func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, v
 	res, err := tx.tx.Exec(`INSERT INTO tasks (run, id, step, round, workflow, workflow_file, workflow_digest, start_state, reason, sdk_version, reroute_workflow, has_worktree, entry_key)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run, id) DO NOTHING`,
-		tx.run, id, t.Step, t.Round, t.Workflow, t.WorkflowFile, t.WorkflowDigest, t.StartState, t.Reason, t.SDKVersion, t.RerouteWorkflow, boolInt(hasWorktree), entryKey)
+		tx.run, id, t.Step, t.Round, t.Workflow, t.WorkflowFile, t.WorkflowDigest, t.StartStep, t.Reason, t.SDKVersion, t.RerouteWorkflow, boolInt(hasWorktree), entryKey)
 	if err != nil {
 		return err
 	}
@@ -659,9 +584,6 @@ func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, v
 		if err := tx.insertSnapshot(id, snap); err != nil {
 			return err
 		}
-	}
-	if err := tx.syncTaskData(id, t.Data); err != nil {
-		return err
 	}
 	if err := tx.upsertVisits(id, t.Visits); err != nil {
 		return err
@@ -681,20 +603,20 @@ func (tx *Tx) insertSnapshot(id string, snap *workflow.Snapshot) error {
 	}
 	order := snap.Graph.Order
 	if len(order) == 0 {
-		order = slices.Sorted(maps.Keys(snap.Graph.States))
+		order = slices.Sorted(maps.Keys(snap.Graph.Steps))
 	}
 	for seq, name := range order {
-		st, ok := snap.Graph.States[name]
+		st, ok := snap.Graph.Steps[name]
 		if !ok {
 			continue
 		}
 		if _, err := tx.tx.Exec(`INSERT INTO task_states (run, task, name, parent, kind, initial_state, seq)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			tx.run, id, st.Name, st.Parent, string(st.Kind), st.Initial, seq); err != nil {
+			tx.run, id, st.Name, st.Parent, string(st.Kind), st.StartStep, seq); err != nil {
 			return err
 		}
 		outcomeSeq := 0
-		for aSeq, a := range st.Assignments {
+		for aSeq, a := range st.Slots {
 			if _, err := tx.tx.Exec(`INSERT INTO task_assignments (run, task, state, seq, slot, role)
 				VALUES (?, ?, ?, ?, ?, ?)`,
 				tx.run, id, st.Name, aSeq, a.Slot, a.Role); err != nil {
@@ -723,20 +645,6 @@ func (tx *Tx) insertSnapshot(id string, snap *workflow.Snapshot) error {
 			if _, err := tx.tx.Exec(`INSERT INTO task_transitions (run, task, from_state, idx, to_state, outcome, label, limit_max, has_predicate)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				tx.run, id, tr.From, tr.Idx, tr.To, tr.Outcome, tr.Label, tr.LimitMax, boolInt(tr.HasPredicate)); err != nil {
-				return err
-			}
-		}
-	}
-	for seq, chk := range snap.Graph.Checks {
-		if _, err := tx.tx.Exec(`INSERT INTO task_checks (run, task, seq, name, program)
-			VALUES (?, ?, ?, ?, ?)`,
-			tx.run, id, seq, chk.Name, chk.Program); err != nil {
-			return err
-		}
-		for argSeq, arg := range chk.Args {
-			if _, err := tx.tx.Exec(`INSERT INTO task_check_args (run, task, check_seq, arg_seq, arg)
-				VALUES (?, ?, ?, ?, ?)`,
-				tx.run, id, seq, argSeq, arg); err != nil {
 				return err
 			}
 		}

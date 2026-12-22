@@ -55,38 +55,34 @@ func sampleSnapshot() *workflow.Snapshot {
 		Digest:      "abc12345",
 		Modules: map[string]string{
 			"feature.js": `
-const { StateMachine, State, Role } = require("lgtm");
+const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("developer");
 exports.description = "sample feature workflow";
 exports.workflow = () => {
-  const sm = new StateMachine("feature");
-  sm.setWorktree(".wt/{id}");
-  sm.addCheck("git", "git", ["--version"]);
-  sm.addState("write", new State(dev.task().as("dev").addOutcome("DONE", "ready")));
-  sm.addState("gate", State.owner("approve").addOutcome("PASS", "ship").addOutcome("FIX", "rework"));
-  sm.addExit("done");
-  sm.setStartState("write");
-  sm.addTransition("write", "gate", "DONE");
-  sm.addTransition("gate", "done", "PASS");
-  sm.addTransition("gate", "write", "FIX");
-  return sm;
+  const wf = new Workflow("feature");
+  wf.setWorktree(".wt/{id}");
+  wf.addStep("write", new Step(dev.slot().as("dev").addOutcome("DONE", "ready")));
+  wf.addStep("gate", new Gate("approve").addOutcome("PASS", "ship").addOutcome("FIX", "rework"));
+  wf.addExit("done");
+  wf.setStartStep("write");
+  wf.addTransition("write", "gate", "DONE");
+  wf.addTransition("gate", "done", "PASS");
+  wf.addTransition("gate", "write", "FIX");
+  return wf;
 };`,
 			"roles.js": "exports.dev = {};",
 		},
 		Graph: workflow.Graph{
-			StartState:  "write",
+			StartStep:   "write",
 			Order:       []string{"build", "write", "review", "build/passed", "gate", "done"},
 			HasWorktree: true,
-			Checks: []workflow.CheckSpec{
-				{Name: "git", Program: "git", Args: []string{"--version"}},
-			},
-			States: map[string]workflow.StateSpec{
+			Steps: map[string]workflow.StepSpec{
 				"build": {
-					Name: "build", Kind: workflow.KindMachine, Initial: "write",
+					Name: "build", Kind: workflow.KindWorkflow, StartStep: "write",
 				},
 				"write": {
 					Name: "write", Parent: "build", Kind: workflow.KindAgent,
-					Assignments: []workflow.AssignmentSpec{
+					Slots: []workflow.SlotSpec{
 						{
 							Slot: "dev", Role: "developer",
 							Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ready"}},
@@ -95,7 +91,7 @@ exports.workflow = () => {
 				},
 				"review": {
 					Name: "review", Parent: "build", Kind: workflow.KindAgent,
-					Assignments: []workflow.AssignmentSpec{
+					Slots: []workflow.SlotSpec{
 						{
 							Slot: "rev", Role: "reviewer",
 							Outcomes: []workflow.OutcomeSpec{{Name: "PASS", Meaning: "ok"}, {Name: "FAIL", Meaning: "fix"}},
@@ -104,7 +100,7 @@ exports.workflow = () => {
 				},
 				"build/passed": {Name: "build/passed", Parent: "build", Kind: workflow.KindExit},
 				"gate": {
-					Name: "gate", Kind: workflow.KindOwner,
+					Name: "gate", Kind: workflow.KindGate,
 					Outcomes: []workflow.OutcomeSpec{{Name: "PASS", Meaning: "ship"}, {Name: "FIX", Meaning: "rework"}},
 				},
 				"done": {Name: "done", Kind: workflow.KindExit},
@@ -131,24 +127,23 @@ func firstStep(now time.Time) *pipeline.Task {
 		Workflow:       "feature",
 		WorkflowFile:   "lgtm/workflows/feature.js",
 		WorkflowDigest: "abc12345",
-		StartState:     "write",
+		StartStep:      "write",
 		Reason:         "implement #59",
 		SDKVersion:     workflow.SDKVersion,
 		Step:           "write",
 		Round:          1,
-		Data:           map[string]string{"branch": "feat-59"},
 		Visits: []pipeline.Visit{
 			{
 				Step: "write", Round: 1, Entered: now, Worktree: "/repo/.wt/T-1",
 				Briefs: []pipeline.VisitBrief{
 					{
-						Seq: 0, Kind: "assignment", Slot: "dev", Role: "developer", Soul: "SOUL.md",
-						Keep: true, ContinueRole: "developer", ContinueInGroup: true,
-						Items: []pipeline.BriefItem{{Kind: "read", Value: "developer.md"}, {Kind: "say", Value: "build it"}},
+						Seq: 0, Kind: "slot", Slot: "dev", Role: "developer", Soul: "SOUL.md",
+						ResumeRole: "developer", ResumeInWorkflow: true,
+						Items: []pipeline.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}},
 					},
 					{
 						Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer",
-						Items: []pipeline.BriefItem{{Kind: "read", Value: "writer.md"}},
+						Items: []pipeline.BriefItem{{Kind: "file", Value: "writer.md"}},
 					},
 				},
 			},
@@ -197,7 +192,7 @@ func dump(t *testing.T, conn *sql.DB) map[string][]string {
 	return out
 }
 
-func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *testing.T) {
+func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -235,10 +230,9 @@ func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *
 	task.Visits[0].Outcome = "DONE"
 	task.Visits[0].Edges = []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}
 	task.Step, task.Round = "gate", 1
-	task.Data["checked"] = "1"
 	task.Visits = append(task.Visits, pipeline.Visit{
 		Step: "gate", Round: 1, Entered: reportedAt,
-		Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "owner", Items: []pipeline.BriefItem{{Kind: "say", Value: "approve?"}}}},
+		Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "owner", Items: []pipeline.BriefItem{{Kind: "text", Value: "approve?"}}}},
 	})
 	require.NoError(t, db.Change(run, callAt("task advance", "T-1"), func(tx *store.Tx) error {
 		return tx.SaveTask("T-1", task)
@@ -251,17 +245,20 @@ func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *
 	assert.Equal(t, "feature", got.Workflow)
 	assert.Equal(t, "lgtm/workflows/feature.js", got.WorkflowFile)
 	assert.Equal(t, "abc12345", got.WorkflowDigest)
-	assert.Equal(t, "write", got.StartState)
+	assert.Equal(t, "write", got.StartStep)
 	assert.Equal(t, "implement #59", got.Reason)
 	assert.Equal(t, workflow.SDKVersion, got.SDKVersion)
 	assert.Equal(t, "gate", got.Step)
-	assert.Equal(t, map[string]string{"branch": "feat-59", "checked": "1"}, got.Data)
 	require.Len(t, got.Visits, 2)
 	assert.Equal(t, "/repo/.wt/T-1", got.Visits[0].Worktree)
 	assert.Equal(t, []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}, got.Visits[0].Edges)
 	require.Len(t, got.Visits[0].Briefs, 2)
 	assert.Equal(t, "SOUL.md", got.Visits[0].Briefs[0].Soul)
-	assert.True(t, got.Visits[0].Briefs[0].Keep)
+	assert.Equal(t, "developer", got.Visits[0].Briefs[0].ResumeRole)
+	assert.True(t, got.Visits[0].Briefs[0].ResumeInWorkflow)
+	assert.Equal(t, []pipeline.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}}, got.Visits[0].Briefs[0].Items,
+		"brief items keep their kinds and order")
+	assert.Empty(t, got.Visits[0].Briefs[1].ResumeRole)
 	require.NotNil(t, got.Visits[0].Briefs[1].ParentSeq)
 	assert.Equal(t, 0, *got.Visits[0].Briefs[1].ParentSeq)
 	require.Len(t, got.Visits[0].Reports, 3, "all three launch attempts on visit 0 survive SaveTask upsert")
@@ -282,23 +279,22 @@ func TestWorkflowTaskSnapshotBriefsEdgesReportsAndDataSurviveReloadAndUpsert(t *
 	gotSnap, err := db.TaskSnapshot(run, "T-1")
 	require.NoError(t, err)
 	assert.Equal(t, snap.Modules, gotSnap.Modules)
-	assert.Equal(t, "write", gotSnap.Graph.StartState)
+	assert.Equal(t, "write", gotSnap.Graph.StartStep)
 	assert.Equal(t, snap.Graph.Order, gotSnap.Graph.Order)
 	assert.True(t, gotSnap.Graph.HasWorktree, "TaskSnapshot must preserve HasWorktree")
 	wt, err := gotSnap.Worktree(context.Background(), "/repo", workflow.TaskContext{ID: "T-1"})
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("/repo", ".wt", "T-1"), wt)
-	assert.Equal(t, snap.Graph.Checks, gotSnap.Graph.Checks, "TaskSnapshot must preserve Checks")
-	assert.Equal(t, workflow.KindMachine, gotSnap.Graph.States["build"].Kind)
-	assert.Equal(t, "write", gotSnap.Graph.States["build"].Initial)
-	assert.Equal(t, "build", gotSnap.Graph.States["write"].Parent)
-	assert.Equal(t, "build", gotSnap.Graph.States["review"].Parent)
-	assert.Equal(t, "build", gotSnap.Graph.States["build/passed"].Parent)
-	assert.True(t, gotSnap.Graph.InMachine("write", "build"))
-	assert.Equal(t, workflow.KindOwner, gotSnap.Graph.States["gate"].Kind)
-	require.Len(t, gotSnap.Graph.States["write"].Assignments, 1)
-	assert.Equal(t, "DONE", gotSnap.Graph.States["write"].Assignments[0].Outcomes[0].Name)
-	assert.Len(t, gotSnap.Graph.States["gate"].Outcomes, 2)
+	assert.Equal(t, workflow.KindWorkflow, gotSnap.Graph.Steps["build"].Kind)
+	assert.Equal(t, "write", gotSnap.Graph.Steps["build"].StartStep)
+	assert.Equal(t, "build", gotSnap.Graph.Steps["write"].Parent)
+	assert.Equal(t, "build", gotSnap.Graph.Steps["review"].Parent)
+	assert.Equal(t, "build", gotSnap.Graph.Steps["build/passed"].Parent)
+	assert.True(t, gotSnap.Graph.InWorkflow("write", "build"))
+	assert.Equal(t, workflow.KindGate, gotSnap.Graph.Steps["gate"].Kind)
+	require.Len(t, gotSnap.Graph.Steps["write"].Slots, 1)
+	assert.Equal(t, "DONE", gotSnap.Graph.Steps["write"].Slots[0].Outcomes[0].Name)
+	assert.Len(t, gotSnap.Graph.Steps["gate"].Outcomes, 2)
 	assert.Equal(t, snap.Graph.Transitions, gotSnap.Graph.Transitions,
 		"TaskSnapshot must preserve task_transitions order, targets, outcomes, labels, predicates, and limits")
 }
@@ -513,7 +509,7 @@ func TestActorFiltersAgentCallsOutOfCallerAndCallerSessions(t *testing.T) {
 		"agent sessions must not appear in CallerSessions")
 }
 
-func TestDeleteTaskCascadesHelpersOutcomesModulesDataAndReportsUnderForeignKeys(t *testing.T) {
+func TestDeleteTaskCascadesHelpersOutcomesModulesAndReportsUnderForeignKeys(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -545,7 +541,7 @@ func TestDeleteTaskCascadesHelpersOutcomesModulesDataAndReportsUnderForeignKeys(
 
 	for _, table := range []string{
 		"visits", "visit_briefs", "visit_brief_items", "visit_edges", "launch_reports",
-		"task_workflow_modules", "task_states", "task_assignments", "task_outcomes", "task_transitions", "task_data",
+		"task_workflow_modules", "task_states", "task_assignments", "task_outcomes", "task_transitions",
 		"settings_values",
 	} {
 		var n int
@@ -661,6 +657,89 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, comm
 	require.NoError(t, err)
 	assert.Equal(t, []string{"NEW-1", "OLD-1"}, st.IDs())
 	assert.Equal(t, workflow.SDKVersion, st.Tasks["NEW-1"].SDKVersion)
+}
+
+func TestOpeningADatabaseAtMigration7KeepsAV1TaskReadableAndDropsTaskDataAndChecks(t *testing.T) {
+	known := t.TempDir()
+	files, err := filepath.Glob("migrations/0000[1-7]_*.sql")
+	require.NoError(t, err)
+	require.Len(t, files, 7)
+	for _, f := range files {
+		body, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
+	}
+	path := filepath.Join(t.TempDir(), "lgtm.db")
+	conn, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS(known))
+	require.NoError(t, err)
+	_, err = p.Up(context.Background())
+	require.NoError(t, err)
+	_, err = conn.Exec(`
+INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
+INSERT INTO tasks (run, id, step, round, workflow, start_state, sdk_version) VALUES (1, 'V1-1', 'review', 1, 'feature', 'write', 1);
+INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, commit_sha) VALUES
+  (1, 'V1-1', 0, 'write', 1, '2026-12-01T00:01:00.000Z', '2026-12-01T00:02:00.000Z', 'DONE', ''),
+  (1, 'V1-1', 1, 'review', 1, '2026-12-01T00:02:00.000Z', '', '', '');
+INSERT INTO visit_briefs (run, task, visit_seq, seq, kind, slot, role, command, keep, continue_role, continue_in_group, continues_path) VALUES
+  (1, 'V1-1', 0, 0, 'assignment', 'dev', 'developer', 'codex exec {brief}', 1, 'developer', 1, '/old/brief.md');
+INSERT INTO visit_brief_items (run, task, visit_seq, brief_seq, seq, kind, value) VALUES
+  (1, 'V1-1', 0, 0, 0, 'say', 'build it');
+INSERT INTO launch_reports (run, task, visit_seq, slot, seq, attempt, role, model, brief_path, outcome) VALUES
+  (1, 'V1-1', 0, 'dev', 1, 1, 'developer', 'm', '/b/1-dev.md', 'DONE');
+INSERT INTO task_data (run, task, key, value) VALUES (1, 'V1-1', 'branch', 'feat');
+INSERT INTO task_checks (run, task, seq, name, program) VALUES (1, 'V1-1', 0, 'git', 'git');
+INSERT INTO task_check_args (run, task, check_seq, arg_seq, arg) VALUES (1, 'V1-1', 0, 0, '--version');`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	db, err := store.Open(path)
+	require.NoError(t, err, "a database at migration 7 holding a v1 task must open")
+	defer db.Close()
+
+	st, err := db.State(1)
+	require.NoError(t, err)
+	old := st.Tasks["V1-1"]
+	require.NotNil(t, old)
+	assert.Equal(t, 1, old.SDKVersion, "the v1 task keeps its SDK version so that it is refused by version, not lost")
+	assert.Equal(t, "review", old.Step)
+	require.Len(t, old.Visits, 2)
+	require.Len(t, old.Visits[0].Briefs, 1)
+	brief := old.Visits[0].Briefs[0]
+	assert.Equal(t, "slot", brief.Kind, "the brief kind assignment is renamed to slot")
+	assert.Equal(t, "developer", brief.ResumeRole, "continue_role is carried over as the resume role")
+	assert.True(t, brief.ResumeInWorkflow, "continue_in_group is carried over as resume_in_workflow")
+	assert.Equal(t, []pipeline.BriefItem{{Kind: "say", Value: "build it"}}, brief.Items)
+	require.Len(t, old.Visits[0].Reports, 1)
+	assert.Equal(t, "/b/1-dev.md", old.Visits[0].Reports[0].BriefPath)
+
+	schema := raw(t, db)
+	for _, gone := range []string{"task_data", "task_checks", "task_check_args"} {
+		var n int
+		require.NoError(t, schema.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", gone).Scan(&n))
+		assert.Zero(t, n, "table %s is dropped", gone)
+	}
+	cols := map[string]bool{}
+	rows, err := schema.Query("SELECT name FROM pragma_table_info('visit_briefs')")
+	require.NoError(t, err)
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		cols[name] = true
+	}
+	require.NoError(t, rows.Err())
+	rows.Close()
+	for _, gone := range []string{"command", "keep", "continues_path", "continue_role", "continue_in_group"} {
+		assert.False(t, cols[gone], "column %s is gone from visit_briefs", gone)
+	}
+	assert.True(t, cols["resume_role"])
+	assert.True(t, cols["resume_in_workflow"])
+
+	createTask(t, db, 1, "V2-1", nil)
+	st, err = db.State(1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"V1-1", "V2-1"}, st.IDs(), "v2 tasks are created next to the migrated v1 task")
 }
 
 func TestADatabaseOfLgtm040OpensWithItsRuns(t *testing.T) {

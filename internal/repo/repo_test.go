@@ -65,6 +65,83 @@ func TestOutsideGitWithoutRunFilesTheRunBelongsToTheDirectoryItself(t *testing.T
 	assert.Equal(t, real(t, dir), real(t, root))
 }
 
+func setHomeWithPersonalDirectory(t *testing.T, home string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".lgtm"), 0o755))
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
+func assertRunOutsideGit(t *testing.T, want, from string) {
+	t.Helper()
+	root, inGit := repo.Root(from)
+	assert.False(t, inGit)
+	assert.Equal(t, real(t, want), real(t, root))
+	main, err := repo.Main(from)
+	require.NoError(t, err)
+	assert.Equal(t, real(t, want), real(t, main))
+}
+
+func TestOutsideGitThePersonalDirectoryDoesNotMakeTheHomeDirectoryARun(t *testing.T) {
+	home := t.TempDir()
+	setHomeWithPersonalDirectory(t, home)
+	sub := filepath.Join(home, "a", "b")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	assertRunOutsideGit(t, sub, sub)
+}
+
+func TestOutsideGitAnLgtmDirectoryBelowTheHomeDirectoryMakesARun(t *testing.T) {
+	home := t.TempDir()
+	setHomeWithPersonalDirectory(t, home)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "a", ".lgtm"), 0o755))
+	sub := filepath.Join(home, "a", "b")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	assertRunOutsideGit(t, filepath.Join(home, "a"), sub)
+}
+
+func TestOutsideGitASettingsFileInTheHomeDirectoryMakesItARun(t *testing.T) {
+	home := t.TempDir()
+	setHomeWithPersonalDirectory(t, home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "lgtm.yaml"), nil, 0o644))
+	sub := filepath.Join(home, "a", "b")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	assertRunOutsideGit(t, home, sub)
+}
+
+func TestOutsideGitThePersonalDirectoryIsKnownThroughASymlinkedHome(t *testing.T) {
+	home := real(t, t.TempDir())
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	setHomeWithPersonalDirectory(t, link)
+	sub := filepath.Join(home, "a", "b")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	assertRunOutsideGit(t, sub, sub)
+}
+
+func TestOutsideGitTheSearchForARunGoesOnAboveTheHomeDirectory(t *testing.T) {
+	above := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(above, "lgtm.yaml"), nil, 0o644))
+	home := filepath.Join(above, "home")
+	setHomeWithPersonalDirectory(t, home)
+	sub := filepath.Join(home, "a")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	assertRunOutsideGit(t, above, sub)
+}
+
+func TestOutsideGitTheHomeDirectoryIsItsOwnRunWhenWorkedInDirectly(t *testing.T) {
+	home := t.TempDir()
+	setHomeWithPersonalDirectory(t, home)
+
+	assertRunOutsideGit(t, home, home)
+}
+
 func TestInsideGitTheRunFilesOfASubdirectoryDoNotMakeARun(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))

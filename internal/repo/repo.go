@@ -28,7 +28,7 @@ func Root(dir string) (root string, git bool) {
 	}
 	for d := dir; ; {
 		for _, marker := range Markers {
-			if exists(filepath.Join(d, marker)) {
+			if path := filepath.Join(d, marker); exists(path) && !isPersonalDir(path) {
 				return d, false
 			}
 		}
@@ -38,6 +38,20 @@ func Root(dir string) (root string, git bool) {
 		}
 		d = parent
 	}
+}
+
+// isPersonalDir compares files, not paths: the home directory may be reached through a symlink.
+func isPersonalDir(path string) bool {
+	personal, err := settings.PersonalDir()
+	if err != nil {
+		return false
+	}
+	want, err := os.Stat(personal)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && os.SameFile(info, want)
 }
 
 // Main returns the main working tree of the repository dir is in, or dir's Root outside git: the tree core.worktree

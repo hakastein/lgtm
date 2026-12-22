@@ -82,6 +82,7 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
 	t.Setenv("HOME", config)
+	t.Setenv("USERPROFILE", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
 		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
@@ -101,17 +102,17 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 		Digest:     "d1",
 		Modules:    map[string]string{"feature.js": "exports.description='f';"},
 		Graph: workflow.Graph{
-			StartState: "review",
-			Order:      []string{"review", "approval", "done"},
-			States: map[string]workflow.StateSpec{
+			StartStep: "review",
+			Order:     []string{"review", "approval", "done"},
+			Steps: map[string]workflow.StepSpec{
 				"review": {
 					Name: "review", Kind: workflow.KindAgent,
-					Assignments: []workflow.AssignmentSpec{
+					Slots: []workflow.SlotSpec{
 						{Slot: "task-check", Role: "reviewer", Outcomes: []workflow.OutcomeSpec{{Name: "PASS", Meaning: "ok"}}},
 					},
 				},
 				"approval": {
-					Name: "approval", Kind: workflow.KindOwner,
+					Name: "approval", Kind: workflow.KindGate,
 					Outcomes: []workflow.OutcomeSpec{{Name: "APPROVED", Meaning: "ok"}},
 				},
 				"done": {Name: "done", Kind: workflow.KindExit},
@@ -130,7 +131,7 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 		Workflow:       "feature",
 		WorkflowFile:   "lgtm/workflows/feature.js",
 		WorkflowDigest: "d1",
-		StartState:     "review",
+		StartStep:      "review",
 		Reason:         "add new workflow engine",
 		SDKVersion:     workflow.SDKVersion,
 		Step:           "approval",
@@ -139,7 +140,7 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 			{
 				Step: "review", Round: 1, Entered: t0, Left: t0.Add(10 * time.Minute), Outcome: "PASS",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "task-check", Role: "reviewer"},
+					{Seq: 0, Kind: "slot", Slot: "task-check", Role: "reviewer"},
 					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "helper-writer", Role: "writer"},
 				},
 				Reports: []pipeline.LaunchReport{
@@ -228,7 +229,7 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 	require.Contains(t, byTask, "LEGACY-1")
 	assert.Equal(t, "feature", byTask["T-1"].Workflow)
 	assert.Equal(t, "add new workflow engine", byTask["T-1"].Reason)
-	assert.Equal(t, 50*time.Minute.Milliseconds(), byTask["T-1"].OwnerMs, "OwnerMs derived from stored task_states KindOwner")
+	assert.Equal(t, 50*time.Minute.Milliseconds(), byTask["T-1"].OwnerMs, "OwnerMs derived from stored task_states KindGate")
 	assert.Equal(t, 2, byTask["T-1"].Sessions)
 	assert.Equal(t, 2, byTask["T-1"].Requests)
 	assert.Equal(t, int64(800), byTask["T-1"].Tokens.Input)
@@ -256,6 +257,7 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("APPDATA", config)
 	t.Setenv("HOME", config)
+	t.Setenv("USERPROFILE", config)
 	priceList := filepath.Join(t.TempDir(), "prices.json")
 	require.NoError(t, os.WriteFile(priceList, []byte(`{"claude-opus-5-5": {"litellm_provider": "anthropic", "mode": "chat",
 		"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05}}`), 0o644))
@@ -275,18 +277,18 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 		Digest:     "d2",
 		Modules:    map[string]string{"feature.js": "exports.description='f';"},
 		Graph: workflow.Graph{
-			StartState: "tests",
-			Order:      []string{"tests", "work", "done"},
-			States: map[string]workflow.StateSpec{
+			StartStep: "tests",
+			Order:     []string{"tests", "work", "done"},
+			Steps: map[string]workflow.StepSpec{
 				"tests": {
 					Name: "tests", Kind: workflow.KindAgent,
-					Assignments: []workflow.AssignmentSpec{
+					Slots: []workflow.SlotSpec{
 						{Slot: "test-writer", Role: "test-writer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
 					},
 				},
 				"work": {
 					Name: "work", Kind: workflow.KindAgent,
-					Assignments: []workflow.AssignmentSpec{
+					Slots: []workflow.SlotSpec{
 						{Slot: "developer", Role: "developer", Outcomes: []workflow.OutcomeSpec{{Name: "DONE", Meaning: "ok"}}},
 					},
 				},
@@ -309,7 +311,7 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 		Workflow:       "feature",
 		WorkflowFile:   "lgtm/workflows/feature.js",
 		WorkflowDigest: "d2",
-		StartState:     "tests",
+		StartStep:      "tests",
 		Reason:         "helpers and legacy briefs",
 		SDKVersion:     workflow.SDKVersion,
 		Step:           "work",
@@ -318,13 +320,13 @@ func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndPar
 			{
 				Step: "tests", Round: 2, Entered: t0, Left: t0.Add(2 * time.Minute), Outcome: "DONE",
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "test-writer", Role: "test-writer"},
+					{Seq: 0, Kind: "slot", Slot: "test-writer", Role: "test-writer"},
 				},
 			},
 			{
 				Step: "work", Round: 1, Entered: t0.Add(2 * time.Minute),
 				Briefs: []pipeline.VisitBrief{
-					{Seq: 0, Kind: "assignment", Slot: "developer", Role: "developer"},
+					{Seq: 0, Kind: "slot", Slot: "developer", Role: "developer"},
 					{Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer"},
 				},
 			},

@@ -120,6 +120,8 @@ type Driver struct {
 	Events    int       `json:"events"`
 	LastEvent time.Time `json:"lastEvent"`
 	Sessions  int       `json:"sessions"`
+	// Totals sums the sessions the driver recorded.
+	Totals Totals `json:"totals"`
 }
 
 type Report struct {
@@ -190,7 +192,7 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 
 	ids := st.IDs()
 
-	// Build StepOrder and owner step sets from stored task_states.
+	// Build StepOrder and gate sets from stored task_states.
 	seenStep := map[string]bool{}
 	ownerSteps := map[string]map[string]bool{}
 	// Per-(task, step) slot -> role map, covering both task_assignments and visit_briefs (including helpers).
@@ -212,19 +214,19 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 
 	for _, id := range ids {
 		for _, spec := range taskStates[id] {
-			if spec.Kind != workflow.KindMachine && spec.Kind != workflow.KindExit {
+			if spec.Kind != workflow.KindWorkflow && spec.Kind != workflow.KindExit {
 				if !seenStep[spec.Name] {
 					seenStep[spec.Name] = true
 					r.StepOrder = append(r.StepOrder, spec.Name)
 				}
 			}
-			if spec.Kind == workflow.KindOwner {
+			if spec.Kind == workflow.KindGate {
 				if ownerSteps[id] == nil {
 					ownerSteps[id] = map[string]bool{}
 				}
 				ownerSteps[id][spec.Name] = true
 			}
-			for _, a := range spec.Assignments {
+			for _, a := range spec.Slots {
 				addSlotRole(id, spec.Name, a.Slot, a.Role)
 			}
 		}
@@ -408,7 +410,7 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 			t.Unrecorded = []string{}
 		}
 	}
-	r.Drivers, err = driverStats(db, run, sessions)
+	r.Drivers, err = driverStats(db, run, r.Sessions)
 	return r, err
 }
 
@@ -523,7 +525,7 @@ func activity(db *store.Reader, run int64) (map[string][]request, map[string][]t
 	return requests, prompts, nil
 }
 
-func driverStats(db *store.Reader, run int64, sessions []store.Session) ([]Driver, error) {
+func driverStats(db *store.Reader, run int64, sessions []Session) ([]Driver, error) {
 	events, err := db.EventsByDriver(run)
 	if err != nil {
 		return nil, err
@@ -537,9 +539,13 @@ func driverStats(db *store.Reader, run int64, sessions []store.Session) ([]Drive
 			byName[s.Driver] = &Driver{Name: s.Driver}
 		}
 		byName[s.Driver].Sessions++
+		byName[s.Driver].Totals.add(s.Totals)
 	}
 	out := []Driver{}
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if byName[name].Totals.Unrecorded == nil {
+			byName[name].Totals.Unrecorded = []string{}
+		}
 		out = append(out, *byName[name])
 	}
 	return out, nil

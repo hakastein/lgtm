@@ -5,11 +5,11 @@ import (
 	"strings"
 )
 
-// Mermaid renders g as a Mermaid flowchart. When at names a state in g, that state is highlighted with class current.
+// Mermaid renders g as a Mermaid flowchart. When at names a step in g, that step is highlighted with class current.
 // When taken is non-nil, limited transitions show taken/max instead of ≤ max. Unlimited loops are marked visually and
 // in comments.
 func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
-	order := g.stateOrder()
+	order := g.stepOrder()
 	id := map[string]string{}
 	rank := map[string]int{}
 	for i, name := range order {
@@ -33,7 +33,7 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 	// Build parent -> ordered children map.
 	children := map[string][]string{}
 	for _, name := range order {
-		st := g.States[name]
+		st := g.Steps[name]
 		children[st.Parent] = append(children[st.Parent], name)
 	}
 
@@ -45,7 +45,7 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 	var limitedComments []string
 
 	for _, from := range order {
-		st := g.States[from]
+		st := g.Steps[from]
 		box := st.Parent
 		ts := g.Transitions[from]
 		for _, t := range ts {
@@ -61,7 +61,7 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 
 			toID := id[t.To]
 			fromID := id[from]
-			toSt := g.States[t.To]
+			toSt := g.Steps[t.To]
 			back := toSt.Kind != KindExit && rank[t.To] <= rank[from]
 
 			isUnlimited := isUnlimitedEdge(g, from, t, unlimitedEdgeSet)
@@ -84,10 +84,10 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 	var b strings.Builder
 	b.WriteString("flowchart LR\n")
 
-	startTarget := g.TopInitial
+	startTarget := g.TopStart
 	if startTarget == "" || id[startTarget] == "" {
-		startTarget = g.StartState
-		for st := g.States[startTarget]; st.Parent != ""; st = g.States[st.Parent] {
+		startTarget = g.StartStep
+		for st := g.Steps[startTarget]; st.Parent != ""; st = g.Steps[st.Parent] {
 			startTarget = st.Parent
 		}
 	}
@@ -97,14 +97,14 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 		edgeCount = 1
 	}
 
-	var owners, codes, finals []string
+	var gates, finals []string
 	var unlimitedLinkIndices []int
 	var draw func(box, indent string)
 	draw = func(box, indent string) {
 		for _, name := range children[box] {
-			st := g.States[name]
+			st := g.Steps[name]
 			switch st.Kind {
-			case KindMachine:
+			case KindWorkflow:
 				fmt.Fprintf(&b, "%ssubgraph %s [\"%s\"]\n%s  direction LR\n", indent, id[name], name, indent)
 				draw(name, indent+"  ")
 				fmt.Fprintf(&b, "%send\n", indent)
@@ -115,15 +115,12 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 					fmt.Fprintf(&b, "%s%s([\"%s\"])\n", indent, id[name], name)
 				}
 				finals = append(finals, id[name])
-			case KindOwner:
-				fmt.Fprintf(&b, "%s%s{{\"%s<br/><small>owner</small>\"}}\n", indent, id[name], name)
-				owners = append(owners, id[name])
-			case KindCode:
-				fmt.Fprintf(&b, "%s%s[/\"%s<br/><small>code</small>\"/]\n", indent, id[name], name)
-				codes = append(codes, id[name])
+			case KindGate:
+				fmt.Fprintf(&b, "%s%s{{\"%s<br/><small>gate</small>\"}}\n", indent, id[name], name)
+				gates = append(gates, id[name])
 			default:
-				agents := make([]string, 0, len(st.Assignments))
-				for _, a := range st.Assignments {
+				agents := make([]string, 0, len(st.Slots))
+				for _, a := range st.Slots {
 					if a.Slot == a.Role || a.Role == "" {
 						agents = append(agents, a.Slot)
 					} else {
@@ -143,14 +140,10 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 	}
 	draw("", "  ")
 
-	b.WriteString("  classDef owner fill:#fff4d6,stroke:#d28e05\n")
-	b.WriteString("  classDef code fill:#e8f4fd,stroke:#1f77b4\n")
+	b.WriteString("  classDef gate fill:#fff4d6,stroke:#d28e05\n")
 	b.WriteString("  classDef final fill:#eee,stroke:#888,color:#555\n")
-	if len(owners) > 0 {
-		fmt.Fprintf(&b, "  class %s owner\n", strings.Join(owners, ","))
-	}
-	if len(codes) > 0 {
-		fmt.Fprintf(&b, "  class %s code\n", strings.Join(codes, ","))
+	if len(gates) > 0 {
+		fmt.Fprintf(&b, "  class %s gate\n", strings.Join(gates, ","))
 	}
 	if len(finals) > 0 {
 		fmt.Fprintf(&b, "  class %s final\n", strings.Join(finals, ","))
@@ -178,7 +171,7 @@ func (g *Graph) Mermaid(at string, taken map[TransitionKey]int) string {
 		b.WriteString(c + "\n")
 	}
 	for _, cyc := range unlimitedCycles {
-		fmt.Fprintf(&b, "  %%%% WARN: loop %s has no limit and no owner step (may not end)\n", strings.Join(cyc, " → "))
+		fmt.Fprintf(&b, "  %%%% WARN: loop %s has no limit and no gate (may not end)\n", strings.Join(cyc, " → "))
 	}
 	return b.String()
 }
@@ -197,15 +190,15 @@ func isUnlimitedEdge(g *Graph, from string, t TransitionSpec, unlimitedEdgeSet m
 	if t.LimitMax > 0 || len(unlimitedEdgeSet) == 0 {
 		return false
 	}
-	srcSt, ok := g.States[from]
+	srcSt, ok := g.Steps[from]
 	if !ok {
 		return false
 	}
 	var srcLeaves []string
 	switch srcSt.Kind {
-	case KindAgent, KindCode:
+	case KindAgent:
 		srcLeaves = []string{from}
-	case KindMachine:
+	case KindWorkflow:
 		srcLeaves = sourceLeavesForExit(g, from+"/"+t.Outcome)
 	default:
 		return false
@@ -230,7 +223,7 @@ func sourceLeavesForExit(g *Graph, exitKey string) []string {
 		target := queue[0]
 		queue = queue[1:]
 		for from, list := range g.Transitions {
-			src, ok := g.States[from]
+			src, ok := g.Steps[from]
 			if !ok {
 				continue
 			}
@@ -239,12 +232,12 @@ func sourceLeavesForExit(g *Graph, exitKey string) []string {
 					continue
 				}
 				switch src.Kind {
-				case KindAgent, KindCode:
+				case KindAgent:
 					if !seenLeaf[from] {
 						seenLeaf[from] = true
 						out = append(out, from)
 					}
-				case KindMachine:
+				case KindWorkflow:
 					nestedExit := from + "/" + tr.Outcome
 					if !seenExit[nestedExit] {
 						seenExit[nestedExit] = true
@@ -265,13 +258,13 @@ func targetLeavesForEdge(g *Graph, to string) []string {
 		if depth > 64 {
 			return
 		}
-		st, ok := g.States[target]
+		st, ok := g.Steps[target]
 		if !ok {
 			return
 		}
 		switch st.Kind {
-		case KindMachine:
-			follow(st.Initial, depth+1)
+		case KindWorkflow:
+			follow(st.StartStep, depth+1)
 		case KindExit:
 			if st.Parent == "" {
 				return
@@ -283,7 +276,7 @@ func targetLeavesForEdge(g *Graph, to string) []string {
 				}
 				follow(pt.To, depth+1)
 			}
-		case KindAgent, KindCode:
+		case KindAgent:
 			if !seen[target] {
 				seen[target] = true
 				out = append(out, target)

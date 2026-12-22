@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -557,4 +558,58 @@ exports.workflow = () => {
 	assert.Equal(t, 0, *log.ExitCode)
 	assert.Equal(t, "from-worktree", strings.TrimSpace(log.Stdout))
 	assert.Equal(t, filepath.Clean(worktree), filepath.Clean(log.Cwd))
+}
+
+func TestAProgramThatIsNotFoundIsRefusedNamingWhatWasSearched(t *testing.T) {
+	worktree, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	relative := "./scripts/missing-for-tests"
+	absolute := filepath.Join(worktree, "elsewhere", "missing-for-tests")
+	// PATH keeps what lgtm needs and gains a directory that tells this test's PATH apart.
+	searchPath := os.Getenv("PATH") + string(os.PathListSeparator) + filepath.Join(worktree, "path-marker")
+
+	for _, tc := range []struct {
+		name    string
+		program string
+		want    string
+	}{
+		{"a relative path is looked for under the worktree", relative,
+			fmt.Sprintf("program %q is not found: looked for %s", relative, filepath.Join(worktree, "scripts", "missing-for-tests"))},
+		{"an absolute path is looked for as it is", absolute,
+			fmt.Sprintf("program %q is not found: looked for %s", absolute, absolute)},
+		{"a bare name is looked for in the PATH directories", missingProgram,
+			fmt.Sprintf("program %q is not found on PATH: looked in %s", missingProgram, searchPath)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", searchPath)
+			c := newCommandSpace(t, tc.program)
+			writeWorkflow(t, c.repo, "missing", c.js()+`
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev", (b) => {
+  b.addCommand(HELPER, ["-append", MARKER]);
+  b.addCommand(`+strconv.Quote(tc.program)+`);
+});
+exports.description = "A missing program";
+exports.workflow = () => {
+  const wf = new Workflow("missing");
+  wf.setWorktree(() => `+strconv.Quote(worktree)+`);
+  wf.addStep("work", new Step(dev.slot("go").addOutcome("DONE", "done")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE");
+  return wf;
+};
+`)
+			startRun(t, c.env)
+
+			out, err := c.run(c.repo, "check", "missing")
+			require.Error(t, err, out)
+			assert.Contains(t, out, tc.want, "check")
+
+			out, err = c.run(c.repo, "task", "create", "T-1", "--workflow", "missing", "--reason", "missing")
+			require.Error(t, err, out)
+			assert.Contains(t, out, tc.want, "task create")
+			assert.Equal(t, 0, c.ran(t), "nothing runs when a program is missing")
+		})
+	}
 }

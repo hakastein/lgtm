@@ -538,7 +538,7 @@ func (s *Snapshot) Evaluate(ctx context.Context, step string, tc TaskContext, ou
 }
 
 // RunCommands runs the distinct commands of cmds once each, in the order they first appear, in cwd and without a
-// shell. Every program is checked before any runs: one outside allowed or not found on PATH refuses the whole list.
+// shell. Every program is checked before any runs: one outside allowed or not found refuses the whole list.
 // A non-zero exit code is part of a command's log, not an error.
 func RunCommands(ctx context.Context, cmds []Command, cwd string, allowed []string) ([]CommandLog, error) {
 	distinct := DistinctCommands(cmds)
@@ -569,22 +569,35 @@ func DistinctCommands(cmds []Command) []Command {
 	return out
 }
 
-// CheckProgram refuses a program that allowed-programs does not list or that is not found on PATH. A relative path
-// such as ./scripts/check.sh is looked up in cwd, the directory the command runs in.
+// CheckProgram refuses a program that allowed-programs does not list or that is not found. A bare name is looked up on
+// PATH; a path, such as ./scripts/check.sh, is looked up where it points, a relative one in cwd, the directory the command
+// runs in. The refusal names what was searched: the absolute path or the PATH directories.
 func CheckProgram(program, cwd string, allowed []string) error {
 	if !slices.Contains(allowed, program) {
 		return fmt.Errorf("program %q is not allowed; add it to allowed-programs in personal or local settings", program)
 	}
-	if _, err := exec.LookPath(programPath(program, cwd)); err != nil {
-		return fmt.Errorf("program %q is not found on PATH", program)
+	path := programPath(program, cwd)
+	if _, err := exec.LookPath(path); err != nil {
+		if hasSeparator(program) {
+			if abs, absErr := filepath.Abs(path); absErr == nil {
+				path = abs
+			}
+			return fmt.Errorf("program %q is not found: looked for %s", program, path)
+		}
+		return fmt.Errorf("program %q is not found on PATH: looked in %s", program, os.Getenv("PATH"))
 	}
 	return nil
+}
+
+// hasSeparator reports whether program is a path: it is looked up where it points, never on PATH.
+func hasSeparator(program string) bool {
+	return strings.ContainsRune(program, '/') || strings.ContainsRune(program, filepath.Separator)
 }
 
 // programPath is the path a program is checked and started by: a relative path with a separator becomes the absolute
 // native path under cwd, because Windows starts a .bat through cmd.exe, which reads the "/" of "./x.bat" as a switch.
 func programPath(program, cwd string) string {
-	if cwd != "" && !filepath.IsAbs(program) && (strings.ContainsRune(program, '/') || strings.ContainsRune(program, filepath.Separator)) {
+	if cwd != "" && !filepath.IsAbs(program) && hasSeparator(program) {
 		return filepath.Join(cwd, program)
 	}
 	return program

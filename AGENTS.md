@@ -5,14 +5,14 @@ LGTM is the configuration and visualisation of the software development life cyc
 ## Where a change goes
 
 - What must hold on every run — graph validation, transition order, loop limits, code-step execution, settings checks — is code in `lgtm`. What takes judgment is a skill.
-- The binary embeds the LGTM SDK (`internal/workflow/sdk/`) and holds no workflow or settings defaults: the reference workflows live in `skills/setup-lgtm/workflows/` (`lgtm.d.ts`, `roles.js`, `task.js`), and portable repository settings live in `lgtm.yaml`.
+- The binary embeds the LGTM SDK (`internal/workflow/sdk/`) and holds no workflow or settings defaults: the reference workflows live in `skills/setup-lgtm/workflows/` (`lgtm.d.ts`, `roles.js`, `breakdown.js`, `task.js`, `supervised-task.js`, `land.js`), and portable repository settings live in `lgtm.yaml`.
 - Skills hold nothing of one owner: models, harnesses, trackers, tools and languages of an owner appear only in the example blocks of `README.md`. An owner's choice is a YAML settings key, a workflow module, or the owner's own skill.
 
 ## Changing things together
 
 | Change | Also update |
 |---|---|
-| a role or workflow of the reference | `skills/setup-lgtm/workflows/roles.js`, `skills/setup-lgtm/workflows/task.js`, `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
+| a role or workflow of the reference | `skills/setup-lgtm/workflows/` (`roles.js`, `breakdown.js`, `task.js`, `supervised-task.js`, `land.js`), `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
 | the workflow SDK or its API | `internal/workflow/` (including `internal/workflow/sdk/lgtm.d.ts`) and `skills/setup-lgtm/workflows/lgtm.d.ts` (keep both copies identical) |
 | task state, visits, launch reports, or edge-counted limits | `internal/pipeline/` |
 | a settings key | `internal/settings/`, `skills/setup-lgtm/SETTINGS.md` |

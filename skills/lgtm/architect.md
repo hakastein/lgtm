@@ -19,7 +19,7 @@ Find the cause the task grew from: the knowledge or capability the system lacks.
 - A mechanism in the repository that already solves a neighbouring problem is the pattern and the extension point when it holds the change without special cases; when it does not, replacing that mechanism is the work. Name its file.
 - The task sets the size of the solution. When one condition or one argument in an existing place closes it without special cases, that is the solution.
 
-Fill [design.md](design.md) as the answer. `Cause`, `Solution` and `QA scenarios` are always present; leave out any other section with nothing to say. A decision that changes the design comes back as a new round of `design`; read the answers and the owner's decision that sent it back, then write the whole design again.
+Fill [design.md](design.md) as the answer. `Cause`, `Solution`, `QA scenarios` and `Tasks` are always present; leave out any other section with nothing to say. A decision that changes the design comes back as a new round of `design`; read the answers and the owner's decision that sent it back, then write the whole design again.
 
 ## Queue audit — `audit.md`
 

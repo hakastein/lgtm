@@ -177,12 +177,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 )
 
 func main() {
 	out := flag.String("out", "", "")
 	appendTo := flag.String("append", "", "")
 	errOut := flag.String("err", "", "")
+	waitFile := flag.String("wait-file", "", "")
 	code := flag.Int("exit", 0, "")
 	flag.Parse()
 	if *appendTo != "" {
@@ -192,6 +194,14 @@ func main() {
 		}
 		fmt.Fprintln(f, "ran")
 		f.Close()
+	}
+	if *waitFile != "" {
+		for {
+			if _, err := os.Stat(*waitFile); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	if *out != "" {
 		fmt.Fprint(os.Stdout, *out)

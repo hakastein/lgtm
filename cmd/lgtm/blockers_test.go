@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -13,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/hakastein/lgtm/internal/report"
+	"github.com/hakastein/lgtm/internal/store"
 )
 
 type parsedBlocker struct {
@@ -99,20 +103,30 @@ func blockersWorkflow(c commandSpace) string {
 	return c.js() + `
 const { Workflow, Step, Role } = require("lgtm");
 const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER]));
-exports.description = "Workflow with start-step command and two exits";
+const rev = new Role("dev");
+exports.description = "Two-step workflow with start-step command and two exits";
 exports.workflow = () => {
   const wf = new Workflow("blockers");
   wf.setWorktree(".wt/{id}");
   wf.addStep("work", new Step(
     dev.slot("do work")
+      .addOutcome("NEXT", "to review")
+      .addOutcome("DONE", "finished")
+      .addOutcome("ABANDON", "dropped")
+  ));
+  wf.addStep("review", new Step(
+    rev.slot("review work")
       .addOutcome("DONE", "finished")
       .addOutcome("ABANDON", "dropped")
   ));
   wf.addExit("done");
   wf.addExit("abandoned");
   wf.setStartStep("work");
+  wf.addTransition("work", "review", "NEXT");
   wf.addTransition("work", "done", "DONE");
   wf.addTransition("work", "abandoned", "ABANDON");
+  wf.addTransition("review", "done", "DONE");
+  wf.addTransition("review", "abandoned", "ABANDON");
   return wf;
 };
 `
@@ -184,13 +198,47 @@ func fetchReport(t *testing.T, w env) report.Report {
 	return rep
 }
 
+type cliResult struct {
+	out string
+	err error
+}
+
+func startCLI(t *testing.T, w env, cleanupBeforeKill func(), args ...string) <-chan cliResult {
+	t.Helper()
+	cmd := w.cmd(w.repo, args...)
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	require.NoError(t, cmd.Start())
+	ch := make(chan cliResult, 1)
+	done := make(chan struct{})
+	go func() {
+		err := cmd.Wait()
+		ch <- cliResult{out: buf.String(), err: err}
+		close(done)
+	}()
+	t.Cleanup(func() {
+		if cleanupBeforeKill != nil {
+			cleanupBeforeKill()
+		}
+		select {
+		case <-done:
+		default:
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			<-done
+		}
+	})
+	return ch
+}
+
 func TestTaskBlockersChainAndDiamondLifecycleAndNoEarlyExecution(t *testing.T) {
 	c := newCommandSpace(t)
 	writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
 	startRun(t, c.env)
 
-	// A starts immediately and runs its start-step command.
-	out, err := c.run(c.repo, "task", "create", "A", "--workflow", "blockers", "--reason", "root")
+	out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "root")
 	require.NoError(t, err, out)
 	assert.Equal(t, 1, c.ran(t))
 	aView := decodeBlockedView(t, out)
@@ -198,17 +246,19 @@ func TestTaskBlockersChainAndDiamondLifecycleAndNoEarlyExecution(t *testing.T) {
 	assert.Equal(t, "work", *aView.Step)
 	assert.Empty(t, aView.BlockedBy)
 
-	// Chain A <- B <- C and diamond D <- {B, C}.
-	bOut, err := c.run(c.repo, "task", "create", "B", "--workflow", "blockers", "--reason", "depends on A", "--blocked-by", "A")
+	// Diamond TASK-A <- {TASK-B, TASK-C} <- TASK-D, followed by chain TASK-D <- TASK-E.
+	bOut, err := c.run(c.repo, "task", "create", "TASK-B", "--workflow", "blockers", "--reason", "branch B", "--blocked-by", "TASK-A")
 	require.NoError(t, err, bOut)
-	cOut, err := c.run(c.repo, "task", "create", "C", "--workflow", "blockers", "--reason", "depends on B", "--blocked-by", "B")
+	cOut, err := c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "branch C", "--blocked-by", "TASK-A")
 	require.NoError(t, err, cOut)
-	dOut, err := c.run(c.repo, "task", "create", "D", "--workflow", "blockers", "--reason", "diamond", "--blocked-by", "C", "--blocked-by", "B", "--blocked-by", "C")
+	dOut, err := c.run(c.repo, "task", "create", "TASK-D", "--workflow", "blockers", "--reason", "diamond join",
+		"--blocked-by", "TASK-C", "--blocked-by", "TASK-B", "--blocked-by", "TASK-C")
 	require.NoError(t, err, dOut)
+	eOut, err := c.run(c.repo, "task", "create", "TASK-E", "--workflow", "blockers", "--reason", "chain tail", "--blocked-by", "TASK-D")
+	require.NoError(t, err, eOut)
 
-	// No start-step commands, briefs, or worktrees ran for blocked tasks.
 	assert.Equal(t, 1, c.ran(t), "creating blocked tasks must not run start-step commands")
-	for _, id := range []string{"B", "C", "D"} {
+	for _, id := range []string{"TASK-B", "TASK-C", "TASK-D", "TASK-E"} {
 		assert.NoDirExists(t, filepath.Join(c.repo, ".lgtm", "tasks", id, "briefs"))
 		assert.NoDirExists(t, filepath.Join(c.repo, ".lgtm", "tasks", id, "commands"))
 	}
@@ -220,85 +270,91 @@ func TestTaskBlockersChainAndDiamondLifecycleAndNoEarlyExecution(t *testing.T) {
 	assert.Empty(t, bView.Launches)
 	assert.Empty(t, bView.Worktree)
 	require.Len(t, bView.BlockedBy, 1)
-	assertBlockerEntry(t, bView.BlockedBy[0], "A", strPtr("work"), false)
+	assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("work"), false)
 
 	cView := decodeBlockedView(t, cOut)
 	assert.Equal(t, "blocked", cView.Kind)
 	assert.Nil(t, cView.Step)
 	require.Len(t, cView.BlockedBy, 1)
-	assertBlockerEntry(t, cView.BlockedBy[0], "B", nil, false)
+	assertBlockerEntry(t, cView.BlockedBy[0], "TASK-A", strPtr("work"), false)
 
 	dView := decodeBlockedView(t, dOut)
 	assert.Equal(t, "blocked", dView.Kind)
 	assert.Nil(t, dView.Step)
 	require.Len(t, dView.BlockedBy, 2)
-	assertBlockerEntry(t, dView.BlockedBy[0], "B", nil, false)
-	assertBlockerEntry(t, dView.BlockedBy[1], "C", nil, false)
+	assertBlockerEntry(t, dView.BlockedBy[0], "TASK-B", nil, false)
+	assertBlockerEntry(t, dView.BlockedBy[1], "TASK-C", nil, false)
 
-	// task show matches and task list prints compact blocker ID lists.
-	shownD := showBlockedView(t, c.env, "D")
+	eView := decodeBlockedView(t, eOut)
+	assert.Equal(t, "blocked", eView.Kind)
+	assert.Nil(t, eView.Step)
+	require.Len(t, eView.BlockedBy, 1)
+	assertBlockerEntry(t, eView.BlockedBy[0], "TASK-D", nil, false)
+
+	shownD := showBlockedView(t, c.env, "TASK-D")
 	assert.Equal(t, "blocked", shownD.Kind)
 	assert.Nil(t, shownD.Step)
 	require.Len(t, shownD.BlockedBy, 2)
-	assertBlockerEntry(t, shownD.BlockedBy[0], "B", nil, false)
-	assertBlockerEntry(t, shownD.BlockedBy[1], "C", nil, false)
+	assertBlockerEntry(t, shownD.BlockedBy[0], "TASK-B", nil, false)
+	assertBlockerEntry(t, shownD.BlockedBy[1], "TASK-C", nil, false)
 
 	listed := listTaskRows(t, c.env)
-	require.Len(t, listed, 4)
-	require.NotNil(t, listed["A"].Step)
-	assert.Equal(t, "work", *listed["A"].Step)
-	assert.Empty(t, listed["A"].Kind)
-	assert.Empty(t, listed["A"].BlockedBy)
+	require.Len(t, listed, 5)
+	require.NotNil(t, listed["TASK-A"].Step)
+	assert.Equal(t, "work", *listed["TASK-A"].Step)
+	assert.Empty(t, listed["TASK-A"].Kind)
+	assert.Empty(t, listed["TASK-A"].BlockedBy)
 
-	assert.Equal(t, "blocked", listed["B"].Kind)
-	assert.Nil(t, listed["B"].Step)
-	assert.Equal(t, []string{"A"}, listed["B"].BlockedBy)
+	assert.Equal(t, "blocked", listed["TASK-B"].Kind)
+	assert.Nil(t, listed["TASK-B"].Step)
+	assert.Equal(t, []string{"TASK-A"}, listed["TASK-B"].BlockedBy)
 
-	assert.Equal(t, "blocked", listed["C"].Kind)
-	assert.Nil(t, listed["C"].Step)
-	assert.Equal(t, []string{"B"}, listed["C"].BlockedBy)
+	assert.Equal(t, "blocked", listed["TASK-C"].Kind)
+	assert.Nil(t, listed["TASK-C"].Step)
+	assert.Equal(t, []string{"TASK-A"}, listed["TASK-C"].BlockedBy)
 
-	assert.Equal(t, "blocked", listed["D"].Kind)
-	assert.Nil(t, listed["D"].Step)
-	assert.Equal(t, []string{"B", "C"}, listed["D"].BlockedBy)
+	assert.Equal(t, "blocked", listed["TASK-D"].Kind)
+	assert.Nil(t, listed["TASK-D"].Step)
+	assert.Equal(t, []string{"TASK-B", "TASK-C"}, listed["TASK-D"].BlockedBy)
 
-	// Refusals while blocked: advance, advance with event, report, relaunch.
-	out, err = c.run(c.repo, "task", "advance", "B")
+	assert.Equal(t, "blocked", listed["TASK-E"].Kind)
+	assert.Nil(t, listed["TASK-E"].Step)
+	assert.Equal(t, []string{"TASK-D"}, listed["TASK-E"].BlockedBy)
+
+	out, err = c.run(c.repo, "task", "advance", "TASK-B")
 	require.Error(t, err, out)
-	assert.Contains(t, out, "A")
+	assert.Contains(t, out, "TASK-A")
 	assert.Contains(t, out, "work")
-	assert.Equal(t, "blocked", showBlockedView(t, c.env, "B").Kind)
+	assert.Equal(t, "blocked", showBlockedView(t, c.env, "TASK-B").Kind)
 
-	out, err = c.run(c.repo, "task", "advance", "D")
+	out, err = c.run(c.repo, "task", "advance", "TASK-D")
 	require.Error(t, err, out)
-	assert.Contains(t, out, "B")
-	assert.Contains(t, out, "C")
+	assert.Contains(t, out, "TASK-B")
+	assert.Contains(t, out, "TASK-C")
 	assert.Contains(t, strings.ToLower(out), "blocked")
 
-	out, err = c.run(c.repo, "task", "advance", "B", "DONE")
+	out, err = c.run(c.repo, "task", "advance", "TASK-B", "DONE")
 	require.Error(t, err, out)
 
-	out, err = c.run(c.repo, "task", "report", "B", "dev", "DONE", "--file", writeAnswerFile(t, "early\n"))
-	require.Error(t, err, out)
-	assert.Contains(t, strings.ToLower(out), "blocked")
-	assert.NotContains(t, out, `exit ""`)
-
-	out, err = c.run(c.repo, "task", "relaunch", "B", "dev")
+	out, err = c.run(c.repo, "task", "report", "TASK-B", "dev", "DONE", "--file", writeAnswerFile(t, "early\n"))
 	require.Error(t, err, out)
 	assert.Contains(t, strings.ToLower(out), "blocked")
 	assert.NotContains(t, out, `exit ""`)
 
-	// Finish A -> done. B stays blocked until explicitly advanced, showing A ended at done.
-	finishTask(t, c.env, "A", "DONE")
-	bReady := showBlockedView(t, c.env, "B")
+	out, err = c.run(c.repo, "task", "relaunch", "TASK-B", "dev")
+	require.Error(t, err, out)
+	assert.Contains(t, strings.ToLower(out), "blocked")
+	assert.NotContains(t, out, `exit ""`)
+
+	finishTask(t, c.env, "TASK-A", "DONE")
+	bReady := showBlockedView(t, c.env, "TASK-B")
 	assert.Equal(t, "blocked", bReady.Kind)
 	assert.Nil(t, bReady.Step)
 	require.Len(t, bReady.BlockedBy, 1)
-	assertBlockerEntry(t, bReady.BlockedBy[0], "A", strPtr("done"), true)
-	assert.Equal(t, 1, c.ran(t), "finishing A must not auto-start B")
+	assertBlockerEntry(t, bReady.BlockedBy[0], "TASK-A", strPtr("done"), true)
+	assert.Equal(t, 1, c.ran(t), "finishing TASK-A must not auto-start TASK-B or TASK-C")
 
-	// Advance B -> enters start step, runs its command, and keeps blocked-by with A's exit.
-	bAdvOut, err := c.run(c.repo, "task", "advance", "B")
+	bAdvOut, err := c.run(c.repo, "task", "advance", "TASK-B")
 	require.NoError(t, err, bAdvOut)
 	assert.Equal(t, 2, c.ran(t))
 	bStarted := decodeBlockedView(t, bAdvOut)
@@ -307,50 +363,70 @@ func TestTaskBlockersChainAndDiamondLifecycleAndNoEarlyExecution(t *testing.T) {
 	assert.Equal(t, "agent", bStarted.Kind)
 	assert.Len(t, bStarted.Launches, 1)
 	require.Len(t, bStarted.BlockedBy, 1)
-	assertBlockerEntry(t, bStarted.BlockedBy[0], "A", strPtr("done"), true)
+	assertBlockerEntry(t, bStarted.BlockedBy[0], "TASK-A", strPtr("done"), true)
 
-	// Subsequent task show and task list preserve blocked-by after B starts.
-	bShown := showBlockedView(t, c.env, "B")
+	bShown := showBlockedView(t, c.env, "TASK-B")
 	require.Len(t, bShown.BlockedBy, 1)
-	assertBlockerEntry(t, bShown.BlockedBy[0], "A", strPtr("done"), true)
+	assertBlockerEntry(t, bShown.BlockedBy[0], "TASK-A", strPtr("done"), true)
 	listedAfterB := listTaskRows(t, c.env)
-	require.NotNil(t, listedAfterB["B"].Step)
-	assert.Equal(t, "work", *listedAfterB["B"].Step)
-	assert.Equal(t, []string{"A"}, listedAfterB["B"].BlockedBy)
+	require.NotNil(t, listedAfterB["TASK-B"].Step)
+	assert.Equal(t, "work", *listedAfterB["TASK-B"].Step)
+	assert.Equal(t, []string{"TASK-A"}, listedAfterB["TASK-B"].BlockedBy)
 
-	// Finish B -> abandoned. Any exit (including abandoned) counts as finished for C.
-	finishTask(t, c.env, "B", "ABANDON")
-	cReady := showBlockedView(t, c.env, "C")
-	assert.Equal(t, "blocked", cReady.Kind)
-	require.Len(t, cReady.BlockedBy, 1)
-	assertBlockerEntry(t, cReady.BlockedBy[0], "B", strPtr("abandoned"), true)
-
-	cAdvOut, err := c.run(c.repo, "task", "advance", "C")
+	cAdvOut, err := c.run(c.repo, "task", "advance", "TASK-C")
 	require.NoError(t, err, cAdvOut)
 	assert.Equal(t, 3, c.ran(t))
 	cStarted := decodeBlockedView(t, cAdvOut)
 	require.NotNil(t, cStarted.Step)
 	assert.Equal(t, "work", *cStarted.Step)
 	require.Len(t, cStarted.BlockedBy, 1)
-	assertBlockerEntry(t, cStarted.BlockedBy[0], "B", strPtr("abandoned"), true)
+	assertBlockerEntry(t, cStarted.BlockedBy[0], "TASK-A", strPtr("done"), true)
 
-	// D still waits for C even though B reached an exit.
-	out, err = c.run(c.repo, "task", "advance", "D")
+	// Move TASK-B to a second active step so task show TASK-D proves it reads live step rather than StartStep.
+	finishTask(t, c.env, "TASK-B", "NEXT")
+	dWhileBInReview := showBlockedView(t, c.env, "TASK-D")
+	require.Len(t, dWhileBInReview.BlockedBy, 2)
+	assertBlockerEntry(t, dWhileBInReview.BlockedBy[0], "TASK-B", strPtr("review"), false)
+	assertBlockerEntry(t, dWhileBInReview.BlockedBy[1], "TASK-C", strPtr("work"), false)
+
+	// Finish the later-sorted branch TASK-C first so readiness cannot rely only on the last blocker.
+	finishTask(t, c.env, "TASK-C", "DONE")
+	out, err = c.run(c.repo, "task", "advance", "TASK-D")
 	require.Error(t, err, out)
-	assert.Contains(t, out, "C")
-	assert.Contains(t, out, "work")
+	assert.Contains(t, out, "TASK-B")
+	assert.Contains(t, out, "review")
+	assert.NotContains(t, out, "TASK-C", "ended blocker TASK-C must not be named as unfinished")
 
-	// Finish C -> done; now D can start and sees both B (abandoned) and C (done).
-	finishTask(t, c.env, "C", "DONE")
-	dAdvOut, err := c.run(c.repo, "task", "advance", "D")
+	finishTask(t, c.env, "TASK-B", "ABANDON")
+	dAdvOut, err := c.run(c.repo, "task", "advance", "TASK-D")
 	require.NoError(t, err, dAdvOut)
 	assert.Equal(t, 4, c.ran(t))
 	dStarted := decodeBlockedView(t, dAdvOut)
 	require.NotNil(t, dStarted.Step)
 	assert.Equal(t, "work", *dStarted.Step)
 	require.Len(t, dStarted.BlockedBy, 2)
-	assertBlockerEntry(t, dStarted.BlockedBy[0], "B", strPtr("abandoned"), true)
-	assertBlockerEntry(t, dStarted.BlockedBy[1], "C", strPtr("done"), true)
+	assertBlockerEntry(t, dStarted.BlockedBy[0], "TASK-B", strPtr("abandoned"), true)
+	assertBlockerEntry(t, dStarted.BlockedBy[1], "TASK-C", strPtr("done"), true)
+
+	dShown := showBlockedView(t, c.env, "TASK-D")
+	require.Len(t, dShown.BlockedBy, 2)
+	assertBlockerEntry(t, dShown.BlockedBy[0], "TASK-B", strPtr("abandoned"), true)
+	assertBlockerEntry(t, dShown.BlockedBy[1], "TASK-C", strPtr("done"), true)
+
+	out, err = c.run(c.repo, "task", "advance", "TASK-E")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "TASK-D")
+	assert.Contains(t, out, "work")
+
+	finishTask(t, c.env, "TASK-D", "DONE")
+	eAdvOut, err := c.run(c.repo, "task", "advance", "TASK-E")
+	require.NoError(t, err, eAdvOut)
+	assert.Equal(t, 5, c.ran(t))
+	eStarted := decodeBlockedView(t, eAdvOut)
+	require.NotNil(t, eStarted.Step)
+	assert.Equal(t, "work", *eStarted.Step)
+	require.Len(t, eStarted.BlockedBy, 1)
+	assertBlockerEntry(t, eStarted.BlockedBy[0], "TASK-D", strPtr("done"), true)
 }
 
 func TestTaskCreateWithAllEndedBlockersStaysBlockedAndAcceptsMoreBlockers(t *testing.T) {
@@ -371,7 +447,6 @@ func TestTaskCreateWithAllEndedBlockersStaysBlockedAndAcceptsMoreBlockers(t *tes
 	ranBeforeE := c.ran(t)
 	assert.Equal(t, 3, ranBeforeE)
 
-	// Creating E with already-ended blockers still leaves E unstarted (kind: blocked).
 	eOut, err := c.run(c.repo, "task", "create", "E", "--workflow", "blockers", "--reason", "after ended",
 		"--blocked-by", "A1", "--blocked-by", "A2")
 	require.NoError(t, err, eOut)
@@ -383,7 +458,6 @@ func TestTaskCreateWithAllEndedBlockersStaysBlockedAndAcceptsMoreBlockers(t *tes
 	assertBlockerEntry(t, eView.BlockedBy[0], "A1", strPtr("done"), true)
 	assertBlockerEntry(t, eView.BlockedBy[1], "A2", strPtr("abandoned"), true)
 
-	// Because E has not started yet, task block can add another blocker.
 	blockOut, err := c.run(c.repo, "task", "block", "E", "--blocked-by", "U")
 	require.NoError(t, err, blockOut)
 	eBlocked := decodeBlockedView(t, blockOut)
@@ -391,12 +465,10 @@ func TestTaskCreateWithAllEndedBlockersStaysBlockedAndAcceptsMoreBlockers(t *tes
 	require.Len(t, eBlocked.BlockedBy, 3)
 	assertBlockerEntry(t, eBlocked.BlockedBy[2], "U", strPtr("work"), false)
 
-	// Advance refused while U is unfinished.
 	out, err = c.run(c.repo, "task", "advance", "E")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "U")
 
-	// Once U ends, task advance starts E and runs its start-step command.
 	finishTask(t, c.env, "U", "DONE")
 	advOut, err := c.run(c.repo, "task", "advance", "E")
 	require.NoError(t, err, advOut)
@@ -423,11 +495,9 @@ func TestTaskBlockAddsBlockersToUnstartedTaskIdempotentlyAndEnforcesWait(t *test
 		"--blocked-by", "P1", "--blocked-by", "P2")
 	require.NoError(t, err, out)
 
-	// P1 and P2 finish while ACC has not been advanced yet.
 	finishTask(t, c.env, "P1", "DONE")
 	finishTask(t, c.env, "P2", "DONE")
 
-	// Add P3 and P4 in one repeatable call to unstarted ACC.
 	blockOut, err := c.run(c.repo, "task", "block", "ACC", "--blocked-by", "P3", "--blocked-by", "P4")
 	require.NoError(t, err, blockOut)
 	accView := decodeBlockedView(t, blockOut)
@@ -438,13 +508,11 @@ func TestTaskBlockAddsBlockersToUnstartedTaskIdempotentlyAndEnforcesWait(t *test
 	assertBlockerEntry(t, accView.BlockedBy[2], "P3", strPtr("work"), false)
 	assertBlockerEntry(t, accView.BlockedBy[3], "P4", strPtr("work"), false)
 
-	// Repeating an already-present blocker is a no-op and succeeds.
 	dupOut, err := c.run(c.repo, "task", "block", "ACC", "--blocked-by", "P3")
 	require.NoError(t, err, dupOut)
 	dupView := decodeBlockedView(t, dupOut)
 	require.Len(t, dupView.BlockedBy, 4)
 
-	// ACC cannot advance until P3 and P4 reach exits.
 	out, err = c.run(c.repo, "task", "advance", "ACC")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "P3")
@@ -454,6 +522,7 @@ func TestTaskBlockAddsBlockersToUnstartedTaskIdempotentlyAndEnforcesWait(t *test
 	out, err = c.run(c.repo, "task", "advance", "ACC")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "P4")
+	assert.NotContains(t, out, "P3")
 
 	finishTask(t, c.env, "P4", "DONE")
 	advOut, err := c.run(c.repo, "task", "advance", "ACC")
@@ -496,7 +565,7 @@ func TestTaskBlockersRefusalsCreateBlockAdvanceAndStartCommandFailure(t *testing
 		require.Error(t, err)
 	})
 
-	t.Run("task block refuses missing flag, unknown blocker, self-block, 2-node and 3-node cycles", func(t *testing.T) {
+	t.Run("task block refuses missing flag, unknown blocker, self-block, cycles, and mixed invalid batches atomically", func(t *testing.T) {
 		out, err := c.run(c.repo, "task", "block", "A")
 		require.Error(t, err, out)
 
@@ -508,18 +577,23 @@ func TestTaskBlockersRefusalsCreateBlockAdvanceAndStartCommandFailure(t *testing
 		require.Error(t, err, out)
 		assert.Contains(t, strings.ToLower(out), "cycle")
 
-		// 2-node cycle: B -> A, trying A -> B.
 		out, err = c.run(c.repo, "task", "block", "A", "--blocked-by", "B")
 		require.Error(t, err, out)
 		assert.Contains(t, strings.ToLower(out), "cycle")
 
-		// 3-node cycle: C -> B -> A, trying A -> C.
 		out, err = c.run(c.repo, "task", "block", "A", "--blocked-by", "C")
 		require.Error(t, err, out)
 		assert.Contains(t, strings.ToLower(out), "cycle")
 
-		// A's blockers remained untouched after all refusals.
-		assert.Equal(t, []string{"ROOT"}, listTaskRows(t, c.env)["A"].BlockedBy)
+		out, err = c.run(c.repo, "task", "block", "A", "--blocked-by", "ENDED", "--blocked-by", "NOPE")
+		require.Error(t, err, out)
+		assert.Contains(t, out, "NOPE")
+		assert.Equal(t, []string{"ROOT"}, listTaskRows(t, c.env)["A"].BlockedBy, "mixed batch with unknown blocker must not persist valid blockers")
+
+		out, err = c.run(c.repo, "task", "block", "A", "--blocked-by", "ENDED", "--blocked-by", "C")
+		require.Error(t, err, out)
+		assert.Contains(t, strings.ToLower(out), "cycle")
+		assert.Equal(t, []string{"ROOT"}, listTaskRows(t, c.env)["A"].BlockedBy, "mixed batch with cycle must not persist valid blockers")
 	})
 
 	t.Run("task block refuses started and ended tasks naming their current step", func(t *testing.T) {
@@ -561,18 +635,16 @@ exports.workflow = () => {
   return wf;
 };
 `)
-		// Creation succeeds because enterStep is skipped for blocked tasks.
+		// The command allowlist is checked when task advance attempts to start the task.
 		out, err := c.run(c.repo, "task", "create", "CMD-WAIT", "--workflow", "disallowed", "--reason", "needs git", "--blocked-by", "ENDED")
 		require.NoError(t, err, out)
 		assert.Equal(t, "blocked", decodeBlockedView(t, out).Kind)
 
-		// Advancing refuses git and leaves CMD-WAIT unstarted.
 		out, err = c.run(c.repo, "task", "advance", "CMD-WAIT")
 		require.Error(t, err, out)
 		assert.Contains(t, out, "git")
 		assert.Equal(t, "blocked", showBlockedView(t, c.env, "CMD-WAIT").Kind)
 
-		// Allowing git lets the same advance start CMD-WAIT cleanly.
 		require.NoError(t, os.WriteFile(filepath.Join(c.repo, "lgtm.local.yaml"), []byte(
 			"allowed-programs: ["+strconv.Quote(c.helper)+", git]\n",
 		), 0o644))
@@ -581,6 +653,203 @@ exports.workflow = () => {
 		started := decodeBlockedView(t, out)
 		require.NotNil(t, started.Step)
 		assert.Equal(t, "work", *started.Step)
+	})
+}
+
+func TestTaskBlockAndAdvanceConcurrencySerialization(t *testing.T) {
+	t.Run("task block paused on SQLite write lock blocks concurrent task advance with zero command runs", func(t *testing.T) {
+		c := newCommandSpace(t)
+		writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
+		startRun(t, c.env)
+
+		out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
+		require.NoError(t, err, out)
+		finishTask(t, c.env, "TASK-A", "DONE")
+
+		out, err = c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "active blocker")
+		require.NoError(t, err, out)
+
+		out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "blockers", "--reason", "ready to start", "--blocked-by", "TASK-A")
+		require.NoError(t, err, out)
+
+		dbPath := filepath.Join(c.data, "lgtm", "lgtm.db")
+		db, err := store.Open(dbPath)
+		require.NoError(t, err)
+		defer db.Close()
+		runID, err := db.Run(c.repo)
+		require.NoError(t, err)
+		require.NotZero(t, runID)
+
+		lockHeld := make(chan struct{})
+		var lockHeldOnce sync.Once
+		signalLockHeld := func() { lockHeldOnce.Do(func() { close(lockHeld) }) }
+		var lockAcquired atomic.Bool
+		releaseLock := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseLock) }) }
+		defer release()
+
+		errRelease := errors.New("release hold lock")
+		lockDone := make(chan error, 1)
+		var lockErr error
+		var waitLockOnce sync.Once
+		waitLock := func() {
+			waitLockOnce.Do(func() {
+				release()
+				lockErr = <-lockDone
+			})
+		}
+		go func() {
+			defer signalLockHeld()
+			lockDone <- db.Change(runID, store.Call{Time: time.Now(), Command: "hold", Task: "TASK-B", Actor: store.ActorOrchestrator}, func(tx *store.Tx) error {
+				lockAcquired.Store(true)
+				signalLockHeld()
+				<-releaseLock
+				return errRelease
+			})
+		}()
+		defer waitLock()
+		<-lockHeld
+		if !lockAcquired.Load() {
+			waitLock()
+			require.Failf(t, "hold lock transaction failed before acquiring write lock", "err=%v", lockErr)
+		}
+
+		blockCh := startCLI(t, c.env, waitLock, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
+
+		// Wait until task block holds LockTask(run, "TASK-B") and is paused on SQLite BEGIN IMMEDIATE.
+		taskLock := flock.New(store.TaskLockPath(dbPath, runID, "TASK-B"))
+		deadline := time.Now().Add(10 * time.Second)
+		blockHoldsTaskLock := false
+		for time.Now().Before(deadline) {
+			locked, lerr := taskLock.TryLock()
+			require.NoError(t, lerr)
+			if !locked {
+				blockHoldsTaskLock = true
+				break
+			}
+			require.NoError(t, taskLock.Unlock())
+			time.Sleep(10 * time.Millisecond)
+		}
+		require.True(t, blockHoldsTaskLock, "timed out waiting for task block to acquire LockTask")
+
+		ranBefore := c.ran(t)
+		advCh := startCLI(t, c.env, waitLock, "task", "advance", "TASK-B")
+
+		for range 20 {
+			if c.ran(t) > ranBefore {
+				waitLock()
+				require.Fail(t, "task advance executed start-step command while task block held LockTask")
+			}
+			select {
+			case res := <-advCh:
+				waitLock()
+				require.Failf(t, "task advance returned before task block committed", "err=%v out=%s", res.err, res.out)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+
+		waitLock()
+		require.ErrorIs(t, lockErr, errRelease)
+
+		blockRes := <-blockCh
+		require.NoError(t, blockRes.err, blockRes.out)
+
+		advRes := <-advCh
+		require.Error(t, advRes.err, advRes.out)
+		assert.Contains(t, advRes.out, "TASK-C")
+		assert.Equal(t, ranBefore, c.ran(t), "refused task advance must execute zero start-step commands")
+
+		bView := showBlockedView(t, c.env, "TASK-B")
+		assert.Equal(t, "blocked", bView.Kind)
+		assert.Nil(t, bView.Step)
+		require.Len(t, bView.BlockedBy, 2)
+		assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("done"), true)
+		assertBlockerEntry(t, bView.BlockedBy[1], "TASK-C", strPtr("work"), false)
+	})
+
+	t.Run("task advance paused mid-enterStep leaves SQLite free for unrelated tasks while serializing task block", func(t *testing.T) {
+		c := newCommandSpace(t)
+		gateFile := filepath.Join(t.TempDir(), "release-enter-step")
+		releaseGate := func() { _ = os.WriteFile(gateFile, []byte("go\n"), 0o644) }
+		t.Cleanup(releaseGate)
+
+		writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
+		writeWorkflow(t, c.repo, "slow", c.js()+"const GATE = "+strconv.Quote(gateFile)+";\n"+`
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER, "-wait-file", GATE]));
+exports.description = "Workflow whose start step pauses on a gate file";
+exports.workflow = () => {
+  const wf = new Workflow("slow");
+  wf.addStep("work", new Step(dev.slot("do work").addOutcome("DONE", "finished")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE");
+  return wf;
+};
+`)
+		startRun(t, c.env)
+
+		out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
+		require.NoError(t, err, out)
+		finishTask(t, c.env, "TASK-A", "DONE")
+
+		out, err = c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "active blocker")
+		require.NoError(t, err, out)
+
+		out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "slow", "--reason", "slow start", "--blocked-by", "TASK-A")
+		require.NoError(t, err, out)
+
+		dbPath := filepath.Join(c.data, "lgtm", "lgtm.db")
+		db, err := store.Open(dbPath)
+		require.NoError(t, err)
+		runID, err := db.Run(c.repo)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+
+		ranBefore := c.ran(t)
+		advCh := startCLI(t, c.env, releaseGate, "task", "advance", "TASK-B")
+
+		// buildTestCmd appends to MARKER before waiting on GATE, so ran > ranBefore proves enterStep is paused.
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) && c.ran(t) == ranBefore {
+			time.Sleep(10 * time.Millisecond)
+		}
+		require.Greater(t, c.ran(t), ranBefore, "timed out waiting for task advance to reach start-step command")
+
+		taskLock := flock.New(store.TaskLockPath(dbPath, runID, "TASK-B"))
+		locked, err := taskLock.TryLock()
+		require.NoError(t, err)
+		if locked {
+			_ = taskLock.Unlock()
+		}
+		assert.False(t, locked, "task advance must hold LockTask while executing start-step commands")
+
+		otherOut, err := c.run(c.repo, "task", "create", "OTHER", "--workflow", "blockers", "--reason", "unrelated")
+		require.NoError(t, err, otherOut)
+
+		blockCh := startCLI(t, c.env, releaseGate, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
+		select {
+		case res := <-blockCh:
+			releaseGate()
+			require.Failf(t, "task block completed before task advance released LockTask", "err=%v out=%s", res.err, res.out)
+		case <-time.After(150 * time.Millisecond):
+		}
+
+		releaseGate()
+
+		advRes := <-advCh
+		require.NoError(t, advRes.err, advRes.out)
+
+		blockRes := <-blockCh
+		require.Error(t, blockRes.err, blockRes.out)
+		assert.Contains(t, blockRes.out, "work")
+
+		bView := showBlockedView(t, c.env, "TASK-B")
+		require.NotNil(t, bView.Step)
+		assert.Equal(t, "work", *bView.Step)
+		require.Len(t, bView.BlockedBy, 1)
+		assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("done"), true)
 	})
 }
 
@@ -610,20 +879,17 @@ exports.workflow = () => {
 	out, err = w.run(w.repo, "task", "create", "C", "--workflow", "two", "--reason", "blocked by B", "--blocked-by", "B")
 	require.NoError(t, err, out)
 
-	// Deleting an unstarted blocked task that blocks nothing succeeds.
 	out, err = w.run(w.repo, "task", "delete", "C")
 	require.NoError(t, err, out)
 	assert.NotContains(t, listTaskRows(t, w), "C")
 	_, err = w.run(w.repo, "task", "show", "C")
 	require.Error(t, err)
 
-	// Deleting untouched A while B depends on A is refused naming B.
 	out, err = w.run(w.repo, "task", "delete", "A")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "B")
 	assert.Contains(t, listTaskRows(t, w), "A")
 
-	// Advance A past its start step; deleting A while B depends on A still refuses naming B.
 	out, err = w.run(w.repo, "task", "report", "A", "dev", "NEXT", "--file", writeAnswerFile(t, "next\n"))
 	require.NoError(t, err, out)
 	out, err = w.run(w.repo, "task", "advance", "A")
@@ -633,12 +899,11 @@ exports.workflow = () => {
 	require.Error(t, err, out)
 	assert.Contains(t, out, "B", "dependent refusal must take precedence over untouched check")
 
-	// Create untouched X with dependent Y, break local settings to verify task delete stays settings-free,
-	// delete Y, then delete X.
 	out, err = w.run(w.repo, "task", "create", "X", "--workflow", "two", "--reason", "untouched")
 	require.NoError(t, err, out)
 	out, err = w.run(w.repo, "task", "create", "Y", "--workflow", "two", "--reason", "depends on X", "--blocked-by", "X")
 	require.NoError(t, err, out)
+	// Invalid local settings verify that task delete can run without loading them.
 	require.NoError(t, os.WriteFile(filepath.Join(w.repo, "lgtm.local.yaml"), []byte("harnesses:\n  dev: no-such-harness\n"), 0o644))
 
 	out, err = w.run(w.repo, "task", "delete", "X")
@@ -655,22 +920,35 @@ exports.workflow = () => {
 }
 
 func TestBlockedTaskValuesReadCommandsAndMigration8Compatibility(t *testing.T) {
-	t.Run("task create --blocked-by validates and stores --set values and read commands handle blocked tasks", func(t *testing.T) {
-		w := workspace(t, "", "models:\n  dev: [m1]\n")
-		writeWorkflow(t, w.repo, "simple", minimal("simple", "simple workflow"))
-		startRun(t, w)
+	t.Run("task create --blocked-by validates values, snapshots workflow, and read commands handle blocked tasks", func(t *testing.T) {
+		c := newCommandSpace(t)
+		require.NoError(t, os.WriteFile(filepath.Join(c.repo, "lgtm.local.yaml"), []byte(
+			"allowed-programs: ["+strconv.Quote(c.helper)+"]\nmodels:\n  dev: [m1]\n",
+		), 0o644))
+		writeWorkflow(t, c.repo, "simple", c.js()+`
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "from-snapshot", "-append", MARKER]));
+exports.description = "snapshot workflow";
+exports.workflow = () => {
+  const wf = new Workflow("simple");
+  wf.addStep("work", new Step(dev.slot("go").addOutcome("DONE", "done")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE");
+  return wf;
+};
+`)
+		startRun(t, c.env)
 
-		out, err := w.run(w.repo, "task", "create", "A", "--workflow", "simple", "--reason", "blocker")
+		out, err := c.run(c.repo, "task", "create", "A", "--workflow", "simple", "--reason", "blocker")
 		require.NoError(t, err, out)
-		finishTask(t, w, "A", "DONE")
+		finishTask(t, c.env, "A", "DONE")
 
-		// Invalid --set is refused at creation even when blocked.
-		out, err = w.run(w.repo, "task", "create", "BAD-SET", "--workflow", "simple", "--reason", "bad",
+		out, err = c.run(c.repo, "task", "create", "BAD-SET", "--workflow", "simple", "--reason", "bad",
 			"--blocked-by", "A", "--set", "harnesses.dev=no-such-harness")
 		require.Error(t, err, out)
 
-		// Valid --set is stored and applied when task advance later starts the task.
-		out, err = w.run(w.repo, "task", "create", "B", "--workflow", "simple", "--reason", "with value",
+		out, err = c.run(c.repo, "task", "create", "B", "--workflow", "simple", "--reason", "with value",
 			"--blocked-by", "A", "--set", "models.dev=[m2]")
 		require.NoError(t, err, out)
 
@@ -680,12 +958,12 @@ func TestBlockedTaskValuesReadCommandsAndMigration8Compatibility(t *testing.T) {
 			{"config", "--task", "B"},
 			{"limits", "--task", "B"},
 		} {
-			out, err = w.run(w.repo, args...)
+			out, err = c.run(c.repo, args...)
 			require.NoError(t, err, strings.Join(args, " ")+":\n"+out)
 		}
 
-		// lgtm report serves a local HTTP page until interrupted; fetch /api/report and stop it.
-		rep := fetchReport(t, w)
+		// fetchReport reads /api/report from a temporary lgtm report process.
+		rep := fetchReport(t, c.env)
 		var foundB *report.Task
 		for i := range rep.Tasks {
 			if rep.Tasks[i].ID == "B" {
@@ -698,18 +976,36 @@ func TestBlockedTaskValuesReadCommandsAndMigration8Compatibility(t *testing.T) {
 		assert.Zero(t, foundB.Round)
 		assert.Empty(t, foundB.Visits)
 
-		advOut, err := w.run(w.repo, "task", "advance", "B")
+		editedMarker := filepath.Join(t.TempDir(), "edited-marker")
+		writeWorkflow(t, c.repo, "simple", c.js()+"const EDITED_MARKER = "+strconv.Quote(editedMarker)+";\n"+`
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "from-disk-edit", "-append", EDITED_MARKER]));
+exports.description = "edited workflow";
+exports.workflow = () => {
+  const wf = new Workflow("simple");
+  wf.addStep("edited-start", new Step(dev.slot("go").addOutcome("DONE", "done")));
+  wf.addExit("done");
+  wf.setStartStep("edited-start");
+  wf.addTransition("edited-start", "done", "DONE");
+  return wf;
+};
+`)
+
+		advOut, err := c.run(c.repo, "task", "advance", "B")
 		require.NoError(t, err, advOut)
 		advView := decodeBlockedView(t, advOut)
+		require.NotNil(t, advView.Step)
+		assert.Equal(t, "work", *advView.Step, "task advance must enter the snapshotted start step, not the edited workflow on disk")
 		require.Len(t, advView.Launches, 1)
 		assert.Equal(t, "m2", advView.Launches[0].Model)
+		assert.Equal(t, 2, c.ran(t), "task advance must run the snapshotted start-step command")
+		assert.NoFileExists(t, editedMarker, "task advance must not run the edited workflow command from disk")
 	})
 
 	t.Run("migration 8 database opens cleanly in CLI and allows new blocked tasks depending on existing ones", func(t *testing.T) {
 		w := workspace(t, "", "")
 		writeWorkflow(t, w.repo, "simple", minimal("simple", "simple workflow"))
 
-		// Seed a database at migration 8 at the exact path lgtm uses for this workspace.
 		migSrc, err := filepath.Abs(filepath.Join("..", "..", "internal", "store", "migrations"))
 		require.NoError(t, err)
 		known := t.TempDir()

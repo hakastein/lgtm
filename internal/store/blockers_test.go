@@ -5,14 +5,17 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sqlite "modernc.org/sqlite"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/store"
@@ -34,9 +37,28 @@ func unstartedTask(blockers ...string) *pipeline.Task {
 func TestTaskBlockersCreateAddReloadAndSavePreserveBlockers(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
+	now := time.Now().UTC().Truncate(time.Millisecond)
 	createTask(t, db, run, "A", nil)
 	createTask(t, db, run, "B", nil)
 	createTask(t, db, run, "C", nil)
+
+	ended := firstStep(now)
+	ended.Visits[0].Left = now.Add(time.Minute)
+	ended.Visits[0].Outcome = "DONE"
+	ended.Step = "done"
+	ended.Round = 0
+	change(t, db, run, func(tx *store.Tx) error {
+		return tx.SaveTask("A", ended)
+	})
+
+	revisited := firstStep(now)
+	revisited.Visits[0].Left = now.Add(time.Minute)
+	revisited.Visits[0].Outcome = "FIX"
+	revisited.Visits = append(revisited.Visits, pipeline.Visit{Step: "write", Round: 2, Entered: now.Add(time.Minute)})
+	revisited.Round = 2
+	change(t, db, run, func(tx *store.Tx) error {
+		return tx.SaveTask("B", revisited)
+	})
 
 	change(t, db, run, func(tx *store.Tx) error {
 		return tx.CreateTask("D", unstartedTask("C", "A"), sampleSnapshot(), nil)
@@ -51,17 +73,20 @@ func TestTaskBlockersCreateAddReloadAndSavePreserveBlockers(t *testing.T) {
 	assert.Empty(t, d.Visits)
 	assert.Equal(t, []string{"A", "C"}, d.Blockers)
 
-	// AddBlockers inside a transaction is idempotent on existing blockers and visible via tx.State().
 	change(t, db, run, func(tx *store.Tx) error {
-		before, err := tx.State()
+		before, err := tx.BlockerGraph()
 		if err != nil {
 			return err
 		}
-		assert.Equal(t, []string{"A", "C"}, before.Tasks["D"].Blockers)
+		assert.Equal(t, &pipeline.TaskStatus{Step: "done", VisitCount: 1, HasOpen: false}, before.Tasks["A"])
+		assert.Equal(t, &pipeline.TaskStatus{Step: "write", VisitCount: 2, HasOpen: true}, before.Tasks["B"])
+		assert.Equal(t, &pipeline.TaskStatus{Step: "write", VisitCount: 1, HasOpen: true}, before.Tasks["C"])
+		assert.Equal(t, &pipeline.TaskStatus{Step: "", VisitCount: 0, HasOpen: false, Blockers: []string{"A", "C"}}, before.Tasks["D"])
+
 		if err := tx.AddBlockers("D", []string{"B", "A"}); err != nil {
 			return err
 		}
-		after, err := tx.State()
+		after, err := tx.BlockerGraph()
 		if err != nil {
 			return err
 		}
@@ -69,10 +94,8 @@ func TestTaskBlockersCreateAddReloadAndSavePreserveBlockers(t *testing.T) {
 		return nil
 	})
 
-	// Starting D via SaveTask preserves its stored blockers.
-	now := time.Now().UTC().Truncate(time.Millisecond)
 	dStarted := firstStep(now)
-	dStarted.Blockers = []string{"A", "B", "C"}
+	dStarted.Blockers = nil
 	change(t, db, run, func(tx *store.Tx) error {
 		return tx.SaveTask("D", dStarted)
 	})
@@ -84,7 +107,21 @@ func TestTaskBlockersCreateAddReloadAndSavePreserveBlockers(t *testing.T) {
 	assert.Equal(t, "write", got.Step)
 	assert.Equal(t, 1, got.Round)
 	assert.Len(t, got.Visits, 1)
-	assert.Equal(t, []string{"A", "B", "C"}, got.Blockers, "SaveTask must preserve task_blockers rows")
+	assert.Equal(t, []string{"A", "B", "C"}, got.Blockers, "SaveTask with nil Blockers must preserve stored task_blockers rows")
+
+	dStale := firstStep(now)
+	dStale.Blockers = []string{"A"}
+	change(t, db, run, func(tx *store.Tx) error {
+		return tx.SaveTask("D", dStale)
+	})
+
+	graph, err := db.BlockerGraph(run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"A", "B", "C"}, graph.Tasks["D"].Blockers, "SaveTask with stale Blockers must preserve stored task_blockers rows")
+	assert.True(t, graph.Tasks["A"].Ended())
+	assert.False(t, graph.Tasks["B"].Untouched())
+	assert.True(t, graph.Tasks["C"].Untouched())
+	assert.True(t, graph.Tasks["D"].Untouched())
 }
 
 func TestTaskBlockersForeignKeysAndSelfBlockConstraint(t *testing.T) {
@@ -95,19 +132,16 @@ func TestTaskBlockersForeignKeysAndSelfBlockConstraint(t *testing.T) {
 		return tx.CreateTask("B", unstartedTask("A"), sampleSnapshot(), nil)
 	})
 
-	// CHECK (task != blocker) rejects self-block at the database layer.
 	err := db.Change(run, callAt("task block", "A"), func(tx *store.Tx) error {
 		return tx.AddBlockers("A", []string{"A"})
 	})
 	require.Error(t, err, "self-block must violate schema CHECK constraint")
 
-	// Foreign key on (run, blocker) rejects unknown blockers at the database layer.
 	err = db.Change(run, callAt("task block", "B"), func(tx *store.Tx) error {
 		return tx.AddBlockers("B", []string{"NO-SUCH"})
 	})
 	require.Error(t, err, "unknown blocker must violate schema foreign key")
 
-	// ON DELETE RESTRICT refuses deleting a task that blocks another and rolls back cleanly.
 	err = db.Change(run, callAt("task delete", "A"), func(tx *store.Tx) error {
 		return tx.DeleteTask("A")
 	})
@@ -118,7 +152,6 @@ func TestTaskBlockersForeignKeysAndSelfBlockConstraint(t *testing.T) {
 	assert.Equal(t, []string{"A", "B"}, st.IDs())
 	assert.Equal(t, []string{"A"}, st.Tasks["B"].Blockers)
 
-	// ON DELETE CASCADE deletes a blocked task and cleans up its task_blockers rows.
 	require.NoError(t, db.Change(run, callAt("task delete", "B"), func(tx *store.Tx) error {
 		return tx.DeleteTask("B")
 	}))
@@ -133,7 +166,140 @@ func TestTaskBlockersForeignKeysAndSelfBlockConstraint(t *testing.T) {
 	assert.Equal(t, []string{"A"}, st.IDs())
 }
 
-func TestConcurrentTxStateSeesCommittedBlockersUnderWriteLock(t *testing.T) {
+func TestTaskLockPathAndLockTaskCrossHandleSerialization(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	db2, err := store.Open(db.Path)
+	require.NoError(t, err)
+	defer db2.Close()
+
+	pathB := store.TaskLockPath(db.Path, run, "TaskB")
+	pathLower := store.TaskLockPath(db.Path, run, "taskb")
+	pathOtherRun := store.TaskLockPath(db.Path, run+1, "TaskB")
+	assert.Equal(t, filepath.Join(filepath.Dir(db.Path), "locks"), filepath.Dir(pathB))
+	assert.NotEqual(t, pathB, pathLower, "hashed lock paths prevent case-folding collisions")
+	assert.NotEqual(t, pathB, pathOtherRun, "lock paths are scoped per run")
+
+	unlock1, err := db.LockTask(run, "TaskB")
+	require.NoError(t, err)
+	var unlock1Once sync.Once
+	release1 := func() error {
+		var uerr error
+		unlock1Once.Do(func() { uerr = unlock1() })
+		return uerr
+	}
+	defer release1()
+
+	probe := flock.New(pathB)
+	locked, err := probe.TryLock()
+	require.NoError(t, err)
+	if locked {
+		_ = probe.Unlock()
+	}
+	assert.False(t, locked, "LockTask must hold the OS flock at TaskLockPath")
+
+	unlockOther, err := db2.LockTask(run, "OtherTask")
+	require.NoError(t, err, "distinct task IDs must not contend on LockTask")
+	require.NoError(t, unlockOther())
+
+	var g1Released atomic.Bool
+	g2Acquired := make(chan struct{})
+	var g2Err error
+	var g2SawReleased atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		unlock2, err := db2.LockTask(run, "TaskB")
+		g2Err = err
+		if err != nil {
+			close(g2Acquired)
+			return
+		}
+		g2SawReleased.Store(g1Released.Load())
+		close(g2Acquired)
+		_ = unlock2()
+	}()
+
+	select {
+	case <-g2Acquired:
+		require.Fail(t, "second handle acquired LockTask while first handle still held it")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	g1Released.Store(true)
+	require.NoError(t, release1())
+	wg.Wait()
+
+	require.NoError(t, g2Err)
+	assert.True(t, g2SawReleased.Load(), "second handle must acquire LockTask only after first handle unlocks")
+	assert.FileExists(t, pathB, "unlocking must not unlink lock files")
+}
+
+func TestReaderSnapshotsStayConsistentAndDoNotBlockOnWriteLock(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	createTask(t, db, run, "A", nil)
+
+	db2, err := store.Open(db.Path)
+	require.NoError(t, err)
+	defer db2.Close()
+
+	inTx := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseTx := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseTx()
+
+	var writeErr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		writeErr = db.Change(run, callAt("task advance", "A"), func(tx *store.Tx) error {
+			ended := firstStep(now)
+			ended.Visits[0].Left = now.Add(time.Minute)
+			ended.Visits[0].Outcome = "DONE"
+			ended.Step = "done"
+			ended.Round = 0
+			if err := tx.SaveTask("A", ended); err != nil {
+				return err
+			}
+			close(inTx)
+			<-release
+			return nil
+		})
+	}()
+
+	<-inTx
+
+	st, err := db2.State(run)
+	require.NoError(t, err)
+	assert.Equal(t, "write", st.Tasks["A"].Step)
+	assert.False(t, st.Tasks["A"].Ended())
+
+	g, err := db2.BlockerGraph(run)
+	require.NoError(t, err)
+	assert.Equal(t, "write", g.Tasks["A"].Step)
+	assert.False(t, g.Tasks["A"].Ended())
+
+	releaseTx()
+	wg.Wait()
+	require.NoError(t, writeErr)
+
+	stAfter, err := db2.State(run)
+	require.NoError(t, err)
+	assert.Equal(t, "done", stAfter.Tasks["A"].Step)
+	assert.True(t, stAfter.Tasks["A"].Ended())
+
+	gAfter, err := db2.BlockerGraph(run)
+	require.NoError(t, err)
+	assert.Equal(t, "done", gAfter.Tasks["A"].Step)
+	assert.True(t, gAfter.Tasks["A"].Ended())
+}
+
+func TestConcurrentTxBlockerGraphSeesCommittedBlockersUnderWriteLock(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
 	createTask(t, db, run, "ROOT", nil)
@@ -143,6 +309,34 @@ func TestConcurrentTxStateSeesCommittedBlockersUnderWriteLock(t *testing.T) {
 		}
 		return tx.CreateTask("B", unstartedTask("ROOT"), sampleSnapshot(), nil)
 	})
+
+	// Observe db2's BEGIN IMMEDIATE directly at SQLite's connection authorizer boundary.
+	var watchBegin atomic.Bool
+	g2AtBegin := make(chan struct{})
+	var g2AtBeginOnce sync.Once
+	signalG2AtBegin := func() { g2AtBeginOnce.Do(func() { close(g2AtBegin) }) }
+	t.Cleanup(func() { watchBegin.Store(false) })
+
+	dbPath := db.Path
+	sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
+		if !strings.Contains(dsn, dbPath) {
+			return nil
+		}
+		reg, ok := conn.(sqlite.AuthorizerRegisterer)
+		if !ok {
+			return nil
+		}
+		return reg.RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, arg1, _, _, _ string) sqlite.AuthorizerReturnCode {
+			if watchBegin.Load() && action == sqlite.AuthTransaction && arg1 == "BEGIN" {
+				signalG2AtBegin()
+			}
+			return sqlite.AuthorizerOK
+		})
+	})
+
+	db2, err := store.Open(db.Path)
+	require.NoError(t, err)
+	defer db2.Close()
 
 	g1InTx := make(chan struct{})
 	var g1InTxOnce sync.Once
@@ -183,28 +377,28 @@ func TestConcurrentTxStateSeesCommittedBlockersUnderWriteLock(t *testing.T) {
 	<-g1InTx
 	require.True(t, g1Acquired.Load(), "first transaction failed before acquiring write lock: %v", errs[0])
 
-	db2, err := store.Open(db.Path)
+	probeConn, err := sql.Open("sqlite", "file:"+db.Path+"?_pragma=busy_timeout(0)&_txlock=immediate")
 	require.NoError(t, err)
-	defer db2.Close()
+	defer probeConn.Close()
+	probeTx, probeErr := probeConn.Begin()
+	if probeTx != nil {
+		_ = probeTx.Rollback()
+	}
+	require.Error(t, probeErr, "db.Change must hold SQLite's write lock until commit")
 
-	g2Started := make(chan struct{})
+	pre, err := db2.BlockerGraph(run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ROOT"}, pre.Tasks["A"].Blockers)
+
+	watchBegin.Store(true)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		pre, err := db2.State(run)
-		if err != nil {
-			errs[1] = err
-			close(g2Started)
-			return
-		}
-		assert.Equal(t, []string{"ROOT"}, pre.Tasks["A"].Blockers)
-		close(g2Started)
-
 		errs[1] = db2.Change(run, callAt("task block", "B"), func(tx *store.Tx) error {
 			if !g1Wrote.Load() {
 				g2EnteredBeforeG1Commit.Store(true)
 			}
-			fresh, err := tx.State()
+			fresh, err := tx.BlockerGraph()
 			if err != nil {
 				return err
 			}
@@ -214,15 +408,19 @@ func TestConcurrentTxStateSeesCommittedBlockersUnderWriteLock(t *testing.T) {
 		})
 	}()
 
-	<-g2Started
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-g2AtBegin:
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "timed out waiting for second writer to attempt BEGIN IMMEDIATE")
+	}
+	watchBegin.Store(false)
 	releaseG1Fn()
 	wg.Wait()
 
 	require.NoError(t, errs[0])
 	assert.False(t, g2EnteredBeforeG1Commit.Load(), "second transaction must serialize after first commits")
-	assert.Equal(t, []string{"B", "ROOT"}, g2SawBlockers, "tx.State() inside serialized db.Change must see A's new blocker B")
-	require.Error(t, g2CycleErr, "checking B --blocked-by A against fresh tx.State() must catch the concurrent cycle")
+	assert.Equal(t, []string{"B", "ROOT"}, g2SawBlockers, "tx.BlockerGraph() inside serialized db.Change must see A's new blocker B")
+	require.Error(t, g2CycleErr, "checking B --blocked-by A against fresh tx.BlockerGraph() must catch the concurrent cycle")
 	assert.Contains(t, g2CycleErr.Error(), "cycle")
 }
 
@@ -285,7 +483,6 @@ INSERT INTO task_transitions (run, task, from_state, idx, to_state, outcome)
 	require.NoError(t, err)
 	assert.Equal(t, "write", snap.Graph.StartStep)
 
-	// New blocked tasks can depend on pre-existing migrated tasks.
 	change(t, db, 1, func(tx *store.Tx) error {
 		return tx.CreateTask("POST-1", unstartedTask("PRE-1"), sampleSnapshot(), nil)
 	})

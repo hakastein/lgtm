@@ -1,19 +1,28 @@
 package main_test
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	_ "modernc.org/sqlite"
+
+	"github.com/hakastein/lgtm/internal/report"
 )
 
 type parsedBlocker struct {
@@ -115,6 +124,64 @@ func finishTask(t *testing.T, w env, id, outcome string) {
 	require.NoError(t, err, out)
 	out, err = w.run(w.repo, "task", "advance", id)
 	require.NoError(t, err, out)
+}
+
+func fetchReport(t *testing.T, w env) report.Report {
+	t.Helper()
+	cmd := w.cmd(w.repo, "report")
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	require.NoError(t, cmd.Start())
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+	}
+	defer stop()
+
+	type lineResult struct {
+		line string
+		err  error
+	}
+	ch := make(chan lineResult, 1)
+	go func() {
+		line, err := bufio.NewReader(stdout).ReadString('\n')
+		ch <- lineResult{line: line, err: err}
+	}()
+
+	var baseURL string
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			stop()
+			require.NoError(t, res.err, "lgtm report exited without printing URL; stderr=%s", stderr.String())
+		}
+		baseURL = strings.TrimSpace(res.line)
+	case <-time.After(10 * time.Second):
+		stop()
+		<-ch
+		require.Failf(t, "timed out waiting for lgtm report URL", "stderr=%s", stderr.String())
+	}
+	require.True(t, strings.HasPrefix(baseURL, "http://127.0.0.1:"), "unexpected report URL %q", baseURL)
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(strings.TrimRight(baseURL, "/") + "/api/report")
+	if err != nil {
+		stop()
+		require.NoError(t, err, "stderr=%s", stderr.String())
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	var rep report.Report
+	require.NoError(t, json.Unmarshal(body, &rep), string(body))
+	return rep
 }
 
 func TestTaskBlockersChainAndDiamondLifecycleAndNoEarlyExecution(t *testing.T) {
@@ -610,12 +677,26 @@ func TestBlockedTaskValuesReadCommandsAndMigration8Compatibility(t *testing.T) {
 		for _, args := range [][]string{
 			{"workflow", "show", "--task", "B"},
 			{"workflow", "draw", "--task", "B"},
-			{"report"},
 			{"config", "--task", "B"},
+			{"limits", "--task", "B"},
 		} {
 			out, err = w.run(w.repo, args...)
 			require.NoError(t, err, strings.Join(args, " ")+":\n"+out)
 		}
+
+		// lgtm report serves a local HTTP page until interrupted; fetch /api/report and stop it.
+		rep := fetchReport(t, w)
+		var foundB *report.Task
+		for i := range rep.Tasks {
+			if rep.Tasks[i].ID == "B" {
+				foundB = &rep.Tasks[i]
+				break
+			}
+		}
+		require.NotNil(t, foundB, "report must include blocked task B")
+		assert.Empty(t, foundB.Step)
+		assert.Zero(t, foundB.Round)
+		assert.Empty(t, foundB.Visits)
 
 		advOut, err := w.run(w.repo, "task", "advance", "B")
 		require.NoError(t, err, advOut)

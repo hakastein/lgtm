@@ -263,7 +263,7 @@ exports.workflow = () => {
     "stuck",
     new Gate((b, task) => {
       b.addInstruction(
-        "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause."
+        "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the design asked, no design is in force yet, and the way on is REDESIGN."
       );
       b.addAttachment(task.lastAnswer("design"));
       b.addAttachment(task.answers("development"));

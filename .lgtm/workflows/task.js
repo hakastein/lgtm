@@ -35,8 +35,8 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("review"));
           b.addAttachment(task.lastAnswer("root-cause"));
         })
-        .addOutcome("PASS", "LLaMer found nothing above minor")
-        .addOutcome("NEEDS_FIX", "LLaMer reported major or critical findings")
+        .addOutcome("PASS", "LLaMer found nothing above minor, and no earlier finding is still open")
+        .addOutcome("NEEDS_FIX", "LLaMer reported major or critical findings, or an earlier one is still open")
     )
   );
   build.addStep(
@@ -56,7 +56,7 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, only the `major` and `critical` ones count; its `minor` ones stay in the answer.");
+          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, the `major` and `critical` ones and the `# still open` lines count; its `minor` ones stay in the answer.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -130,7 +130,7 @@ exports.workflow = () => {
       gitOps
         .slot((b, task) => {
           b.addInstruction(
-            "Merge the task's pull request into the target branch, `Base:` in the attached answer of `prepare`, by the repository's convention, then wait for the CI of the target branch. When it fails because of this merge, revert the merge there, so that the branch works again. When the protection of the target branch asks for a person, merge nothing."
+            "Merge the task's pull request into the target branch, `Base:` in the attached answer of `prepare`, by the repository's convention, then wait for the CI of the target branch. When it fails because of this merge, revert the merge there, so that the branch works again, and bring the target branch into the task branch so that the difference between them is the whole change of the task again: after a merge commit, that takes reverting the revert on the task branch. When the protection of the target branch asks for a person, merge nothing."
           );
           b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("ci"));
@@ -234,7 +234,7 @@ exports.workflow = () => {
     "stuck",
     new Gate((b, task) => {
       b.addInstruction(
-        "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause."
+        "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the design asked, no design is in force yet, and the way on is REDESIGN."
       );
       b.addAttachment(task.lastAnswer("design"));
       b.addAttachment(task.answers("development"));

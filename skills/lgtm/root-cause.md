@@ -6,11 +6,11 @@ Read the task and its parent item, the owner's decisions in `Material`, `doctrin
 
 ## Which are real
 
-Confirm a finding by reading the code at the place it names. Drop it when the code does not show what it says; when it lies outside what the task and the design change; when the target branch behaves the same and the task does not touch it; when it makes code or a comment read better without breaking a rule; or when the owner or an earlier round dropped it and nothing changed since. A dropped finding that is a real problem outside the task gets a follow-up to propose.
+Confirm a finding by reading the code at the place it names. What worked on the target branch and no longer works is always real. Drop a finding when the code does not show what it says; when the target branch behaves the same and the task does not ask to change it; when its input or environment is outside what the task, the design and the documentation promise; when it makes code or a comment read better without breaking a rule; or when the owner or an earlier round dropped it and nothing changed since. A dropped finding that is a real problem outside the task gets a follow-up to propose.
 
 ## Where they come from
 
-For every real finding of every round, name what made it possible, at `file:line`, and put findings with one source together. Ask of each source: after a correct fix at that place, does the whole class end, or does the next input, caller or state bring the next finding?
+For every real finding of the step that sent the task here, name what made it possible, at `file:line`, and put findings with one source together. Earlier rounds show whether a source repeats. Ask of each source: after a correct fix at that place, does the whole class end, or does the next input, caller or state bring the next finding?
 
 Signs that the structure is the source: a rule repeated in several places; a module that builds its own dependencies or knows who calls it; one fact stored twice; an abstraction that needs a special case per input; a finding caused by the fix of the round before.
 

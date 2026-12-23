@@ -1,10 +1,10 @@
 "use strict";
 
 const { Workflow, Step, Gate, file } = require("lgtm");
-const { integrationBranchRule, architect, gitOps, qa, ci } = require("./roles");
+const { parentBranchRule, architect, gitOps, qa, ci } = require("./roles");
 
 exports.description =
-  "Land an approved breakdown once every task of it has merged into the integration branch: QA and a design check of the whole, a pull request into the default branch, the owner's merge";
+  "Land a parent item, such as an epic, with the item itself as the task: once every ticket of it has merged into its branch, QA and a design check of the whole, and a pull request from that branch into the default branch for the owner";
 
 exports.workflow = () => {
   const wf = new Workflow("land");
@@ -17,11 +17,11 @@ exports.workflow = () => {
         .slot((b) => {
           b.addInstruction(file("prepare.md"));
           b.addInstruction(
-            "The task branch is the existing integration branch the task's text names: create none, and report CANNOT when the remote has none. Bring the local branch to the head of the remote one before you answer: the tasks merged there. The target branch is the remote's default branch."
+            "The task branch is the existing branch of the parent item, the one its tickets merged into: create none, and report CANNOT when the remote has none. Bring the local branch to the head of the remote one before you answer: the tasks merged there. The target branch is the remote's default branch."
           );
-          b.addInstruction(integrationBranchRule);
+          b.addInstruction(parentBranchRule);
         })
-        .addOutcome("DONE", "worktree stands on the integration branch")
+        .addOutcome("DONE", "worktree stands on the parent branch")
     )
   );
   wf.addStep(
@@ -34,8 +34,8 @@ exports.workflow = () => {
       architect
         .slot("Assignment: diff check")
         .as("architect-check")
-        .addOutcome("PASS", "the merged tasks add up to the approved design")
-        .addOutcome("NEEDS_FIX", "the merged tasks depart from the approved design")
+        .addOutcome("PASS", "the merged tickets add up to what the parent item asks")
+        .addOutcome("NEEDS_FIX", "the merged tickets miss or contradict what the parent item asks")
     )
   );
   wf.addStep(
@@ -62,7 +62,7 @@ exports.workflow = () => {
     })
       .addOutcome("PASS", "nothing is left to fix; open the pull request")
       .addOutcome("NEEDS_FIX", "the confirmed defects and the ones the owner named are fixed by tasks of their own first")
-      .addOutcome("ABANDONED", "the integration branch does not land")
+      .addOutcome("ABANDONED", "the parent branch does not land")
   );
   wf.addStep(
     "ci",
@@ -70,7 +70,7 @@ exports.workflow = () => {
       ci
         .slot((b, task) => {
           b.addInstruction(
-            "The pull request goes from the integration branch, `Branch:` in the attached answer of `prepare`, into the target branch, `Base:` in the same answer. Report every failing check and conflict."
+            "The pull request goes from the parent branch, `Branch:` in the attached answer of `prepare`, into the target branch, `Base:` in the same answer. Report every failing check and conflict."
           );
           b.addAttachment(task.lastAnswer("prepare"));
         })
@@ -88,7 +88,7 @@ exports.workflow = () => {
     })
       .addOutcome("LANDED", "pull request merged")
       .addOutcome("NEEDS_FIX", "the named remarks are fixed by tasks of their own first")
-      .addOutcome("ABANDONED", "the integration branch does not land")
+      .addOutcome("ABANDONED", "the parent branch does not land")
   );
   wf.addStep(
     "fix-tasks",
@@ -96,20 +96,19 @@ exports.workflow = () => {
       architect
         .slot((b, task) => {
           b.addInstruction(file("fix-tasks.md"));
-          b.addInstruction(`Sent here by: ${task.history.at(-1).step}`);
-          b.addInstruction(file("breakdown.md"));
-          b.addInstruction(file("design.md"));
+          const last = task.history.at(-1);
+          if (last) b.addInstruction(`Sent here by: ${last.step}`);
           b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("triage"));
           b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "every fix is a bite-sized task")
+        .addOutcome("DONE", "every fix is a task of its own")
     )
   );
   const cleanup = (meaning) =>
     new Step(gitOps.slot((b) => b.addInstruction(file("cleanup.md"))).addOutcome("DONE", meaning));
-  wf.addStep("cleanup", cleanup("worktree and landed integration branch cleaned up"));
-  wf.addStep("cleanup-needs-fix", cleanup("worktree removed, integration branch kept for the fix tasks"));
+  wf.addStep("cleanup", cleanup("worktree and landed parent branch cleaned up"));
+  wf.addStep("cleanup-needs-fix", cleanup("worktree removed, parent branch kept for the fix tasks"));
   wf.addStep("cleanup-abandoned", cleanup("worktree cleaned up for the abandoned change"));
 
   wf.addExit("done");

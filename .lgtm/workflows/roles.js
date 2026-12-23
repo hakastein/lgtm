@@ -2,8 +2,8 @@
 
 const { Role, file } = require("lgtm");
 
-const integrationBranchRule =
-  "The integration branch of a tracker item is named `epic-<number of the item>-<short name>`. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
+const parentBranchRule =
+  "The parent item of a ticket is its epic. The branch of an epic is named `epic-<number of the epic>-<short name>`. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
 
 const writer = new Role("writer", (b) => {
   b.addInstruction(file("writer.md"));
@@ -19,10 +19,10 @@ const architect = new Role("architect", (b) => {
   b.addSkill("owner-engineering-defaults");
 });
 
-const lead = new Role("lead", (b) => {
-  b.addInstruction(file("lead.md"));
-  b.addSkill("domain-naming");
+const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
+  b.addInstruction(file("root-cause.md"));
   b.addSkill("codebase-design");
+  b.addSkill("owner-engineering-defaults");
 });
 
 const testWriter = new Role("test-writer", (b) => {
@@ -75,4 +75,4 @@ const ci = new Role("ci", (b) => {
   b.addSkill("writing-mr-descriptions");
 });
 
-module.exports = { integrationBranchRule, writer, architect, lead, testWriter, developer, llamer, qa, gitOps, ci };
+module.exports = { parentBranchRule, writer, architect, rootCauseAnalyst, testWriter, developer, llamer, qa, gitOps, ci };

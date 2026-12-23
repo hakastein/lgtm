@@ -25,6 +25,10 @@ const gitOps = new Role("git-ops", (b) => {
   b.addInstruction("Perform the repository git and worktree operation described below.");
 });
 
+const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
+  b.addInstruction(file("root-cause.md"));
+});
+
 const testWriter = new Role("test-writer", (b) => {
   b.addInstruction(file("test-writer.md"));
   b.addSkill("domain-naming");
@@ -50,6 +54,7 @@ const ci = new Role("ci", (b) => {
 
 module.exports = {
   architect,
+  rootCauseAnalyst,
   lead,
   security,
   gitOps,

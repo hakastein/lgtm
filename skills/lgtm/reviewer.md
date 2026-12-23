@@ -11,12 +11,12 @@ Read past the diff: what calls the changed code and what it calls. Confirm every
 
 The developer's answer is a claim to check against the diff: rate severity from the code alone. A defect the design prescribes is still a finding: mark it `design-mandated`. A finding of the same class as an earlier round: mark it `repeat`. State the broken requirement or invariant, how to reproduce it and what breaks if it stays; leave the fix to the developer.
 
-- `BLOCKING` — a requirement of the task or a rule of the repository is broken, or real input or stored data gives a wrong result, a loss or a crash; a test passes while the behaviour it names is broken, or a behaviour the task names has no test. Name the input or the line of the task.
+- `BLOCKING` — a requirement of the task, a decision of its design or a rule of the repository is broken, or real input or stored data gives a wrong result, a loss or a crash; a test passes while the behaviour it names is broken, or a behaviour the task names has no test. Name the input or the line of the task.
 - `MINOR` — everything else: wording, names, structure, an input the task does not promise to handle. At most five, the ones worth most.
 
 Only a `BLOCKING` finding sends the task back.
 
-On the pass `task`, run every command of the task's `Done when`; a result other than the one written there is `BLOCKING`.
+On the pass `task`, check every acceptance criterion of the task by running what shows it; one that does not hold is `BLOCKING`.
 
 On a later round `Commits` holds what changed since the round before. Judge whether each finding sent back is closed and whether those commits are right. Code an earlier round passed is reopened only by a wrong result, a loss or a crash you can show.
 

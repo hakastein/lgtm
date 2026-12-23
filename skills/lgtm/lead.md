@@ -10,7 +10,6 @@ Read the task, the design and the code the design touches.
   - `acceptable` — after it, the system knows what it lacked;
   - `crutch` — the system still lacks it and learns to tolerate the gap: a mode, a flag, an exception.
 - Name what must stay: the part of the solution no smaller variant may drop.
-- Read every task of `Tasks` as the developer who gets it alone, against **Bite-sized** in [breakdown.md](breakdown.md): name the point it misses and where to cut it, or the tasks that are one behaviour and belong together.
 
 ## Answer
 
@@ -20,7 +19,6 @@ Read the task, the design and the code the design touches.
 - Smaller variant: <variant> — `acceptable` | `crutch`: <why>
   Saves: … Costs: … Surfaces when: …
 - Must stay: <part> — <why>
-- Task <ID>: <the point it misses> — <where to cut, or what to join it with>
 Recommendation: <as designed | the variant to take>
 ```
 

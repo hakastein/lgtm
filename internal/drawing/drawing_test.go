@@ -20,9 +20,9 @@ import (
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
-func reference(t *testing.T) *workflow.Snapshot {
+func nested(t *testing.T) *workflow.Snapshot {
 	t.Helper()
-	snap, err := workflow.BuildDir(context.Background(), filepath.Join("..", "..", "skills", "setup-lgtm", "workflows"), "task.js")
+	snap, err := workflow.BuildDir(context.Background(), "testdata", "task.js")
 	require.NoError(t, err)
 	return snap
 }
@@ -92,7 +92,7 @@ func current(level string) []string {
 }
 
 func TestEveryStepIsAStateOfItsOwnLevel(t *testing.T) {
-	snap := reference(t)
+	snap := nested(t)
 	drawn := levels(page(t, snap, nil))
 	for name, st := range snap.Graph.Steps {
 		if st.Kind == workflow.KindExit {
@@ -103,7 +103,7 @@ func TestEveryStepIsAStateOfItsOwnLevel(t *testing.T) {
 }
 
 func TestStatesOfALevelDoNotOverlap(t *testing.T) {
-	for box, level := range levels(page(t, reference(t), nil)) {
+	for box, level := range levels(page(t, nested(t), nil)) {
 		var rects [][4]float64
 		for _, m := range boxRe.FindAllStringSubmatch(level, -1) {
 			at := 1
@@ -131,7 +131,7 @@ func TestStatesOfALevelDoNotOverlap(t *testing.T) {
 }
 
 func TestATaskHighlightsItsStepOnEveryLevelAndCountsItsLimits(t *testing.T) {
-	snap := reference(t)
+	snap := nested(t)
 	taken := map[workflow.TransitionKey]int{}
 	for i, tr := range snap.Graph.Transitions["review-triage"] {
 		if tr.Outcome == "FIX" && tr.LimitMax > 0 {
@@ -173,7 +173,7 @@ func TestALimitOnTheTransitionOfANestedWorkflowBelongsToTheStepThatLeavesIt(t *t
 }
 
 func TestAWayOutOfANestedWorkflowLeadsToTheStepItGoesOnTo(t *testing.T) {
-	snap := reference(t)
+	snap := nested(t)
 	html := page(t, snap, nil)
 	drawn := levels(html)
 	gate := regexp.MustCompile(`(?s)data-state="qa-gate".*?</g></g>`).FindString(drawn["verify"])
@@ -186,7 +186,7 @@ func TestAWayOutOfANestedWorkflowLeadsToTheStepItGoesOnTo(t *testing.T) {
 }
 
 func TestAnEarlyEndIsAStateOfTheTopLevelAndATagInsideANestedWorkflow(t *testing.T) {
-	drawn := levels(page(t, reference(t), nil))
+	drawn := levels(page(t, nested(t), nil))
 	var from []string
 	for _, m := range lineRe.FindAllStringSubmatch(drawn[""], -1) {
 		if m[2] == "rerouted" {
@@ -206,7 +206,7 @@ func TestTagsStayInsideThePicture(t *testing.T) {
 		require.NoError(t, err)
 		return v
 	}
-	for name, level := range levels(page(t, reference(t), nil)) {
+	for name, level := range levels(page(t, nested(t), nil)) {
 		size := box.FindStringSubmatch(level)
 		require.NotNil(t, size, name)
 		for _, m := range tag.FindAllStringSubmatch(level, -1) {
@@ -302,7 +302,7 @@ func TestAnEndlessLoopInsideANestedWorkflowIsMarkedOnItsLevel(t *testing.T) {
 }
 
 func TestAnEndedTaskIsHighlightedOnThePicture(t *testing.T) {
-	snap := reference(t)
+	snap := nested(t)
 	still := func(step string) string { return picture(t, snap, &drawing.Task{Step: step}, true) }
 	assert.NotEqual(t, still(""), still("rerouted"), "an exit drawn as a state")
 	assert.NotEqual(t, still(""), still("abandoned"), "an exit drawn as a tag")
@@ -330,7 +330,8 @@ func TestThePictureIsWellFormedXML(t *testing.T) {
 }
 
 func TestThePicturesOfTheReadmeShowTheReferenceWorkflow(t *testing.T) {
-	snap := reference(t)
+	snap, err := workflow.BuildDir(context.Background(), filepath.Join("..", "..", "skills", "setup-lgtm", "workflows"), "task.js")
+	require.NoError(t, err)
 	for name, dark := range map[string]bool{"workflow-dark.svg": true, "workflow-light.svg": false} {
 		kept, err := os.ReadFile(filepath.Join("..", "..", "docs", name))
 		require.NoError(t, err)

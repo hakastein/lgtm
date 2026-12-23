@@ -1475,9 +1475,11 @@ func TestReferenceWorkflowPassesCheckInIsolatedRepo(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dstDir, e.Name()), data, 0o644))
 	}
 
-	out, err := w.run(w.repo, "check", "task")
+	out, err := w.run(w.repo, "check")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "workflow.task")
+	for _, name := range []string{"task", "supervised-task", "acceptance"} {
+		assert.Contains(t, out, "workflow."+name)
+	}
 }
 
 func TestReadmeSmallestExamplePassesCheck(t *testing.T) {

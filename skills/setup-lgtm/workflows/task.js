@@ -1,106 +1,29 @@
 "use strict";
 
-const { Workflow, Step, Gate, limit, file, REROUTED } = require("lgtm");
-const {
-  architect,
-  lead,
-  security,
-  gitOps,
-  testWriter,
-  developer,
-  reviewer,
-  qa,
-  ci,
-} = require("./roles");
+const { Workflow, Step, Gate, limit, file } = require("lgtm");
+const { architect, rootCauseAnalyst, gitOps, testWriter, developer, reviewer, qa, ci } = require("./roles");
 
-exports.description = "Full SDLC task workflow: design, design review, TDD tests, development, review, QA, CI, landing, and cleanup";
+const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
+
+exports.description =
+  "One ticket on autopilot: design, tests, code, review, QA, CI and a merge into the default branch; the owner is asked only when it gets stuck";
 
 exports.workflow = () => {
-  const plan = new Workflow("plan");
-  plan.addStep(
-    "design",
-    new Step(
-      architect
-        .slot((b, task) => {
-          b.resume(architect);
-          b.addAttachment(task.answers("design-review"));
-          b.addAttachment(task.answers("review-triage"));
-          b.addAttachment(task.answers("qa-triage"));
-        })
-        .addOutcome("DONE", "design is ready for review")
-        .addOutcome(REROUTED, "task belongs on another workflow")
-    )
-  );
-  plan.addStep(
-    "design-review",
-    new Step(
-      lead
-        .slot((b, task) => b.addAttachment(task.lastAnswer("design")))
-        .addOutcome("DONE", "lead review complete"),
-      security
-        .slot((b, task) => {
-          b.addInstruction("Assignment: assessment");
-          b.addAttachment(task.lastAnswer("design"));
-        })
-        .as("security-assessment")
-        .addOutcome("DONE", "security assessment complete")
-    )
-  );
-  plan.addStep(
-    "approval",
-    new Gate("Review the design and design review answers and decide how to proceed.")
-      .addOutcome("APPROVED", "design approved; prepare worktree and start build")
-      .addOutcome("CHANGES_REQUESTED", "return to architect for design changes")
-      .addOutcome("REJECTED", "task rejected; clean up and end")
-      .addOutcome(REROUTED, "task belongs on another workflow")
-  );
-  plan.addStep(
-    "prepare",
-    new Step(
-      gitOps
-        .slot((b) => b.addInstruction(file("prepare.md")))
-        .addOutcome("DONE", "task branch and worktree are ready")
-    )
-  );
-  plan.addExit("approved");
-  plan.addExit("rejected");
-  plan.addExit(REROUTED);
-  plan.setStartStep("design");
-  plan.addTransition("design", "design-review", "DONE");
-  plan.addTransition("design", REROUTED, REROUTED);
-  plan.addTransition("design-review", "approval", "DONE");
-  plan.addTransition("approval", "prepare", "APPROVED");
-  plan.addTransition("approval", "design", "CHANGES_REQUESTED");
-  plan.addTransition("approval", "rejected", "REJECTED");
-  plan.addTransition("approval", REROUTED, REROUTED);
-  plan.addTransition("prepare", "approved", "DONE");
-
   const build = new Workflow("build");
-  build.addStep(
-    "tests",
-    new Step(
-      testWriter
-        .slot((b, task) => {
-          b.addAttachment(task.lastAnswer("design"));
-          b.addAttachment(task.lastAnswer("review-triage"));
-          b.addAttachment(task.lastAnswer("qa-triage"));
-        })
-        .addOutcome("DONE", "tests written and committed, existing coverage confirmed, or no observable behaviour to test (no test or commit needed)")
-        .addOutcome("DESIGN_DOES_NOT_FIT", "design contradicts the codebase or cannot be tested as written")
-    )
-  );
   build.addStep(
     "development",
     new Step(
       developer
         .slot((b, task) => {
+          b.resume(developer);
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("tests"));
-          b.addAttachment(task.lastAnswer("review-triage"));
-          b.addAttachment(task.lastAnswer("qa-triage"));
+          b.addAttachment(task.lastAnswer("root-cause"));
+          b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "implementation complete and tests pass")
-        .addOutcome("DESIGN_DOES_NOT_FIT", "design contradicts the codebase or tests")
+        .addOutcome("DONE", "the task is implemented and the checks pass")
+        .addOutcome("TESTS_DO_NOT_FIT", "a test contradicts the design or cannot pass without a special case")
+        .addOutcome("DESIGN_DOES_NOT_FIT", "the design contradicts the codebase or leaves a choice open")
     )
   );
   build.addStep(
@@ -109,159 +32,93 @@ exports.workflow = () => {
       reviewer
         .slot((b, task) => {
           b.addInstruction("Assignment: pass: task");
-          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("root-cause"));
         })
         .as("task")
-        .addOutcome("PASS", "task changes pass review")
-        .addOutcome("NEEDS_FIX", "task changes have defects to fix"),
+        .addOutcome("PASS", "no BLOCKING finding; MINOR findings stay in the answer")
+        .addOutcome("NEEDS_FIX", "at least one BLOCKING finding"),
       reviewer
         .slot((b, task) => {
           b.addInstruction("Assignment: pass: tests");
-          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("root-cause"));
+          b.addAttachment(task.lastAnswer("tests"));
         })
         .as("tests")
-        .addOutcome("PASS", "tests pass review")
-        .addOutcome("NEEDS_FIX", "tests have defects to fix"),
-      security
-        .slot((b, task) => {
-          b.addInstruction("Assignment: check");
-          b.addAttachment(task.lastAnswer("design"));
-        })
-        .as("security-check")
-        .addOutcome("PASS", "security check passed")
-        .addOutcome("NEEDS_FIX", "security check found issues"),
-      architect
-        .slot((b, task) => {
-          b.addInstruction("Assignment: diff check");
-          b.addAttachment(task.lastAnswer("design"));
-        })
-        .as("architect-check")
-        .addOutcome("PASS", "diff matches the approved design")
-        .addOutcome("NEEDS_FIX", "diff departs from the approved design")
+        .addOutcome("PASS", "no BLOCKING finding; MINOR findings stay in the answer")
+        .addOutcome("NEEDS_FIX", "at least one BLOCKING finding")
     )
   );
   build.addStep(
-    "review-triage",
-    new Step(
-      architect
-        .slot((b, task) => {
-          b.resume(architect);
-          b.addInstruction(file("review-triage.md"));
-          b.addAttachment(task.answers("review"));
-        })
-        .addOutcome("FIX", "findings can be fixed in production code alone")
-        .addOutcome("FIX_TESTS", "findings require test changes before code changes")
-        .addOutcome("REDESIGN", "findings require changing the approved design")
-    )
-  );
-  build.addStep(
-    "review-gate",
-    new Gate("Review findings or loop limit reached; decide the next step.")
-      .addOutcome("PASS", "accept the current build and proceed to QA")
-      .addOutcome("NEEDS_FIX", "send back to development")
-      .addOutcome("FIX_TESTS", "send back to test-writer")
-      .addOutcome("REDESIGN", "return to architect for redesign")
-      .addOutcome("REJECTED", "reject task and clean up")
-      .addOutcome("ABANDONED", "abandon task and clean up")
-      .addOutcome(REROUTED, "task belongs on another workflow")
-  );
-  build.addExit("reviewed");
-  build.addExit("redesign");
-  build.addExit("rejected");
-  build.addExit("abandoned");
-  build.addExit(REROUTED);
-  build.setStartStep("tests");
-  build.addTransition("tests", "development", "DONE");
-  build.addTransition("tests", "review-gate", "DESIGN_DOES_NOT_FIT");
-  build.addTransition("development", "review", "DONE");
-  build.addTransition("development", "review-gate", "DESIGN_DOES_NOT_FIT");
-  build.addTransition("review", "reviewed", (r) => r.all("PASS"), "PASS");
-  build.addTransition("review", "review-triage", (r) => r.any("NEEDS_FIX"), "NEEDS_FIX");
-  build.addTransition("review-triage", "development", "FIX", limit(3));
-  build.addTransition("review-triage", "review-gate", "FIX");
-  build.addTransition("review-triage", "tests", "FIX_TESTS", limit(3));
-  build.addTransition("review-triage", "review-gate", "FIX_TESTS");
-  build.addTransition("review-triage", "review-gate", "REDESIGN");
-  build.addTransition("review-gate", "reviewed", "PASS");
-  build.addTransition("review-gate", "development", "NEEDS_FIX");
-  build.addTransition("review-gate", "tests", "FIX_TESTS");
-  build.addTransition("review-gate", "redesign", "REDESIGN");
-  build.addTransition("review-gate", "rejected", "REJECTED");
-  build.addTransition("review-gate", "abandoned", "ABANDONED");
-  build.addTransition("review-gate", REROUTED, REROUTED);
-
-  const verify = new Workflow("verify");
-  verify.addStep(
     "qa",
     new Step(
       qa
-        .slot((b, task) => b.addAttachment(task.lastAnswer("design")))
-        .addOutcome("PASS", "all QA scenarios passed with no findings")
-        .addOutcome("FAIL", "a QA scenario failed or QA recorded findings for triage")
-    )
-  );
-  verify.addStep(
-    "qa-triage",
-    new Step(
-      architect
         .slot((b, task) => {
-          b.resume(architect);
-          b.addInstruction(file("qa-triage.md"));
+          b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("qa"));
         })
-        .addOutcome("PASS", "all QA findings dropped outside scope; ready for release")
-        .addOutcome("NEEDS_FIX", "valid defects need rebuilding")
-        .addOutcome("NEEDS_DECISION", "doubt or scope question needs owner decision")
+        .addOutcome("PASS", "all QA scenarios passed with no findings")
+        .addOutcome("NEEDS_FIX", "a scenario failed or QA recorded findings")
     )
   );
-  verify.addStep(
-    "qa-gate",
-    new Gate("Review QA findings and decide how to proceed.")
-      .addOutcome("PASS", "accept build and move to release")
-      .addOutcome("NEEDS_FIX", "send back to build")
-      .addOutcome("REDESIGN", "return to architect for redesign")
-      .addOutcome("ABANDONED", "abandon task and clean up")
+  build.addStep(
+    "root-cause",
+    new Step(
+      rootCauseAnalyst
+        .slot((b, task) => {
+          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, only the `BLOCKING` ones count; its `MINOR` ones stay in the answer.");
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.answers("development"));
+          b.addAttachment(task.answers("review"));
+          b.addAttachment(task.lastAnswer("qa"));
+          b.addAttachment(task.answers("root-cause"));
+        })
+        .addOutcome("PASS", "every finding is dropped")
+        .addOutcome("FIX", "mistakes in a sound structure; fix them in code")
+        .addOutcome("FIX_TESTS", "mistakes in a sound structure, some of them in tests; fix the tests first")
+        .addOutcome("REDESIGN", "the structure is the source; the architect designs again within the given architecture")
+        .addOutcome("NEEDS_DECISION", "the source is outside what the agents may change, or a finding is not settled; the owner decides")
+    )
   );
-  verify.addExit("verified");
-  verify.addExit("failed");
-  verify.addExit("redesign");
-  verify.addExit("abandoned");
-  verify.setStartStep("qa");
-  verify.addTransition("qa", "verified", "PASS");
-  verify.addTransition("qa", "qa-triage", "FAIL");
-  verify.addTransition("qa-triage", "verified", "PASS");
-  verify.addTransition("qa-triage", "failed", "NEEDS_FIX", limit(3));
-  verify.addTransition("qa-triage", "qa-gate", "NEEDS_FIX");
-  verify.addTransition("qa-triage", "qa-gate", "NEEDS_DECISION");
-  verify.addTransition("qa-gate", "verified", "PASS");
-  verify.addTransition("qa-gate", "failed", "NEEDS_FIX");
-  verify.addTransition("qa-gate", "redesign", "REDESIGN");
-  verify.addTransition("qa-gate", "abandoned", "ABANDONED");
+  build.addExit("verified");
+  build.addExit("retest");
+  build.addExit("redesign");
+  build.addExit("stuck");
+  build.setStartStep("development");
+  build.addTransition("development", "review", "DONE");
+  build.addTransition("development", "retest", "TESTS_DO_NOT_FIT", limit(1));
+  build.addTransition("development", "stuck", "TESTS_DO_NOT_FIT");
+  build.addTransition("development", "redesign", "DESIGN_DOES_NOT_FIT", limit(1));
+  build.addTransition("development", "stuck", "DESIGN_DOES_NOT_FIT");
+  build.addTransition("review", "qa", (r) => r.all("PASS"), "PASS");
+  build.addTransition("review", "root-cause", (r) => r.any("NEEDS_FIX"), "NEEDS_FIX");
+  build.addTransition("qa", "verified", "PASS");
+  build.addTransition("qa", "root-cause", "NEEDS_FIX");
+  build.addTransition("root-cause", "verified", "PASS", sentByQa);
+  build.addTransition("root-cause", "qa", "PASS", limit(3));
+  build.addTransition("root-cause", "stuck", "PASS");
+  build.addTransition("root-cause", "development", "FIX", limit(2));
+  build.addTransition("root-cause", "stuck", "FIX");
+  build.addTransition("root-cause", "retest", "FIX_TESTS", limit(2));
+  build.addTransition("root-cause", "stuck", "FIX_TESTS");
+  build.addTransition("root-cause", "redesign", "REDESIGN", limit(1));
+  build.addTransition("root-cause", "stuck", "REDESIGN");
+  build.addTransition("root-cause", "stuck", "NEEDS_DECISION");
 
   const release = new Workflow("release");
   release.addStep(
     "ci",
     new Step(
       ci
-        .slot((b) => b.addInstruction(file("minor-fix.md")))
-        .addOutcome("PASS", "CI checks passed and branch is ready for landing")
-        .addOutcome("FAIL", "CI failed and requires full build cycle")
+        .slot((b, task) => {
+          b.addInstruction(file("minor-fix.md"));
+          b.addInstruction("The pull request goes into the target branch, `Base:` in the attached answer of `prepare`.");
+          b.addAttachment(task.lastAnswer("prepare"));
+        })
+        .addOutcome("PASS", "CI checks passed and the branch merges cleanly")
         .addOutcome("MINOR_FIX", "CI failed with a minor fix that leaves tests and contract unchanged")
-        .addOutcome("CONFLICT", "branch conflicts with target branch")
+        .addOutcome("FAIL", "CI failed and the code needs a fix")
+        .addOutcome("CONFLICT", "the branch conflicts with the target branch")
     )
-  );
-  release.addStep(
-    "landing",
-    new Gate((b) => {
-      b.addInstruction(file("minor-fix.md"));
-      b.addInstruction("Review the pull request and decide whether to land or request changes.");
-    })
-      .addOutcome("LANDED", "pull request merged")
-      .addOutcome("MINOR_FIX", "apply minor fix and re-run CI")
-      .addOutcome("CONFLICT", "resolve conflicts with target branch")
-      .addOutcome("NEEDS_FIX", "send back through full build cycle")
-      .addOutcome("REDESIGN", "return to architect for redesign")
-      .addOutcome("ABANDONED", "abandon task and clean up")
   );
   release.addStep(
     "minor-fix",
@@ -273,102 +130,162 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("ci"));
         })
         .addOutcome("DONE", "minor fix applied and committed locally")
-        .addOutcome("NEEDS_FIX", "fix exceeds minor scope and needs full build cycle")
+        .addOutcome("NEEDS_FIX", "the fix exceeds minor scope")
     )
   );
   release.addStep(
-    "resolve-conflicts",
+    "merge",
     new Step(
-      developer
-        .slot((b) => {
-          b.clearHelpers();
-          b.addInstruction("Resolve merge conflicts with the target branch.");
+      gitOps
+        .slot((b, task) => {
+          b.addInstruction(
+            "Merge the task's pull request into the target branch, `Base:` in the attached answer of `prepare`, by the repository's convention, then wait for the CI of the target branch. When it fails because of this merge, revert the merge there, so that the branch works again, and bring the target branch into the task branch so that the difference between them is the whole change of the task again: after a merge commit, that takes reverting the revert on the task branch. When the protection of the target branch asks for a person, merge nothing."
+          );
+          b.addAttachment(task.lastAnswer("prepare"));
+          b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "conflicts resolved and committed, or target already merges cleanly")
+        .addOutcome("MERGED", "the pull request is merged and the target branch passes its checks")
+        .addOutcome("REVERTED", "the target branch failed after the merge, and the merge is reverted")
+        .addOutcome("OWNER_MERGES", "the target branch takes merges from the owner only")
+        .addOutcome("CONFLICT", "the target branch moved and the branch conflicts with it")
     )
   );
+  release.addStep(
+    "landing",
+    new Gate((b, task) => {
+      b.addInstruction(file("minor-fix.md"));
+      b.addInstruction("The target branch takes merges from the owner only. Bring the pull request and what the checks left unfixed.");
+      b.addAttachment(task.lastAnswer("ci"));
+      b.addAttachment(task.answers("review"));
+      b.addAttachment(task.lastAnswer("qa"));
+      b.addAttachment(task.answers("root-cause"));
+    })
+      .addOutcome("LANDED", "pull request merged")
+      .addOutcome("MINOR_FIX", "apply a minor fix and re-run CI")
+      .addOutcome("NEEDS_FIX", "send the named remarks to development")
+      .addOutcome("ABANDONED", "drop the task")
+  );
   release.addExit("landed");
-  release.addExit("resolved");
-  release.addExit("failed");
-  release.addExit("redesign");
+  release.addExit("rework");
+  release.addExit("stuck");
   release.addExit("abandoned");
   release.setStartStep("ci");
-  release.addTransition("ci", "landing", "PASS");
-  release.addTransition("ci", "failed", "FAIL", limit(3));
-  release.addTransition("ci", "landing", "FAIL");
+  release.addTransition("ci", "merge", "PASS");
   release.addTransition("ci", "minor-fix", "MINOR_FIX", limit(2));
-  release.addTransition("ci", "landing", "MINOR_FIX");
-  release.addTransition("ci", "resolve-conflicts", "CONFLICT", limit(3));
-  release.addTransition("ci", "landing", "CONFLICT");
+  release.addTransition("ci", "stuck", "MINOR_FIX");
+  release.addTransition("ci", "rework", "FAIL", limit(1));
+  release.addTransition("ci", "stuck", "FAIL");
+  release.addTransition("ci", "rework", "CONFLICT", limit(2));
+  release.addTransition("ci", "stuck", "CONFLICT");
+  release.addTransition("minor-fix", "ci", "DONE");
+  release.addTransition("minor-fix", "rework", "NEEDS_FIX");
+  release.addTransition("merge", "landed", "MERGED");
+  release.addTransition("merge", "stuck", "REVERTED");
+  release.addTransition("merge", "landing", "OWNER_MERGES");
+  release.addTransition("merge", "ci", "CONFLICT", limit(2));
+  release.addTransition("merge", "stuck", "CONFLICT");
   release.addTransition("landing", "landed", "LANDED");
   release.addTransition("landing", "minor-fix", "MINOR_FIX");
-  release.addTransition("landing", "resolve-conflicts", "CONFLICT");
-  release.addTransition("landing", "failed", "NEEDS_FIX");
-  release.addTransition("landing", "redesign", "REDESIGN");
+  release.addTransition("landing", "rework", "NEEDS_FIX");
   release.addTransition("landing", "abandoned", "ABANDONED");
-  release.addTransition("minor-fix", "ci", "DONE");
-  release.addTransition("minor-fix", "failed", "NEEDS_FIX");
-  release.addTransition("resolve-conflicts", "resolved", "DONE");
 
   const wf = new Workflow("task");
   wf.setWorktree(".lgtm/worktrees/{id}");
-  wf.addStep("plan", plan);
+  wf.addStep(
+    "prepare",
+    new Step(
+      gitOps
+        .slot((b) => {
+          b.addInstruction(file("prepare.md"));
+          b.addInstruction(
+            "The target branch is the remote's default branch, unless the task's text names another or its parent item says that its tickets share a branch of their own. Create a missing parent branch from the remote's default branch, named by the repository's conventions, and push it; when a neighbouring task pushed it first, take theirs. Create the task branch from the target branch on the remote."
+          );
+        })
+        .addOutcome("DONE", "task branch and worktree are ready")
+    )
+  );
+  wf.addStep(
+    "design",
+    new Step(
+      architect
+        .slot((b, task) => {
+          b.resume(architect);
+          b.addInstruction(
+            "The decisions of the parent item and of the owner are the architecture this task fits into. Read them first and design within them. Work that belongs to a neighbouring ticket stays there. The target branch works after this ticket alone: a behaviour that is not complete stays out of the users' reach, and a change that breaks callers puts the new form beside the old one until a later ticket removes it."
+          );
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("tests"));
+          b.addAttachment(task.lastAnswer("development"));
+          b.addAttachment(task.answers("root-cause"));
+        })
+        .addOutcome("TESTS", "the design is ready and names behaviour that needs new or changed tests")
+        .addOutcome("NO_TESTS", "the design is ready and changes no behaviour that existing tests leave uncovered")
+        .addOutcome("NEEDS_DECISION", "the task does not fit the given architecture, contradicts the code or is several tasks; the owner decides")
+    )
+  );
+  wf.addStep(
+    "tests",
+    new Step(
+      testWriter
+        .slot((b, task) => {
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("development"));
+          b.addAttachment(task.lastAnswer("root-cause"));
+        })
+        .addOutcome("DONE", "tests written and committed, or existing coverage confirmed")
+        .addOutcome("DESIGN_DOES_NOT_FIT", "the design contradicts the codebase or cannot be tested as written")
+    )
+  );
   wf.addStep("build", build);
-  wf.addStep("verify", verify);
   wf.addStep("release", release);
   wf.addStep(
-    "cleanup",
-    new Step(
-      gitOps
-        .slot((b) => b.addInstruction(file("cleanup.md")))
-        .addOutcome("DONE", "worktree and landed branch cleaned up")
-    )
+    "stuck",
+    new Gate((b, task) => {
+      b.addInstruction(
+        "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the design asked, no design is in force yet, and the way on is REDESIGN."
+      );
+      b.addAttachment(task.lastAnswer("design"));
+      b.addAttachment(task.answers("development"));
+      b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("ci"));
+      b.addAttachment(task.lastAnswer("merge"));
+    })
+      .addOutcome("RETRY", "back to development with the owner's decision")
+      .addOutcome("RETEST", "back to the test writer with the owner's decision")
+      .addOutcome("REDESIGN", "back to the architect with the owner's decision")
+      .addOutcome("ACCEPT", "the code is accepted as it is; go on to CI")
+      .addOutcome("ABANDONED", "drop the task")
   );
-  wf.addStep(
-    "cleanup-rejected",
-    new Step(
-      gitOps
-        .slot((b) => b.addInstruction(file("cleanup.md")))
-        .addOutcome("DONE", "worktree cleaned up for rejected task")
-    )
-  );
-  wf.addStep(
-    "cleanup-abandoned",
-    new Step(
-      gitOps
-        .slot((b) => b.addInstruction(file("cleanup.md")))
-        .addOutcome("DONE", "worktree cleaned up for abandoned task")
-    )
-  );
+  const cleanup = (meaning) =>
+    new Step(gitOps.slot((b) => b.addInstruction(file("cleanup.md"))).addOutcome("DONE", meaning));
+  wf.addStep("cleanup", cleanup("worktree and landed branch cleaned up"));
+  wf.addStep("cleanup-abandoned", cleanup("worktree cleaned up for the abandoned task"));
+
   wf.addExit("done");
-  wf.addExit("rejected");
   wf.addExit("abandoned");
-  wf.addExit(REROUTED);
-  wf.setStartStep("plan");
+  wf.setStartStep("prepare");
 
-  wf.addTransition("plan", "build", "approved");
-  wf.addTransition("plan", "cleanup-rejected", "rejected");
-  wf.addTransition("plan", REROUTED, REROUTED);
-
-  wf.addTransition("build", "verify", "reviewed");
-  wf.addTransition("build", "plan", "redesign");
-  wf.addTransition("build", "cleanup-rejected", "rejected");
-  wf.addTransition("build", "cleanup-abandoned", "abandoned");
-  wf.addTransition("build", REROUTED, REROUTED);
-
-  wf.addTransition("verify", "release", "verified");
-  wf.addTransition("verify", "build", "failed");
-  wf.addTransition("verify", "plan", "redesign");
-  wf.addTransition("verify", "cleanup-abandoned", "abandoned");
-
+  wf.addTransition("prepare", "design", "DONE");
+  wf.addTransition("design", "tests", "TESTS");
+  wf.addTransition("design", "build", "NO_TESTS");
+  wf.addTransition("design", "stuck", "NEEDS_DECISION");
+  wf.addTransition("tests", "build", "DONE");
+  wf.addTransition("tests", "design", "DESIGN_DOES_NOT_FIT", limit(1));
+  wf.addTransition("tests", "stuck", "DESIGN_DOES_NOT_FIT");
+  wf.addTransition("build", "release", "verified");
+  wf.addTransition("build", "tests", "retest");
+  wf.addTransition("build", "design", "redesign");
+  wf.addTransition("build", "stuck", "stuck");
   wf.addTransition("release", "cleanup", "landed");
-  wf.addTransition("release", "build", "resolved");
-  wf.addTransition("release", "build", "failed");
-  wf.addTransition("release", "plan", "redesign");
+  wf.addTransition("release", "build", "rework");
+  wf.addTransition("release", "stuck", "stuck");
   wf.addTransition("release", "cleanup-abandoned", "abandoned");
-
+  wf.addTransition("stuck", "build", "RETRY");
+  wf.addTransition("stuck", "tests", "RETEST");
+  wf.addTransition("stuck", "design", "REDESIGN");
+  wf.addTransition("stuck", "release", "ACCEPT");
+  wf.addTransition("stuck", "cleanup-abandoned", "ABANDONED");
   wf.addTransition("cleanup", "done", "DONE");
-  wf.addTransition("cleanup-rejected", "rejected", "DONE");
   wf.addTransition("cleanup-abandoned", "abandoned", "DONE");
 
   return wf;

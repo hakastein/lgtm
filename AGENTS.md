@@ -1,18 +1,20 @@
 # LGTM
 
-LGTM is the configuration and visualisation of the software development life cycle. Every stage is a step of a JavaScript workflow built on the LGTM SDK that the engine loads, checks, runs, and draws.
+LGTM describes and runs a process. A workflow is that process: roles, steps, outcomes, transitions and the owner's decisions, written as a finite state machine in JavaScript on the LGTM SDK, which the engine loads, checks, runs, and draws. The process this repository describes in its reference workflows is the software development life cycle; the engine, the SDK and `skills/lgtm/SKILL.md` serve any process, such as writing a book.
+
+Judge a change of a workflow as a change of the process: what the people and agents in it do differently, and why that is better. The graph follows from the answer.
 
 ## Where a change goes
 
 - What must hold on every run — graph validation, transition order, loop limits, code-step execution, settings checks — is code in `lgtm`. What takes judgment is a skill.
-- The binary embeds the LGTM SDK (`internal/workflow/sdk/`) and holds no workflow or settings defaults: the reference workflows live in `skills/setup-lgtm/workflows/` (`lgtm.d.ts`, `roles.js`, `task.js`), and portable repository settings live in `lgtm.yaml`.
+- The binary embeds the LGTM SDK (`internal/workflow/sdk/`) and holds no workflow or settings defaults: the reference workflows live in `skills/setup-lgtm/workflows/` (`lgtm.d.ts`, `roles.js`, `task.js`, `supervised-task.js`, `acceptance.js`), and portable repository settings live in `lgtm.yaml`.
 - Skills hold nothing of one owner: models, harnesses, trackers, tools and languages of an owner appear only in the example blocks of `README.md`. An owner's choice is a YAML settings key, a workflow module, or the owner's own skill.
 
 ## Changing things together
 
 | Change | Also update |
 |---|---|
-| a role or workflow of the reference | `skills/setup-lgtm/workflows/roles.js`, `skills/setup-lgtm/workflows/task.js`, `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
+| a role or workflow of the reference | `skills/setup-lgtm/workflows/` (`roles.js`, `task.js`, `supervised-task.js`, `acceptance.js`), `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
 | the workflow SDK or its API | `internal/workflow/` (including `internal/workflow/sdk/lgtm.d.ts`) and `skills/setup-lgtm/workflows/lgtm.d.ts` (keep both copies identical) |
 | task state, visits, launch reports, or edge-counted limits | `internal/pipeline/` |
 | a settings key | `internal/settings/`, `skills/setup-lgtm/SETTINGS.md` |
@@ -25,7 +27,7 @@ LGTM is the configuration and visualisation of the software development life cyc
 ## Skill text
 
 - English, short, one meaning in one place.
-- `skills/lgtm/SKILL.md` holds universal orchestrator principles for any configured SDLC workflow and points the orchestrator to `lgtm --help`; the active workflow's steps, roles and outcomes come from `lgtm` itself.
+- `skills/lgtm/SKILL.md` holds universal orchestrator principles for any configured workflow and points the orchestrator to `lgtm --help`; the active workflow's steps, roles and outcomes come from `lgtm` itself.
 - Say how work is organised in LGTM; leave git and other tools an agent knows to the agent.
 - A file an agent writes has its template as a file next to the skill.
 - A role file tells one agent its one job: what to read, what to produce, the shape of the answer; outcomes and their meanings come from the workflow via the brief.

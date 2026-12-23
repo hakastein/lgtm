@@ -2,13 +2,8 @@
 
 const { Role, file } = require("lgtm");
 
-const epicBranchRule =
-  "The branch of an epic is the one on the remote named `epic-<number of the epic>-<short name>`; every task of the epic shares it. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
-
-const addTargetBranch = (b, task) => {
-  b.addAttachment(task.lastAnswer("prepare"));
-  b.addInstruction("The target branch is the one `Base:` names in the attached answer of `prepare`.");
-};
+const parentBranchRule =
+  "The parent item of a ticket is its epic. An epic has a branch of its own only when its text says so; that branch is named `epic-<number of the epic>-<short name>`. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
 
 const writer = new Role("writer", (b) => {
   b.addInstruction(file("writer.md"));
@@ -20,6 +15,12 @@ const writer = new Role("writer", (b) => {
 const architect = new Role("architect", (b) => {
   b.addInstruction(file("architect.md"));
   b.addSkill("domain-naming");
+  b.addSkill("codebase-design");
+  b.addSkill("owner-engineering-defaults");
+});
+
+const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
+  b.addInstruction(file("root-cause.md"));
   b.addSkill("codebase-design");
   b.addSkill("owner-engineering-defaults");
 });
@@ -37,18 +38,25 @@ const developer = new Role("developer", (b) => {
   b.addSkill("owner-engineering-defaults");
   b.addSkill("useful-tests");
   b.addSkill("writing-go-tests");
+  b.addSkill("writing-code-comments");
   b.addHelper(writer);
 });
 
 const llamer = new Role("llamer", (b, task) => {
   b.addInstruction(
-    `Run LLaMer once, in Worktree, and report its result; judging and fixing the findings is the work of other steps. Command: llamer --config "${task.repo}/.llamer.json" --head HEAD --exclude "origin/<target branch>" --task "${task.taskFile}"`
+    `Run LLaMer once, in Worktree, and report its result; judging and fixing the findings is the work of other steps. Fetch the remote first. Command: llamer --config "${task.repo}/.llamer.json" --head HEAD <range> --task "${task.taskFile}"`
+  );
+  b.addInstruction(
+    "The range is what no round has read yet. With no earlier review answer in Attachments it is `--exclude \"origin/<target branch>\"`, the target branch being `Base:` in the answer of `prepare`. With one it is `--base <head of the latest review answer>`, or the first form when the target branch was merged into the task branch after that head."
+  );
+  b.addInstruction(
+    "LLaMer sees only the range. With an earlier `root-cause` answer in Attachments, read the code at HEAD yourself at the place of each finding that answer sent to a fix. Append one that is still there to your answer after the output, as a YAML comment line `# still open: <finding>`."
   );
   b.addInstruction(
     "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file."
   );
   b.addInstruction(
-    "Your answer is the stdout file, unedited: pass it to the report as --file and the stderr file as --attach. Pick the outcome by the result's `findings`: any finding is NEEDS_FIX, an empty list is PASS. When `ok` is false, or `gaps` is not empty and there are no findings, report CANNOT with the failure or the gaps as the reason."
+    "Your answer is the stdout file, otherwise unedited: pass it to the report as --file and the stderr file as --attach. The outcome is NEEDS_FIX when `findings` holds one of severity `major` or `critical`, or a finding is still open. Otherwise, when `ok` is false or `gaps` is not empty, report CANNOT with the failure or the gaps as the reason. Otherwise it is PASS."
   );
   b.addLaunchInstruction(
     "Start this agent outside a sandbox (full access, network): llamer starts codex processes with a sandbox of their own, writes .llamer/ in the worktree, and `lgtm task report` writes the LGTM database."
@@ -67,4 +75,4 @@ const ci = new Role("ci", (b) => {
   b.addSkill("writing-mr-descriptions");
 });
 
-module.exports = { epicBranchRule, addTargetBranch, writer, architect, testWriter, developer, llamer, qa, gitOps, ci };
+module.exports = { parentBranchRule, writer, architect, rootCauseAnalyst, testWriter, developer, llamer, qa, gitOps, ci };

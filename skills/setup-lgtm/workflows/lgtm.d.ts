@@ -46,6 +46,7 @@ declare module "lgtm" {
     readonly slot: string;
     readonly attempt: number;
     readonly role: string;
+    /** The launch's model, followed by its effort when `models` sets one: `opus high`. */
     readonly model?: string;
     readonly brief?: string;
     readonly answer?: string;
@@ -88,6 +89,7 @@ declare module "lgtm" {
   export interface LaunchOutcome {
     readonly slot: string;
     readonly role: string;
+    /** The launch's model, followed by its effort when `models` sets one: `opus high`. */
     readonly model: string;
     readonly outcome: string;
     readonly answer: string;

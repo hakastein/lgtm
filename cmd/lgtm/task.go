@@ -56,6 +56,7 @@ type taskHelperView struct {
 	Slot               string            `yaml:"slot"`
 	Role               string            `yaml:"role"`
 	Model              string            `yaml:"model,omitempty"`
+	Effort             string            `yaml:"effort,omitempty"`
 	Harness            string            `yaml:"harness,omitempty"`
 	Soul               string            `yaml:"soul,omitempty"`
 	Instructions       []instructionView `yaml:"instructions,omitempty"`
@@ -71,6 +72,7 @@ type taskLaunchView struct {
 	Slot               string            `yaml:"slot"`
 	Role               string            `yaml:"role"`
 	Model              string            `yaml:"model,omitempty"`
+	Effort             string            `yaml:"effort,omitempty"`
 	Harness            string            `yaml:"harness,omitempty"`
 	Soul               string            `yaml:"soul,omitempty"`
 	Instructions       []instructionView `yaml:"instructions,omitempty"`
@@ -417,7 +419,7 @@ func taskReportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			effectiveModel, _, err := validateModelArg(liveModels, model)
+			effectiveModel, err := validateModelArg(liveModels, model)
 			if err != nil {
 				return fmt.Errorf("slot %s: %w", slot, err)
 			}
@@ -523,7 +525,7 @@ func taskReportCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&filePath, "file", "", "path to the markdown answer file")
-	c.Flags().StringVar(&model, "model", "", "the launch's model (required when the slot runs two or more live models)")
+	c.Flags().StringVar(&model, "model", "", "the launch's model, followed by its effort when the slot runs the model at several ('opus high'); required when the slot runs two or more live models")
 	c.Flags().StringArrayVar(&attach, "attach", nil, "attachment file to copy beside the answer; repeat for more")
 	c.Flags().StringVar(&reason, "reason", "", "reason for CANNOT outcome")
 	c.Flags().StringVar(&wfName, "workflow", "", "target workflow name when outcome is rerouted")
@@ -584,7 +586,7 @@ func taskRelaunchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			effectiveModel, _, err := validateModelArg(liveModels, model)
+			effectiveModel, err := validateModelArg(liveModels, model)
 			if err != nil {
 				return fmt.Errorf("slot %s: %w", slot, err)
 			}
@@ -666,14 +668,14 @@ func taskRelaunchCmd() *cobra.Command {
 				return err
 			}
 			for _, l := range launches {
-				if l.Slot == slot && l.Model == effectiveModel {
+				if l.Slot == slot && (settings.Model{Name: l.Model, Effort: l.Effort}).String() == effectiveModel {
 					return encodeYAML(cmd.OutOrStdout(), l)
 				}
 			}
 			return nil
 		},
 	}
-	c.Flags().StringVar(&model, "model", "", "the launch's model (required when the slot runs two or more live models)")
+	c.Flags().StringVar(&model, "model", "", "the launch's model, followed by its effort when the slot runs the model at several ('opus high'); required when the slot runs two or more live models")
 	return c
 }
 
@@ -743,11 +745,7 @@ func taskAdvanceCmd() *cobra.Command {
 					matchedSeqs[a.Slot] = map[int]bool{}
 					for _, lane := range lanes {
 						if lane.Report == nil || lane.Report.Outcome == "" {
-							label := a.Slot
-							if lane.Model != "" {
-								label += " (" + lane.Model + ")"
-							}
-							return fmt.Errorf("cannot advance task %s: %s at step %q has not reported yet", id, label, v.Step)
+							return fmt.Errorf("cannot advance task %s: %s (%s) at step %q has not reported yet", id, a.Slot, lane.Model, v.Step)
 						}
 						if lane.Report.Outcome == "CANNOT" {
 							return fmt.Errorf("cannot advance task %s: %s reported CANNOT: %s", id, a.Slot, lane.Report.Reason)
@@ -1243,7 +1241,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 			}
 			if len(hModels) >= 2 {
 				for _, hm := range hModels {
-					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hm})
+					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hm.String()})
 				}
 			} else {
 				keys = append(keys, rundir.LaunchKey{Slot: hb.Slot})
@@ -1274,15 +1272,11 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 				if hb.Soul != "" {
 					hSoul, _ = s.File(main, hb.Soul)
 				}
-				hLoop := hModels
-				if len(hLoop) == 0 {
-					hLoop = []string{""}
-				}
 				parentModel := briefParentModel(lane.BriefPath, b.Slot, lane.NameModel)
-				for _, hm := range hLoop {
+				for _, hm := range hModels {
 					hNameModel := ""
 					if len(hModels) >= 2 {
-						hNameModel = hm
+						hNameModel = hm.String()
 					}
 					hBrief, err := rundir.HelperBrief(root, id, v.Step, b.Slot, parentModel, v.Round, lane.Attempt, hb.Slot, hNameModel)
 					if err != nil {
@@ -1291,7 +1285,8 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 					helperViews = append(helperViews, taskHelperView{
 						Slot:               hb.Slot,
 						Role:               hb.Role,
-						Model:              hm,
+						Model:              hm.Name,
+						Effort:             hm.Effort,
 						Harness:            hHarness,
 						Soul:               hSoul,
 						Instructions:       hItems.instructions,
@@ -1311,7 +1306,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 			}
 			resume := ""
 			if b.ResumeRole != "" {
-				resume = task.Resume(b.ResumeRole, lane.Model, b.ResumeInWorkflow, &snap.Graph)
+				resume = task.Resume(b.ResumeRole, lane.Model.String(), b.ResumeInWorkflow, &snap.Graph)
 				if resume == "" {
 					resume = "new"
 				}
@@ -1320,7 +1315,8 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 			launches = append(launches, taskLaunchView{
 				Slot:               b.Slot,
 				Role:               b.Role,
-				Model:              lane.Model,
+				Model:              lane.Model.Name,
+				Effort:             lane.Model.Effort,
 				Harness:            harness,
 				Soul:               soulPath,
 				Instructions:       items.instructions,
@@ -1353,7 +1349,7 @@ func resolveStepLaunches(id, main string, task *pipeline.Task, snap *workflow.Sn
 type resolvedLane struct {
 	Slot       string
 	Role       string
-	Model      string
+	Model      settings.Model
 	NameModel  string
 	Attempt    int
 	BriefPath  string
@@ -1361,15 +1357,15 @@ type resolvedLane struct {
 	Report     *pipeline.LaunchReport
 }
 
-func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, assign workflow.SlotSpec, s *settings.Settings) ([]resolvedLane, []string, error) {
+func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, assign workflow.SlotSpec, s *settings.Settings) ([]resolvedLane, []settings.Model, error) {
 	liveModels, err := liveModelsForSlot(task.Workflow, v.Step, assign.Slot, assign.Role, s)
 	if err != nil {
 		return nil, nil, err
 	}
-	matched := pipeline.MatchLaunchReports(v.Reports, assign.Slot, liveModels)
+	matched := pipeline.MatchLaunchReports(v.Reports, assign.Slot, launchModels(liveModels))
 	root := rundir.Root(main)
 	out := make([]resolvedLane, 0, len(matched))
-	for _, m := range matched {
+	for i, m := range matched {
 		nameModel := ""
 		if len(liveModels) >= 2 {
 			nameModel = m.Model
@@ -1398,7 +1394,7 @@ func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, a
 		out = append(out, resolvedLane{
 			Slot:       assign.Slot,
 			Role:       assign.Role,
-			Model:      m.Model,
+			Model:      liveModels[i],
 			NameModel:  nameModel,
 			Attempt:    attempt,
 			BriefPath:  briefPath,
@@ -1411,7 +1407,7 @@ func resolveSlotLanes(id, main string, task *pipeline.Task, v *pipeline.Visit, a
 
 func selectSlotLane(lanes []resolvedLane, effectiveModel string) (resolvedLane, error) {
 	for _, l := range lanes {
-		if l.Model == effectiveModel {
+		if l.Model.String() == effectiveModel {
 			return l, nil
 		}
 	}
@@ -1455,7 +1451,7 @@ func checkStepLaunchCollisions(id, main string, task *pipeline.Task, v *pipeline
 			}
 			if len(hModels) >= 2 {
 				for _, hm := range hModels {
-					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hm})
+					keys = append(keys, rundir.LaunchKey{Slot: hb.Slot, Model: hm.String()})
 				}
 			} else {
 				keys = append(keys, rundir.LaunchKey{Slot: hb.Slot})
@@ -1602,7 +1598,7 @@ func performerHarness(s *settings.Settings, orchestrator, wf, step, slot, role s
 	return orchestrator
 }
 
-func liveModelsForSlot(wf, step, slot, role string, s *settings.Settings) ([]string, error) {
+func liveModelsForSlot(wf, step, slot, role string, s *settings.Settings) ([]settings.Model, error) {
 	models := s.ResolveModels(wf, step, slot, role)
 	if len(models) == 0 {
 		return nil, fmt.Errorf("no models configured for role %q (slot %q) at step %q; set models.%s or models.default", role, slot, step, role)
@@ -1610,20 +1606,38 @@ func liveModelsForSlot(wf, step, slot, role string, s *settings.Settings) ([]str
 	return models, nil
 }
 
-func validateModelArg(liveModels []string, model string) (effectiveModel, nameModel string, err error) {
-	if len(liveModels) == 1 {
-		if model != "" && model != liveModels[0] {
-			return "", "", fmt.Errorf("model %q is not %q", model, liveModels[0])
-		}
-		return liveModels[0], "", nil
+// launchModels are the names the launches of models have in file names, stored reports and --model.
+func launchModels(models []settings.Model) []string {
+	out := make([]string, len(models))
+	for i, m := range models {
+		out[i] = m.String()
 	}
+	return out
+}
+
+// validateModelArg returns the launch of liveModels that --model names: by the model with its effort, or by the model
+// alone when only one launch runs it.
+func validateModelArg(liveModels []settings.Model, model string) (string, error) {
+	launches := launchModels(liveModels)
 	if model == "" {
-		return "", "", fmt.Errorf("--model is required: choose one of %s", strings.Join(liveModels, ", "))
+		if len(launches) == 1 {
+			return launches[0], nil
+		}
+		return "", fmt.Errorf("--model is required: choose one of %s", strings.Join(launches, ", "))
 	}
-	if !slices.Contains(liveModels, model) {
-		return "", "", fmt.Errorf("model %q is not one of %s", model, strings.Join(liveModels, ", "))
+	if slices.Contains(launches, model) {
+		return model, nil
 	}
-	return model, model, nil
+	var named []string
+	for i, m := range liveModels {
+		if m.Name == model {
+			named = append(named, launches[i])
+		}
+	}
+	if len(named) == 1 {
+		return named[0], nil
+	}
+	return "", fmt.Errorf("model %q is not one of %s", model, strings.Join(launches, ", "))
 }
 
 func maxAttemptForStem(reports []pipeline.LaunchReport, slot, nameModel string) int {

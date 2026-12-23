@@ -250,6 +250,7 @@ type parsedHelper struct {
 	Slot               string              `yaml:"slot"`
 	Role               string              `yaml:"role"`
 	Model              string              `yaml:"model"`
+	Effort             string              `yaml:"effort"`
 	Harness            string              `yaml:"harness"`
 	Soul               string              `yaml:"soul"`
 	Instructions       []parsedInstruction `yaml:"instructions"`
@@ -265,6 +266,7 @@ type parsedLaunch struct {
 	Slot               string              `yaml:"slot"`
 	Role               string              `yaml:"role"`
 	Model              string              `yaml:"model"`
+	Effort             string              `yaml:"effort"`
 	Harness            string              `yaml:"harness"`
 	Soul               string              `yaml:"soul"`
 	Instructions       []parsedInstruction `yaml:"instructions"`

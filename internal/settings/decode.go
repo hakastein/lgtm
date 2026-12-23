@@ -39,6 +39,15 @@ func problemBlock(source string, lines ...string) error {
 // mapstructure truncates fractions, wraps numbers that do not fit and decodes a timestamp into an empty map or struct;
 // validator counts [] as set, so an empty list decodes as absent.
 func strict(_, to reflect.Type, value any) (any, error) {
+	if to == reflect.TypeFor[Model]() {
+		switch v := value.(type) {
+		case string:
+			return Model{Name: v}, nil
+		case map[string]any:
+		default:
+			return nil, fmt.Errorf("want a model name or {model, effort}, got %v", v)
+		}
+	}
 	switch v := value.(type) {
 	case int:
 		if isInteger(to.Kind()) && !fitsInteger(big.NewInt(int64(v)), to) {

@@ -33,7 +33,7 @@ type Settings struct {
 	// SkillDirs are the directories the harness reads skills from.
 	SkillDirs []string `json:"skill-dirs,omitempty" yaml:"skill-dirs,omitempty"`
 	// Models maps a selector (default, <role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to models.
-	Models map[string][]string `json:"models,omitempty" yaml:"models,omitempty"`
+	Models map[string][]Model `json:"models,omitempty" yaml:"models,omitempty"`
 	// Harnesses maps a selector (default, <role>, <step>/<role-or-slot>, <workflow>/<step>/<role-or-slot>) to the
 	// harness driver a role runs in; a launch no selector matches runs in the orchestrator's harness.
 	Harnesses map[string]string `json:"harnesses,omitempty" yaml:"harnesses,omitempty"`
@@ -50,6 +50,29 @@ type Settings struct {
 	// Sources maps each setting, by its dotted path, to the layer that set it last: a settings file, "run" or
 	// "task <ID>". Load derives it; no layer sets it.
 	Sources map[string]string `json:"-" yaml:"sources,omitempty"`
+}
+
+// Model is an entry of a models list. A settings file writes one without an effort as the bare name.
+type Model struct {
+	Name string `json:"model" yaml:"model"`
+	// Effort is the reasoning effort the model works at, by the harness's own name of it; empty means the harness's default.
+	Effort string `json:"effort,omitempty" yaml:"effort,omitempty"`
+}
+
+// String is the name of the model's launch in file names, stored reports and --model: the model, then its effort.
+func (m Model) String() string {
+	if m.Effort == "" {
+		return m.Name
+	}
+	return m.Name + " " + m.Effort
+}
+
+func (m Model) MarshalYAML() (any, error) {
+	if m.Effort == "" {
+		return m.Name, nil
+	}
+	type entry Model
+	return entry(m), nil
 }
 
 // Layer is a document of settings given outside the settings files: the values of a run or of a task.
@@ -349,7 +372,7 @@ func parseValues(base []byte) (*koanf.Koanf, error) {
 
 // ResolveModels returns the live model list for (workflow, step, slot, role) by specificity:
 // <workflow>/<step>/<slot>, <workflow>/<step>/<role>, <step>/<slot>, <step>/<role>, <role>, default.
-func (s *Settings) ResolveModels(workflow, step, slot, role string) []string {
+func (s *Settings) ResolveModels(workflow, step, slot, role string) []Model {
 	for _, key := range selectorCandidates(workflow, step, slot, role, true) {
 		if list, ok := s.Models[key]; ok {
 			return slices.Clone(list)
@@ -406,19 +429,24 @@ func (s *Settings) validate() error {
 		}
 		seen := map[string]int{}
 		for _, m := range list {
-			if strings.TrimSpace(m) == "" {
+			if strings.TrimSpace(m.Name) == "" {
 				add("models.%s: model name must not be empty", sel)
 				continue
 			}
-			seen[m]++
-			if seen[m] == 2 {
-				add("models.%s: %s is listed twice", sel, m)
+			if m.Effort != "" && strings.TrimSpace(m.Effort) == "" {
+				add("models.%s: effort of %s must not be blank", sel, m.Name)
+				continue
+			}
+			launch := m.String()
+			seen[launch]++
+			if seen[launch] == 2 {
+				add("models.%s: %s is listed twice", sel, launch)
 			}
 			if len(list) >= 2 {
-				if err := rundir.Segment(m); err != nil {
+				if err := rundir.Segment(launch); err != nil {
 					add("models.%s: %v", sel, err)
-				} else if strings.HasSuffix(m, ".md") {
-					add("models.%s: %q must not end in .md", sel, m)
+				} else if strings.HasSuffix(launch, ".md") {
+					add("models.%s: %q must not end in .md", sel, launch)
 				}
 			}
 		}

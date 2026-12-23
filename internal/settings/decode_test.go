@@ -50,6 +50,14 @@ func TestLoadRefusesStrictDecodingViolationsNamingLayerAndPath(t *testing.T) {
 			doc:      "models:\n  default: [a, null]\n",
 			contains: []string{"\n  models.default: ", "null"},
 		},
+		"unknown key of a model": {
+			doc:   "models:\n  default: [{model: a, efort: high}]\n",
+			exact: "models.default.0: has invalid keys: efort",
+		},
+		"number for a model": {
+			doc:   "models:\n  default: [5]\n",
+			exact: "models.default.0: want a model name or {model, effort}, got 5",
+		},
 		"hyphen key at top level": {
 			doc:   "\"-\": x\n",
 			exact: "has invalid keys: -",

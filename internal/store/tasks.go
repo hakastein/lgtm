@@ -11,8 +11,20 @@ import (
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
+type queryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
 func (r *Reader) State(run int64) (*pipeline.State, error) {
-	rows, err := r.db.Query(`SELECT id, step, round, workflow, workflow_file, workflow_digest, start_state, reason, sdk_version, reroute_workflow
+	return loadState(r.db, run)
+}
+
+func (tx *Tx) State() (*pipeline.State, error) {
+	return loadState(tx.tx, tx.run)
+}
+
+func loadState(q queryer, run int64) (*pipeline.State, error) {
+	rows, err := q.Query(`SELECT id, step, round, workflow, workflow_file, workflow_digest, start_state, reason, sdk_version, reroute_workflow
 		FROM tasks WHERE run = ?`, run)
 	if err != nil {
 		return nil, err
@@ -37,7 +49,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		seq  int
 	}
 	visitIndex := map[visitKey]int{}
-	rows, err = r.db.Query("SELECT task, seq, step, round, entered, left_at, outcome, commit_sha, worktree FROM visits WHERE run = ? ORDER BY task, seq", run)
+	rows, err = q.Query("SELECT task, seq, step, round, entered, left_at, outcome, commit_sha, worktree FROM visits WHERE run = ? ORDER BY task, seq", run)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +72,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		return nil, err
 	}
 
-	rows, err = r.db.Query("SELECT task, visit_seq, from_state, transition_idx, to_state FROM visit_edges WHERE run = ? ORDER BY task, visit_seq, edge_seq", run)
+	rows, err = q.Query("SELECT task, visit_seq, from_state, transition_idx, to_state FROM visit_edges WHERE run = ? ORDER BY task, visit_seq, edge_seq", run)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +101,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		briefSeq int
 	}
 	briefIndex := map[briefKey]int{}
-	rows, err = r.db.Query(`SELECT task, visit_seq, seq, kind, parent_seq, slot, role, soul, resume_role, resume_in_workflow, interactive
+	rows, err = q.Query(`SELECT task, visit_seq, seq, kind, parent_seq, slot, role, soul, resume_role, resume_in_workflow, interactive
 		FROM visit_briefs WHERE run = ? ORDER BY task, visit_seq, seq`, run)
 	if err != nil {
 		return nil, err
@@ -129,7 +141,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		return nil, err
 	}
 
-	rows, err = r.db.Query("SELECT task, visit_seq, brief_seq, kind, value FROM visit_brief_items WHERE run = ? ORDER BY task, visit_seq, brief_seq, seq", run)
+	rows, err = q.Query("SELECT task, visit_seq, brief_seq, kind, value FROM visit_brief_items WHERE run = ? ORDER BY task, visit_seq, brief_seq, seq", run)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +166,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 		return nil, err
 	}
 
-	rows, err = r.db.Query(`SELECT task, visit_seq, slot, seq, attempt, role, model, brief_path, answer_path, outcome, reason, reroute_workflow, superseded, reported_at
+	rows, err = q.Query(`SELECT task, visit_seq, slot, seq, attempt, role, model, brief_path, answer_path, outcome, reason, reroute_workflow, superseded, reported_at
 		FROM launch_reports WHERE run = ? ORDER BY task, visit_seq, seq, slot`, run)
 	if err != nil {
 		return nil, err
@@ -173,6 +185,25 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 			if vIdx, ok := visitIndex[visitKey{taskID, visitSeq}]; ok {
 				t.Visits[vIdx].Reports = append(t.Visits[vIdx].Reports, lr)
 			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = q.Query("SELECT task, blocker FROM task_blockers WHERE run = ? ORDER BY task, blocker", run)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var taskID, blocker string
+		if err := rows.Scan(&taskID, &blocker); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if t := tasks[taskID]; t != nil {
+			t.Blockers = append(t.Blockers, blocker)
 		}
 	}
 	rows.Close()
@@ -559,7 +590,18 @@ func (tx *Tx) RecordLaunchReport(id string, visitSeq int, lr pipeline.LaunchRepo
 	return lr.Seq, nil
 }
 
-// CreateTask stores a new task with its workflow snapshot, visits, and values; nil values store none.
+// AddBlockers records blocker dependencies for id, ignoring only duplicate keys so foreign-key and check constraints still fire.
+func (tx *Tx) AddBlockers(id string, blockers []string) error {
+	for _, b := range blockers {
+		if _, err := tx.tx.Exec(`INSERT INTO task_blockers (run, task, blocker) VALUES (?, ?, ?)
+			ON CONFLICT (run, task, blocker) DO NOTHING`, tx.run, id, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CreateTask stores a new task with its workflow snapshot, visits, blockers, and values; nil values store none.
 // An ID the run already has is refused.
 func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, values []byte) error {
 	var hasWorktree bool
@@ -586,6 +628,9 @@ func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, v
 		}
 	}
 	if err := tx.upsertVisits(id, t.Visits); err != nil {
+		return err
+	}
+	if err := tx.AddBlockers(id, t.Blockers); err != nil {
 		return err
 	}
 	if values == nil {

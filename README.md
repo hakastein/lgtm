@@ -184,13 +184,14 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | `lgtm config set [--task <id>] <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides lower layers |
 | `lgtm config unset [--task <id>] <key>… \| --all` | removes stored keys from run or task values so lower layers show again |
 | `lgtm limits [--task <id>]` | prints configured subscription windows against their limits (`ok`, `NEAR`, `STOP`) |
-| `lgtm task create <id> --workflow <name> --reason <text> [--set key=value]… [-f file]…` | snapshots `<name>`, enters its start step, and prints the initial step as YAML |
+| `lgtm task create <id> --workflow <name> --reason <text> [--blocked-by <id>]… [--set key=value]… [-f file]…` | snapshots `<name>`, enters its start step (or creates it unstarted when `--blocked-by` is given), and prints the task as YAML |
+| `lgtm task block <id> --blocked-by <id>…` | adds blockers to a task that has not started yet and prints it as YAML |
 | `lgtm task show <id>` | prints a task's current step, stored briefs, live models/limits, and launch statuses as YAML |
 | `lgtm task list` | prints every task of the run as YAML |
 | `lgtm task report <id> <slot> <outcome> --file <path> [--model <model>] [--attach <file>]… [--reason <text>] [--workflow <name>]` | validates and records a launch's outcome and answer file (plus optional attachments) |
 | `lgtm task relaunch <id> <slot> [--model <model>]` | supersedes a launch's report and opens the next attempt with new brief and answer paths |
-| `lgtm task advance <id> [event] [--workflow <name>]` | advances an agent step (no event) or a gate (the owner's decision as `<event>`), runs the commands of the entered step (a refused program leaves the task on its step), and prints the next step as YAML |
-| `lgtm task delete <id>` | deletes an untouched task (still at its start step), its task values, and `.lgtm/tasks/<id>/` |
+| `lgtm task advance <id> [event] [--workflow <name>]` | starts a blocked task once every blocker has reached an exit (no event), or advances an agent step (no event) or a gate (the owner's decision as `<event>`), runs the commands of the entered step (a refused program leaves the task unchanged), and prints the task as YAML |
+| `lgtm task delete <id>` | deletes an untouched task (unstarted, or still at its start step) that blocks no other task, its task values, and `.lgtm/tasks/<id>/` |
 | `lgtm hook <driver>` | records a harness hook event from stdin (`claude`, `codex`, `antigravity`); invoked by harnesses |
 | `lgtm report [--open]` | ingests session journals and serves the HTML report of time, tokens, cache, cost, and owner waiting |
 

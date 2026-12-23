@@ -42,15 +42,16 @@ Typical orchestrator flow:
   1. lgtm run start                                 start (or resume) the repository's run
   2. lgtm workflow list                             discover workflows and their descriptions
   3. lgtm check                                     verify workflows, skills, command programs, prices, hooks and limits
-  4. lgtm task create <id> --workflow <w> --reason <why>  enter a task at the workflow's start step
-  5. lgtm task advance <id> [event]                 advance a task once launches report or the owner decides at a gate
-  6. lgtm task show / task list                     inspect one task or all tasks at any time
+  4. lgtm task create <id> --workflow <w> --reason <why> [--blocked-by <id>]...  create a task (unstarted with --blocked-by)
+  5. lgtm task block <id> --blocked-by <id>...      add blockers to a task that has not started yet
+  6. lgtm task advance <id> [event]                 start a blocked task once its blockers end, or advance once launches report or the owner decides at a gate
+  7. lgtm task show / task list                     inspect one task or all tasks at any time
 
 Workflows are read from <repo>/.lgtm/workflows/*.js and ~/.lgtm/workflows/*.js; the repository one wins a name clash.
 Settings are read from ~/.lgtm/lgtm.yaml, <repo>/lgtm.yaml and <repo>/lgtm.local.yaml; a later file overrides an earlier one.
 
 Read commands (check, config, limits, report, workflow list/draw/show/walk, task list, task show) never change run state.
-State-changing commands (run start, task create/report/relaunch/advance/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
+State-changing commands (run start, task create/block/report/relaunch/advance/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
 Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,

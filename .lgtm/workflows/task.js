@@ -3,8 +3,10 @@
 const { Workflow, Step, Gate, limit, file } = require("lgtm");
 const { parentBranchRule, architect, rootCauseAnalyst, gitOps, testWriter, developer, llamer, qa, ci } = require("./roles");
 
+const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
+
 exports.description =
-  "One ticket on autopilot: design, tests, code, review, CI, merge into the branch of its parent item; the owner is asked only when it gets stuck, or when it goes into the default branch";
+  "One ticket on autopilot: design, tests, code, review, QA, CI and a merge into the default branch; the owner is asked only when it gets stuck";
 
 exports.workflow = () => {
   const build = new Workflow("build");
@@ -38,14 +40,27 @@ exports.workflow = () => {
     )
   );
   build.addStep(
+    "qa",
+    new Step(
+      qa
+        .slot((b, task) => {
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.answers("qa"));
+        })
+        .addOutcome("PASS", "all QA scenarios passed with no findings")
+        .addOutcome("NEEDS_FIX", "a scenario failed or QA recorded findings")
+    )
+  );
+  build.addStep(
     "root-cause",
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Judge the `major` and `critical` findings of the latest LLaMer answer; its `minor` ones stay in the answer.");
+          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, only the `major` and `critical` ones count; its `minor` ones stay in the answer.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
+          b.addAttachment(task.lastAnswer("qa"));
           b.addAttachment(task.answers("root-cause"));
         })
         .addOutcome("PASS", "every finding is dropped")
@@ -55,7 +70,7 @@ exports.workflow = () => {
         .addOutcome("NEEDS_DECISION", "the source is outside what the agents may change, or a finding is not settled; the owner decides")
     )
   );
-  build.addExit("reviewed");
+  build.addExit("verified");
   build.addExit("retest");
   build.addExit("redesign");
   build.addExit("stuck");
@@ -65,9 +80,13 @@ exports.workflow = () => {
   build.addTransition("development", "stuck", "TESTS_DO_NOT_FIT");
   build.addTransition("development", "redesign", "DESIGN_DOES_NOT_FIT", limit(1));
   build.addTransition("development", "stuck", "DESIGN_DOES_NOT_FIT");
-  build.addTransition("review", "reviewed", "PASS");
+  build.addTransition("review", "qa", "PASS");
   build.addTransition("review", "root-cause", "NEEDS_FIX");
-  build.addTransition("root-cause", "reviewed", "PASS");
+  build.addTransition("qa", "verified", "PASS");
+  build.addTransition("qa", "root-cause", "NEEDS_FIX");
+  build.addTransition("root-cause", "verified", "PASS", sentByQa);
+  build.addTransition("root-cause", "qa", "PASS", limit(3));
+  build.addTransition("root-cause", "stuck", "PASS");
   build.addTransition("root-cause", "development", "FIX", limit(2));
   build.addTransition("root-cause", "stuck", "FIX");
   build.addTransition("root-cause", "retest", "FIX_TESTS", limit(2));
@@ -86,8 +105,7 @@ exports.workflow = () => {
           b.addInstruction("The pull request goes into the target branch, `Base:` in the attached answer of `prepare`.");
           b.addAttachment(task.lastAnswer("prepare"));
         })
-        .addOutcome("PASS", "CI checks passed and the branch merges cleanly into the branch of the parent item")
-        .addOutcome("PASS_DEFAULT", "CI checks passed and the branch merges cleanly into the default branch, where nothing checks it again")
+        .addOutcome("PASS", "CI checks passed and the branch merges cleanly")
         .addOutcome("MINOR_FIX", "CI failed with a minor fix that leaves tests and contract unchanged")
         .addOutcome("FAIL", "CI failed and the code needs a fix")
         .addOutcome("CONFLICT", "the branch conflicts with the target branch")
@@ -112,33 +130,26 @@ exports.workflow = () => {
       gitOps
         .slot((b, task) => {
           b.addInstruction(
-            "Merge the task's pull request into the target branch, `Base:` in the attached answer of `prepare`, by the repository's convention. When its protection asks for a person, or it is the remote's default branch, merge nothing and leave it to the owner."
+            "Merge the task's pull request into the target branch, `Base:` in the attached answer of `prepare`, by the repository's convention, then wait for the CI of the target branch. When it fails because of this merge, revert the merge there, so that the branch works again. When the protection of the target branch asks for a person, merge nothing."
           );
           b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("MERGED", "the pull request is merged into the target branch")
+        .addOutcome("MERGED", "the pull request is merged and the target branch passes its checks")
+        .addOutcome("REVERTED", "the target branch failed after the merge, and the merge is reverted")
         .addOutcome("OWNER_MERGES", "the target branch takes merges from the owner only")
         .addOutcome("CONFLICT", "the target branch moved and the branch conflicts with it")
-    )
-  );
-  release.addStep(
-    "qa",
-    new Step(
-      qa
-        .slot((b, task) => b.addAttachment(task.lastAnswer("design")))
-        .addOutcome("PASS", "all QA scenarios passed with no findings")
-        .addOutcome("NEEDS_FIX", "a scenario failed or QA recorded findings; the owner sees them with the pull request")
     )
   );
   release.addStep(
     "landing",
     new Gate((b, task) => {
       b.addInstruction(file("minor-fix.md"));
-      b.addInstruction("The owner reviews the pull request and decides whether to land it. Bring what QA found first.");
+      b.addInstruction("The target branch takes merges from the owner only. Bring the pull request and what the checks left unfixed.");
       b.addAttachment(task.lastAnswer("ci"));
       b.addAttachment(task.answers("review"));
       b.addAttachment(task.lastAnswer("qa"));
+      b.addAttachment(task.answers("root-cause"));
     })
       .addOutcome("LANDED", "pull request merged")
       .addOutcome("MINOR_FIX", "apply a minor fix and re-run CI")
@@ -151,9 +162,6 @@ exports.workflow = () => {
   release.addExit("abandoned");
   release.setStartStep("ci");
   release.addTransition("ci", "merge", "PASS");
-  release.addTransition("ci", "qa", "PASS_DEFAULT");
-  release.addTransition("qa", "landing", "PASS");
-  release.addTransition("qa", "landing", "NEEDS_FIX");
   release.addTransition("ci", "minor-fix", "MINOR_FIX", limit(2));
   release.addTransition("ci", "stuck", "MINOR_FIX");
   release.addTransition("ci", "rework", "FAIL", limit(1));
@@ -163,6 +171,7 @@ exports.workflow = () => {
   release.addTransition("minor-fix", "ci", "DONE");
   release.addTransition("minor-fix", "rework", "NEEDS_FIX");
   release.addTransition("merge", "landed", "MERGED");
+  release.addTransition("merge", "stuck", "REVERTED");
   release.addTransition("merge", "landing", "OWNER_MERGES");
   release.addTransition("merge", "ci", "CONFLICT", limit(2));
   release.addTransition("merge", "stuck", "CONFLICT");
@@ -180,7 +189,7 @@ exports.workflow = () => {
         .slot((b) => {
           b.addInstruction(file("prepare.md"));
           b.addInstruction(
-            "The target branch is the one the task's text names; otherwise the branch of its parent item, when it has one; otherwise the remote's default branch. Create a missing parent branch from the remote's default branch, and push it; when a neighbouring task pushed it first, take theirs. Create the task branch from the target branch on the remote."
+            "The target branch is the remote's default branch, unless the task's text names another or its parent item says that its tickets share a branch of their own. Create a missing parent branch from the remote's default branch, and push it; when a neighbouring task pushed it first, take theirs. Create the task branch from the target branch on the remote."
           );
           b.addInstruction(parentBranchRule);
         })
@@ -194,7 +203,7 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.resume(architect);
           b.addInstruction(
-            "The decisions of the parent item and of the owner are the architecture this task fits into. Read them first and design within them. Work that belongs to a neighbouring ticket stays there."
+            "The decisions of the parent item and of the owner are the architecture this task fits into. Read them first and design within them. Work that belongs to a neighbouring ticket stays there. The target branch works after this ticket alone: a behaviour that is not complete stays out of the users' reach, and a change that breaks callers puts the new form beside the old one until a later ticket removes it."
           );
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("tests"));
@@ -231,6 +240,7 @@ exports.workflow = () => {
       b.addAttachment(task.answers("development"));
       b.addAttachment(task.answers("root-cause"));
       b.addAttachment(task.lastAnswer("ci"));
+      b.addAttachment(task.lastAnswer("merge"));
     })
       .addOutcome("RETRY", "back to development with the owner's decision")
       .addOutcome("RETEST", "back to the test writer with the owner's decision")
@@ -254,7 +264,7 @@ exports.workflow = () => {
   wf.addTransition("tests", "build", "DONE");
   wf.addTransition("tests", "design", "DESIGN_DOES_NOT_FIT", limit(1));
   wf.addTransition("tests", "stuck", "DESIGN_DOES_NOT_FIT");
-  wf.addTransition("build", "release", "reviewed");
+  wf.addTransition("build", "release", "verified");
   wf.addTransition("build", "tests", "retest");
   wf.addTransition("build", "design", "redesign");
   wf.addTransition("build", "stuck", "stuck");

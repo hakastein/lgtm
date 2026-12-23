@@ -1477,7 +1477,7 @@ func TestReferenceWorkflowPassesCheckInIsolatedRepo(t *testing.T) {
 
 	out, err := w.run(w.repo, "check")
 	require.NoError(t, err, out)
-	for _, name := range []string{"task", "supervised-task", "land"} {
+	for _, name := range []string{"task", "supervised-task", "acceptance"} {
 		assert.Contains(t, out, "workflow."+name)
 	}
 }

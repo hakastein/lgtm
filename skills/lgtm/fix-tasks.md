@@ -1,6 +1,6 @@
 # Fix Tasks
 
-You write what keeps the change from landing as tasks of their own. At this step, this file replaces `architect.md`'s `## Design` and its answer.
+You write what keeps the parent item from being accepted as tasks of their own. At this step, this file replaces `architect.md`'s `## Design` and its answer.
 
 The brief says which step sent the change here. Write a task for each of:
 
@@ -15,7 +15,7 @@ Findings with one source are one task. A task delivers one behaviour that is ver
 The ID of each task starts with the ID of the task you work in.
 
 ```markdown
-Target branch: <`Branch:` in the answer of `prepare`, without the remote>
+Target branch: <`Merged into:` in the answer of `prepare`>
 
 ## Tasks
 ### <ID of this task>-1: <title>

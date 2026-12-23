@@ -3,7 +3,7 @@
 const { Role, file } = require("lgtm");
 
 const parentBranchRule =
-  "The parent item of a ticket is its epic. The branch of an epic is named `epic-<number of the epic>-<short name>`. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
+  "The parent item of a ticket is its epic. An epic has a branch of its own only when its text says so; that branch is named `epic-<number of the epic>-<short name>`. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
 
 const writer = new Role("writer", (b) => {
   b.addInstruction(file("writer.md"));

@@ -1,6 +1,10 @@
 {
-  "version": 2,
+  "version": 3,
   "driver": "claude",
+  "drivers": {
+    "claude": { "type": "claude" },
+    "codex": { "type": "codex" }
+  },
   "allow": ["lsd def", "lsd ref"],
   "prompt": {
     "plan": "Present a plan before your first search: the questions this stage has to answer, and where each answer comes from — the diff in front of you, a file to open, or `lsd`.\n\nName in it the symbols you will ask about, and what you ask for each: a signature, a doc comment or the file a type lives in comes from `lsd def`; who calls a function, who implements an interface and how far a change reaches comes from `lsd ref`. Both take a `path:line` and the expression standing on that line, and both take every symbol you already know you need in one call, pair after pair."

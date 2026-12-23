@@ -16,7 +16,6 @@ exports.workflow = () => {
           b.resume(developer);
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("tests"));
-          b.addAttachment(task.lastAnswer("review-triage"));
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("ci"));
         })
@@ -32,27 +31,10 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("review"));
-          b.addAttachment(task.lastAnswer("review-triage"));
+          b.addAttachment(task.lastAnswer("root-cause"));
         })
         .addOutcome("PASS", "LLaMer found nothing above minor")
         .addOutcome("NEEDS_FIX", "LLaMer reported major or critical findings")
-    )
-  );
-  build.addStep(
-    "review-triage",
-    new Step(
-      architect
-        .slot((b, task) => {
-          b.addInstruction(file("review-triage.md"));
-          b.addAttachment(task.lastAnswer("design"));
-          b.addInstruction("Judge the `major` and `critical` findings of the latest LLaMer answer; its `minor` ones stay in the answer.");
-          b.addAttachment(task.lastAnswer("review"));
-          b.addAttachment(task.answers("review-triage"));
-        })
-        .addOutcome("PASS", "every finding is dropped")
-        .addOutcome("FIX", "findings to fix in production code")
-        .addOutcome("FIX_TESTS", "findings to fix in tests first")
-        .addOutcome("NEEDS_DECISION", "a finding the task does not settle; the owner decides")
     )
   );
   build.addStep(
@@ -60,15 +42,17 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
+          b.addInstruction("Judge the `major` and `critical` findings of the latest LLaMer answer; its `minor` ones stay in the answer.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
-          b.addAttachment(task.answers("review-triage"));
+          b.addAttachment(task.answers("root-cause"));
         })
-        .addOutcome("LOCAL", "separate mistakes in a sound structure; fix them in code")
-        .addOutcome("LOCAL_TESTS", "separate mistakes in a sound structure, some of them in tests; fix the tests first")
-        .addOutcome("STRUCTURE", "the design is the source; the architect designs again within the given architecture")
-        .addOutcome("ARCHITECTURE", "only a departure from the given architecture removes the source; the owner decides")
+        .addOutcome("PASS", "every finding is dropped")
+        .addOutcome("FIX", "mistakes in a sound structure; fix them in code")
+        .addOutcome("FIX_TESTS", "mistakes in a sound structure, some of them in tests; fix the tests first")
+        .addOutcome("REDESIGN", "the structure is the source; the architect designs again within the given architecture")
+        .addOutcome("NEEDS_DECISION", "the source is outside what the agents may change, or a finding is not settled; the owner decides")
     )
   );
   build.addExit("reviewed");
@@ -82,20 +66,15 @@ exports.workflow = () => {
   build.addTransition("development", "redesign", "DESIGN_DOES_NOT_FIT", limit(1));
   build.addTransition("development", "stuck", "DESIGN_DOES_NOT_FIT");
   build.addTransition("review", "reviewed", "PASS");
-  build.addTransition("review", "review-triage", "NEEDS_FIX");
-  build.addTransition("review-triage", "reviewed", "PASS");
-  build.addTransition("review-triage", "development", "FIX", limit(1));
-  build.addTransition("review-triage", "root-cause", "FIX");
-  build.addTransition("review-triage", "retest", "FIX_TESTS", limit(1));
-  build.addTransition("review-triage", "root-cause", "FIX_TESTS");
-  build.addTransition("review-triage", "stuck", "NEEDS_DECISION");
-  build.addTransition("root-cause", "development", "LOCAL", limit(1));
-  build.addTransition("root-cause", "stuck", "LOCAL");
-  build.addTransition("root-cause", "retest", "LOCAL_TESTS", limit(1));
-  build.addTransition("root-cause", "stuck", "LOCAL_TESTS");
-  build.addTransition("root-cause", "redesign", "STRUCTURE", limit(1));
-  build.addTransition("root-cause", "stuck", "STRUCTURE");
-  build.addTransition("root-cause", "stuck", "ARCHITECTURE");
+  build.addTransition("review", "root-cause", "NEEDS_FIX");
+  build.addTransition("root-cause", "reviewed", "PASS");
+  build.addTransition("root-cause", "development", "FIX", limit(2));
+  build.addTransition("root-cause", "stuck", "FIX");
+  build.addTransition("root-cause", "retest", "FIX_TESTS", limit(2));
+  build.addTransition("root-cause", "stuck", "FIX_TESTS");
+  build.addTransition("root-cause", "redesign", "REDESIGN", limit(1));
+  build.addTransition("root-cause", "stuck", "REDESIGN");
+  build.addTransition("root-cause", "stuck", "NEEDS_DECISION");
 
   const release = new Workflow("release");
   release.addStep(
@@ -222,7 +201,6 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("development"));
-          b.addAttachment(task.lastAnswer("review-triage"));
           b.addAttachment(task.lastAnswer("root-cause"));
         })
         .addOutcome("DONE", "tests written and committed, or existing coverage confirmed")
@@ -239,7 +217,6 @@ exports.workflow = () => {
       );
       b.addAttachment(task.lastAnswer("design"));
       b.addAttachment(task.answers("development"));
-      b.addAttachment(task.answers("review-triage"));
       b.addAttachment(task.answers("root-cause"));
       b.addAttachment(task.lastAnswer("ci"));
     })

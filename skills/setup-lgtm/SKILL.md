@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 # Setting up LGTM
 
+You describe the owner's process. A workflow is that process written as a finite state machine: settle first who does what, in which order, what each step can end with, what happens after each outcome and where the owner decides, and only then write the module. Software development is the process of the reference workflows; a process of another kind, such as writing a book, is described the same way with its own roles.
+
 The result is the JavaScript workflow modules and YAML settings files described in [SETTINGS.md](SETTINGS.md), verified by `lgtm check`.
 
 ```

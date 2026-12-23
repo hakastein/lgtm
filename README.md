@@ -1,12 +1,14 @@
 # LGTM
 
-A development workflow engine that agents run and you control. LGTM is the configuration and visualisation of the software development life cycle: every stage is a step of a JavaScript workflow built on the LGTM SDK, and `lgtm` loads it, checks it, runs tasks on it, and draws it.
+Describe a process once, and agents run it while you decide where it matters.
 
-You hand over tickets: a queue, or a parent item, such as an epic, with its children. For each ticket an architect designs the change within the architecture you set, and agents write the tests and the code, review it, run CI and merge it into the branch of the parent item. When defects keep coming back, a separate agent finds their source, so the structure is fixed rather than its latest symptom. You pick how closely to watch: hear only from a ticket that got stuck, or review the code of every one. Nothing goes into the default branch without you.
+**LGTM is about the process.** A workflow says who does what, in which order, what each step can end with, and where the owner decides. The finite state machine is the form the process is written in: steps are states, outcomes choose the next one. Software development is the process this repository ships workflows for. Writing a book, preparing an article or handling a request fits the same form: name the steps, the roles, the outcomes, and what happens after each.
 
-The process is yours: each workflow is a JavaScript module using `require("lgtm")` that says only what the process is, while the model and harness of every role, limits, hooks, and allowed programs live in lean YAML settings. `lgtm` snapshots every task's workflow at creation, validates declared outcomes on every report, enforces transition order and loop limits, runs the programs a step lists when a task enters it, and checks your setup before a run starts.
+The reference workflows describe a software development life cycle. You hand over tickets: a queue, or a parent item, such as an epic, with its children. For each ticket an architect designs the change within the architecture you set, and agents write the tests and the code, review it, run CI and merge it into the branch of the parent item. Before anything a review finds is fixed, a separate agent finds its source, so a wrong structure is redesigned instead of patched. You pick how closely to watch: hear only from a ticket that got stuck, or review the code of every one. Nothing goes into the default branch without you.
 
-The reference process is three workflows in [skills/setup-lgtm/workflows/](skills/setup-lgtm/workflows/), with their roles in [roles.js](skills/setup-lgtm/workflows/roles.js):
+Each workflow is a JavaScript module built on the LGTM SDK (`require("lgtm")`) that says only what the process is, while the model and harness of every role, limits, hooks, and allowed programs live in lean YAML settings. `lgtm` snapshots every task's workflow at creation, validates declared outcomes on every report, enforces transition order and loop limits, runs the programs a step lists when a task enters it, and checks your setup before a run starts.
+
+The reference is three workflows in [skills/setup-lgtm/workflows/](skills/setup-lgtm/workflows/), with their roles in [roles.js](skills/setup-lgtm/workflows/roles.js):
 
 | Workflow | Use it | Steps | You decide |
 |---|---|---|---|
@@ -25,7 +27,7 @@ The `task` workflow, drawn by `lgtm workflow draw task --format svg`:
 
 The picture plays one pass of a task. On the [interactive page](https://hakastein.github.io/lgtm/), open a nested workflow and select a step or a line to see its outcomes, what they mean and where they lead.
 
-A review sends a ticket back once for the code and once for the tests. When it finds defects again, `root-cause` looks for their source: separate mistakes go back to `development`, a wrong structure goes back to `design`, and what your architecture does not allow to fix comes to you at `stuck`. A minor fix found by CI goes to `developer` at `minor-fix` and back to `ci`; a larger one, or a conflict with the target branch, returns to `development` and is reviewed.
+Nothing a review finds is fixed before `root-cause` has read it. That step drops what is not real and names the source of the rest: a mistake goes to `development` or `tests`, a wrong structure to `design`, and what your architecture does not allow to fix comes to you at `stuck`. So does a ticket whose rounds have run out. A minor fix found by CI goes to `developer` at `minor-fix` and back to `ci`; a larger one, or a conflict with the target branch, returns to `development` and is reviewed.
 
 ## Why
 
@@ -154,8 +156,8 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 
 | Role | Workflow: steps / slots | Job |
 |---|---|---|
-| [`architect`](skills/lgtm/architect.md) | `task`: `design`, `review-triage`; `land`: `verify` (`architect-check`), `triage`, `fix-tasks` | designs the change within the given architecture (cause, domain model, solution, traps, QA scenarios); decides which review findings ([review-triage.md](skills/lgtm/review-triage.md)) and findings of the whole ([qa-triage.md](skills/lgtm/qa-triage.md)) are fixed, and writes the latter as tasks ([fix-tasks.md](skills/lgtm/fix-tasks.md)); checks the merged tickets against the parent item |
-| [`root-cause-analyst`](skills/lgtm/root-cause.md) | `task`: `root-cause` | when findings come back, finds what they come from: separate mistakes, a wrong structure, or an architecture only the owner may change |
+| [`architect`](skills/lgtm/architect.md) | `task`: `design`; `land`: `verify` (`architect-check`), `triage`, `fix-tasks` | designs the change within the given architecture (cause, domain model, solution, traps, QA scenarios); decides which findings of the whole are fixed ([qa-triage.md](skills/lgtm/qa-triage.md)) and writes them as tasks ([fix-tasks.md](skills/lgtm/fix-tasks.md)); checks the merged tickets against the parent item |
+| [`root-cause-analyst`](skills/lgtm/root-cause.md) | `task`: `root-cause` | before any fix, decides which review findings are real and what they come from: a mistake in code or tests, a wrong structure, or an architecture only the owner may change |
 | [`lead`](skills/lgtm/lead.md) | `supervised-task`: `design-review` | weighs the design: excess, module boundaries, smallest variant and its cost, what must stay |
 | [`security`](skills/lgtm/security.md) | `supervised-task`: `design-review` (`security-assessment`), `review` (`security-check`); `land`: `verify` (`security-check`) | identifies threats and checkable measures before code, then verifies every measure in the diff |
 | [`git-ops`](skills/lgtm/prepare.md) | `task`: `prepare`, `merge`, `cleanup`; `land`: `prepare`, `cleanup` | prepares branches and worktrees ([prepare.md](skills/lgtm/prepare.md)), merges tickets into the branch of the parent item, and cleans up after exits ([cleanup.md](skills/lgtm/cleanup.md)) |

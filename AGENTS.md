@@ -1,6 +1,8 @@
 # LGTM
 
-LGTM is the configuration and visualisation of the software development life cycle. Every stage is a step of a JavaScript workflow built on the LGTM SDK that the engine loads, checks, runs, and draws.
+LGTM describes and runs a process. A workflow is that process: roles, steps, outcomes, transitions and the owner's decisions, written as a finite state machine in JavaScript on the LGTM SDK, which the engine loads, checks, runs, and draws. The process this repository describes in its reference workflows is the software development life cycle; the engine, the SDK and `skills/lgtm/SKILL.md` serve any process, such as writing a book.
+
+Judge a change of a workflow as a change of the process: what the people and agents in it do differently, and why that is better. The graph follows from the answer.
 
 ## Where a change goes
 
@@ -25,7 +27,7 @@ LGTM is the configuration and visualisation of the software development life cyc
 ## Skill text
 
 - English, short, one meaning in one place.
-- `skills/lgtm/SKILL.md` holds universal orchestrator principles for any configured SDLC workflow and points the orchestrator to `lgtm --help`; the active workflow's steps, roles and outcomes come from `lgtm` itself.
+- `skills/lgtm/SKILL.md` holds universal orchestrator principles for any configured workflow and points the orchestrator to `lgtm --help`; the active workflow's steps, roles and outcomes come from `lgtm` itself.
 - Say how work is organised in LGTM; leave git and other tools an agent knows to the agent.
 - A file an agent writes has its template as a file next to the skill.
 - A role file tells one agent its one job: what to read, what to produce, the shape of the answer; outcomes and their meanings come from the workflow via the brief.

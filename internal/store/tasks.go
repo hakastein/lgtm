@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -16,11 +17,71 @@ type queryer interface {
 }
 
 func (r *Reader) State(run int64) (*pipeline.State, error) {
-	return loadState(r.db, run)
+	tx, err := r.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return loadState(tx, run)
 }
 
-func (tx *Tx) State() (*pipeline.State, error) {
-	return loadState(tx.tx, tx.run)
+func (r *Reader) BlockerGraph(run int64) (*pipeline.BlockerGraph, error) {
+	tx, err := r.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return loadBlockerGraph(tx, run)
+}
+
+func (tx *Tx) BlockerGraph() (*pipeline.BlockerGraph, error) {
+	return loadBlockerGraph(tx.tx, tx.run)
+}
+
+func loadBlockerGraph(q queryer, run int64) (*pipeline.BlockerGraph, error) {
+	rows, err := q.Query(`SELECT t.id, t.step,
+			COUNT(v.seq),
+			COALESCE((SELECT v2.outcome = '' FROM visits v2 WHERE v2.run = t.run AND v2.task = t.id ORDER BY v2.seq DESC LIMIT 1), 0)
+		FROM tasks t
+		LEFT JOIN visits v ON v.run = t.run AND v.task = t.id
+		WHERE t.run = ?
+		GROUP BY t.id, t.step`, run)
+	if err != nil {
+		return nil, err
+	}
+	tasks := map[string]*pipeline.TaskStatus{}
+	for rows.Next() {
+		var id string
+		var hasOpen int
+		s := &pipeline.TaskStatus{}
+		if err := rows.Scan(&id, &s.Step, &s.VisitCount, &hasOpen); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		s.HasOpen = hasOpen != 0
+		tasks[id] = s
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = q.Query("SELECT task, blocker FROM task_blockers WHERE run = ? ORDER BY task, blocker", run)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var taskID, blocker string
+		if err := rows.Scan(&taskID, &blocker); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if s := tasks[taskID]; s != nil {
+			s.Blockers = append(s.Blockers, blocker)
+		}
+	}
+	rows.Close()
+	return pipeline.NewBlockerGraph(tasks), rows.Err()
 }
 
 func loadState(q queryer, run int64) (*pipeline.State, error) {
@@ -590,7 +651,8 @@ func (tx *Tx) RecordLaunchReport(id string, visitSeq int, lr pipeline.LaunchRepo
 	return lr.Seq, nil
 }
 
-// AddBlockers records blocker dependencies for id, ignoring only duplicate keys so foreign-key and check constraints still fire.
+// AddBlockers inserts dependencies for id and skips duplicates. Callers must
+// check for cycles before calling it and roll back the transaction on error.
 func (tx *Tx) AddBlockers(id string, blockers []string) error {
 	for _, b := range blockers {
 		if _, err := tx.tx.Exec(`INSERT INTO task_blockers (run, task, blocker) VALUES (?, ?, ?)
@@ -601,7 +663,7 @@ func (tx *Tx) AddBlockers(id string, blockers []string) error {
 	return nil
 }
 
-// CreateTask stores a new task with its workflow snapshot, visits, blockers, and values; nil values store none.
+// CreateTask stores a new task with its visits and blockers, plus any non-nil snapshot and values.
 // An ID the run already has is refused.
 func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, values []byte) error {
 	var hasWorktree bool

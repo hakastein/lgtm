@@ -337,9 +337,55 @@ func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
 	return false
 }
 
-// Untouched reports whether the task has not started or has not left the step it was created at.
+// Untouched reports whether the task is unstarted or is still in its first visit.
 func (t *Task) Untouched() bool {
 	return !t.Started() || (len(t.Visits) == 1 && t.Visits[0].Outcome == "")
+}
+
+// Status returns a lightweight lifecycle and blocker summary for t without visit history or reports.
+func (t *Task) Status() *TaskStatus {
+	return &TaskStatus{
+		Step:       t.Step,
+		VisitCount: len(t.Visits),
+		HasOpen:    t.CurrentVisit() != nil,
+		Blockers:   t.Blockers,
+	}
+}
+
+// TaskStatus is a task's lifecycle summary and sorted unique blocker IDs,
+// without visit history, briefs, or launch reports.
+type TaskStatus struct {
+	Step       string
+	VisitCount int
+	HasOpen    bool
+	Blockers   []string
+}
+
+// Started reports whether the task has entered its workflow.
+func (s *TaskStatus) Started() bool {
+	return s.Step != ""
+}
+
+// Ended reports whether the task has reached an exit.
+func (s *TaskStatus) Ended() bool {
+	return s.Started() && !s.HasOpen
+}
+
+// Untouched reports whether the task is unstarted or is still in its first visit.
+func (s *TaskStatus) Untouched() bool {
+	return !s.Started() || (s.VisitCount == 1 && s.HasOpen)
+}
+
+// BlockerGraph holds every task's lifecycle summary and dependency edges in a run.
+type BlockerGraph struct {
+	Tasks map[string]*TaskStatus
+}
+
+func NewBlockerGraph(tasks map[string]*TaskStatus) *BlockerGraph {
+	if tasks == nil {
+		tasks = map[string]*TaskStatus{}
+	}
+	return &BlockerGraph{Tasks: tasks}
 }
 
 // State is every task of the run.
@@ -353,6 +399,15 @@ func NewState(tasks map[string]*Task) *State {
 		tasks = map[string]*Task{}
 	}
 	return &State{Tasks: tasks, Now: time.Now}
+}
+
+// BlockerGraph projects st into a BlockerGraph without visit history or reports.
+func (st *State) BlockerGraph() *BlockerGraph {
+	tasks := make(map[string]*TaskStatus, len(st.Tasks))
+	for id, t := range st.Tasks {
+		tasks[id] = t.Status()
+	}
+	return NewBlockerGraph(tasks)
 }
 
 // IDs returns the tasks in a stable order.
@@ -387,8 +442,20 @@ func (st *State) Find(id string) (*Task, error) {
 	return nil, fmt.Errorf("task %s does not exist", id)
 }
 
-// CheckBlockers validates taskID and blockers, deduplicates and sorts them, and refuses missing blockers or cycles.
-func (st *State) CheckBlockers(taskID string, blockers []string) ([]string, error) {
+// Find returns the task status, refusing invalid IDs or tasks absent from the run.
+func (g *BlockerGraph) Find(id string) (*TaskStatus, error) {
+	if err := CheckID(id); err != nil {
+		return nil, err
+	}
+	if task, ok := g.Tasks[id]; ok {
+		return task, nil
+	}
+	return nil, fmt.Errorf("task %s does not exist", id)
+}
+
+// CheckBlockers validates the ID syntax and returns sorted, unique blockers.
+// The task itself may be new; each blocker must exist, and adding the dependencies must be acyclic.
+func (g *BlockerGraph) CheckBlockers(taskID string, blockers []string) ([]string, error) {
 	if err := CheckID(taskID); err != nil {
 		return nil, err
 	}
@@ -411,7 +478,7 @@ func (st *State) CheckBlockers(taskID string, blockers []string) ([]string, erro
 		}
 	}
 	for _, b := range clean {
-		if _, ok := st.Tasks[b]; !ok {
+		if _, ok := g.Tasks[b]; !ok {
 			return nil, fmt.Errorf("blocker task %s does not exist", b)
 		}
 	}
@@ -425,13 +492,11 @@ func (st *State) CheckBlockers(taskID string, blockers []string) ([]string, erro
 			return nil
 		}
 		visited[cur] = true
-		t := st.Tasks[cur]
+		t := g.Tasks[cur]
 		if t == nil {
 			return nil
 		}
-		nexts := slices.Clone(t.Blockers)
-		sort.Strings(nexts)
-		for _, next := range nexts {
+		for _, next := range t.Blockers {
 			if tail := findPath(next); tail != nil {
 				return append([]string{cur}, tail...)
 			}
@@ -447,8 +512,32 @@ func (st *State) CheckBlockers(taskID string, blockers []string) ([]string, erro
 	return clean, nil
 }
 
+// AddBlockers merges blockers into taskID's in-memory blocker list, keeping it sorted and unique.
+func (g *BlockerGraph) AddBlockers(taskID string, blockers []string) {
+	t := g.Tasks[taskID]
+	if t == nil || len(blockers) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(t.Blockers)+len(blockers))
+	merged := make([]string, 0, len(t.Blockers)+len(blockers))
+	for _, b := range t.Blockers {
+		if !seen[b] {
+			seen[b] = true
+			merged = append(merged, b)
+		}
+	}
+	for _, b := range blockers {
+		if !seen[b] {
+			seen[b] = true
+			merged = append(merged, b)
+		}
+	}
+	sort.Strings(merged)
+	t.Blockers = merged
+}
+
 // UnfinishedBlockers returns the sorted unique IDs from blockers that are missing or have not reached an exit.
-func (st *State) UnfinishedBlockers(blockers []string) []string {
+func (g *BlockerGraph) UnfinishedBlockers(blockers []string) []string {
 	var out []string
 	seen := make(map[string]bool, len(blockers))
 	for _, b := range blockers {
@@ -456,7 +545,7 @@ func (st *State) UnfinishedBlockers(blockers []string) []string {
 			continue
 		}
 		seen[b] = true
-		t := st.Tasks[b]
+		t := g.Tasks[b]
 		if t == nil || !t.Ended() {
 			out = append(out, b)
 		}
@@ -466,9 +555,9 @@ func (st *State) UnfinishedBlockers(blockers []string) []string {
 }
 
 // Dependents returns the sorted IDs of tasks whose blockers include taskID.
-func (st *State) Dependents(taskID string) []string {
+func (g *BlockerGraph) Dependents(taskID string) []string {
 	var out []string
-	for id, t := range st.Tasks {
+	for id, t := range g.Tasks {
 		if slices.Contains(t.Blockers, taskID) {
 			out = append(out, id)
 		}

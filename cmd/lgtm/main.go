@@ -592,7 +592,7 @@ func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workfl
 				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
 			} else {
 				for _, m := range models {
-					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: m})
+					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: m.String()})
 				}
 			}
 		}

@@ -1,5 +1,5 @@
 Soul: <the launch's `soul` path, when present — also injected into system prompt where supported>
-Model: <the launch's `model` — launch the agent on it>
+Model: <the launch's `model` and `effort` — launch the agent on them>
 Instructions: <the launch's `instructions` in their printed order — text as written, files as absolute paths to read — plus step-specific context>
 Task: <the ID in the tracker, or `task-file` path> — read it yourself, with all its comments
 Attachments: <the launch's `attachments` and every file under its `commands` (each holds a program's stdout, stderr and exit code; a non-zero exit code is a result to judge), plus relevant `answers` from `task show`>

@@ -232,3 +232,18 @@ func TestWithoutAnySettingsFileTheRefusalNamesThePersonalOne(t *testing.T) {
 	assert.Contains(t, out, "no settings")
 	assert.Contains(t, out, personal)
 }
+
+func TestConfigPrintsAModelTheWayASettingsFileWritesIt(t *testing.T) {
+	w := workspace(t, "", "")
+	startRun(t, w)
+	out, err := w.run(w.repo, "config", "set", "models.reviewer=[{model: opus, effort: high}, neon]")
+	require.NoError(t, err, out)
+
+	out, err = w.run(w.repo, "config")
+	require.NoError(t, err, out)
+	var cfg struct {
+		Models map[string][]any `yaml:"models"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(out), &cfg), out)
+	assert.Equal(t, []any{map[string]any{"model": "opus", "effort": "high"}, "neon"}, cfg.Models["reviewer"])
+}

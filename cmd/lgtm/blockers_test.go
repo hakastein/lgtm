@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -14,11 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +23,6 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/hakastein/lgtm/internal/report"
-	"github.com/hakastein/lgtm/internal/store"
 )
 
 type parsedBlocker struct {
@@ -656,126 +652,14 @@ exports.workflow = () => {
 	})
 }
 
-func TestTaskBlockAndAdvanceConcurrencySerialization(t *testing.T) {
-	t.Run("task block paused on SQLite write lock blocks concurrent task advance with zero command runs", func(t *testing.T) {
-		c := newCommandSpace(t)
-		writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
-		startRun(t, c.env)
+func TestTaskAdvanceRefusesNewBlockerAddedDuringStartStepProgram(t *testing.T) {
+	c := newCommandSpace(t)
+	gateFile := filepath.Join(t.TempDir(), "release-enter-step")
+	releaseGate := func() { _ = os.WriteFile(gateFile, []byte("go\n"), 0o644) }
+	t.Cleanup(releaseGate)
 
-		out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
-		require.NoError(t, err, out)
-		finishTask(t, c.env, "TASK-A", "DONE")
-
-		out, err = c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "active blocker")
-		require.NoError(t, err, out)
-
-		out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "blockers", "--reason", "ready to start", "--blocked-by", "TASK-A")
-		require.NoError(t, err, out)
-
-		dbPath := filepath.Join(c.data, "lgtm", "lgtm.db")
-		db, err := store.Open(dbPath)
-		require.NoError(t, err)
-		defer db.Close()
-		runID, err := db.Run(c.repo)
-		require.NoError(t, err)
-		require.NotZero(t, runID)
-
-		lockHeld := make(chan struct{})
-		var lockHeldOnce sync.Once
-		signalLockHeld := func() { lockHeldOnce.Do(func() { close(lockHeld) }) }
-		var lockAcquired atomic.Bool
-		releaseLock := make(chan struct{})
-		var releaseOnce sync.Once
-		release := func() { releaseOnce.Do(func() { close(releaseLock) }) }
-		defer release()
-
-		errRelease := errors.New("release hold lock")
-		lockDone := make(chan error, 1)
-		var lockErr error
-		var waitLockOnce sync.Once
-		waitLock := func() {
-			waitLockOnce.Do(func() {
-				release()
-				lockErr = <-lockDone
-			})
-		}
-		go func() {
-			defer signalLockHeld()
-			lockDone <- db.Change(runID, store.Call{Time: time.Now(), Command: "hold", Task: "TASK-B", Actor: store.ActorOrchestrator}, func(tx *store.Tx) error {
-				lockAcquired.Store(true)
-				signalLockHeld()
-				<-releaseLock
-				return errRelease
-			})
-		}()
-		defer waitLock()
-		<-lockHeld
-		if !lockAcquired.Load() {
-			waitLock()
-			require.Failf(t, "hold lock transaction failed before acquiring write lock", "err=%v", lockErr)
-		}
-
-		blockCh := startCLI(t, c.env, waitLock, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
-
-		// Wait until task block holds LockTask(run, "TASK-B") and is paused on SQLite BEGIN IMMEDIATE.
-		taskLock := flock.New(store.TaskLockPath(dbPath, runID, "TASK-B"))
-		deadline := time.Now().Add(10 * time.Second)
-		blockHoldsTaskLock := false
-		for time.Now().Before(deadline) {
-			locked, lerr := taskLock.TryLock()
-			require.NoError(t, lerr)
-			if !locked {
-				blockHoldsTaskLock = true
-				break
-			}
-			require.NoError(t, taskLock.Unlock())
-			time.Sleep(10 * time.Millisecond)
-		}
-		require.True(t, blockHoldsTaskLock, "timed out waiting for task block to acquire LockTask")
-
-		ranBefore := c.ran(t)
-		advCh := startCLI(t, c.env, waitLock, "task", "advance", "TASK-B")
-
-		for range 20 {
-			if c.ran(t) > ranBefore {
-				waitLock()
-				require.Fail(t, "task advance executed start-step command while task block held LockTask")
-			}
-			select {
-			case res := <-advCh:
-				waitLock()
-				require.Failf(t, "task advance returned before task block committed", "err=%v out=%s", res.err, res.out)
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
-
-		waitLock()
-		require.ErrorIs(t, lockErr, errRelease)
-
-		blockRes := <-blockCh
-		require.NoError(t, blockRes.err, blockRes.out)
-
-		advRes := <-advCh
-		require.Error(t, advRes.err, advRes.out)
-		assert.Contains(t, advRes.out, "TASK-C")
-		assert.Equal(t, ranBefore, c.ran(t), "refused task advance must execute zero start-step commands")
-
-		bView := showBlockedView(t, c.env, "TASK-B")
-		assert.Equal(t, "blocked", bView.Kind)
-		assert.Nil(t, bView.Step)
-		require.Len(t, bView.BlockedBy, 2)
-		assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("done"), true)
-		assertBlockerEntry(t, bView.BlockedBy[1], "TASK-C", strPtr("work"), false)
-	})
-
-	t.Run("task advance paused mid-enterStep leaves SQLite free for unrelated tasks while serializing task block", func(t *testing.T) {
-		c := newCommandSpace(t)
-		gateFile := filepath.Join(t.TempDir(), "release-enter-step")
-		releaseGate := func() { _ = os.WriteFile(gateFile, []byte("go\n"), 0o644) }
-		t.Cleanup(releaseGate)
-
-		writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
-		writeWorkflow(t, c.repo, "slow", c.js()+"const GATE = "+strconv.Quote(gateFile)+";\n"+`
+	writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
+	writeWorkflow(t, c.repo, "slow", c.js()+"const GATE = "+strconv.Quote(gateFile)+";\n"+`
 const { Workflow, Step, Role } = require("lgtm");
 const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER, "-wait-file", GATE]));
 exports.description = "Workflow whose start step pauses on a gate file";
@@ -788,69 +672,56 @@ exports.workflow = () => {
   return wf;
 };
 `)
-		startRun(t, c.env)
+	startRun(t, c.env)
 
-		out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
-		require.NoError(t, err, out)
-		finishTask(t, c.env, "TASK-A", "DONE")
+	out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
+	require.NoError(t, err, out)
+	finishTask(t, c.env, "TASK-A", "DONE")
 
-		out, err = c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "active blocker")
-		require.NoError(t, err, out)
+	out, err = c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "active blocker")
+	require.NoError(t, err, out)
 
-		out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "slow", "--reason", "slow start", "--blocked-by", "TASK-A")
-		require.NoError(t, err, out)
+	out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "slow", "--reason", "slow start", "--blocked-by", "TASK-A")
+	require.NoError(t, err, out)
 
-		dbPath := filepath.Join(c.data, "lgtm", "lgtm.db")
-		db, err := store.Open(dbPath)
-		require.NoError(t, err)
-		runID, err := db.Run(c.repo)
-		require.NoError(t, err)
-		require.NoError(t, db.Close())
+	ranBefore := c.ran(t)
+	advCh := startCLI(t, c.env, releaseGate, "task", "advance", "TASK-B")
 
-		ranBefore := c.ran(t)
-		advCh := startCLI(t, c.env, releaseGate, "task", "advance", "TASK-B")
+	// buildTestCmd appends to MARKER before waiting on GATE, so ran > ranBefore proves the start-step program is running.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && c.ran(t) == ranBefore {
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.Greater(t, c.ran(t), ranBefore, "timed out waiting for task advance to start its first step program")
 
-		// buildTestCmd appends to MARKER before waiting on GATE, so ran > ranBefore proves enterStep is paused.
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) && c.ran(t) == ranBefore {
-			time.Sleep(10 * time.Millisecond)
-		}
-		require.Greater(t, c.ran(t), ranBefore, "timed out waiting for task advance to reach start-step command")
-
-		taskLock := flock.New(store.TaskLockPath(dbPath, runID, "TASK-B"))
-		locked, err := taskLock.TryLock()
-		require.NoError(t, err)
-		if locked {
-			_ = taskLock.Unlock()
-		}
-		assert.False(t, locked, "task advance must hold LockTask while executing start-step commands")
-
-		otherOut, err := c.run(c.repo, "task", "create", "OTHER", "--workflow", "blockers", "--reason", "unrelated")
-		require.NoError(t, err, otherOut)
-
-		blockCh := startCLI(t, c.env, releaseGate, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
-		select {
-		case res := <-blockCh:
-			releaseGate()
-			require.Failf(t, "task block completed before task advance released LockTask", "err=%v out=%s", res.err, res.out)
-		case <-time.After(150 * time.Millisecond):
-		}
-
+	blockCh := startCLI(t, c.env, releaseGate, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
+	var blockRes cliResult
+	select {
+	case blockRes = <-blockCh:
+	case <-time.After(10 * time.Second):
 		releaseGate()
+		require.Fail(t, "timed out waiting for task block to commit while task advance runs its start-step program")
+	}
+	require.NoError(t, blockRes.err, blockRes.out)
+	blockView := decodeBlockedView(t, blockRes.out)
+	assert.Equal(t, "blocked", blockView.Kind)
+	require.Len(t, blockView.BlockedBy, 2)
+	assertBlockerEntry(t, blockView.BlockedBy[0], "TASK-A", strPtr("done"), true)
+	assertBlockerEntry(t, blockView.BlockedBy[1], "TASK-C", strPtr("work"), false)
 
-		advRes := <-advCh
-		require.NoError(t, advRes.err, advRes.out)
+	releaseGate()
 
-		blockRes := <-blockCh
-		require.Error(t, blockRes.err, blockRes.out)
-		assert.Contains(t, blockRes.out, "work")
+	advRes := <-advCh
+	require.Error(t, advRes.err, advRes.out)
+	assert.Contains(t, advRes.out, "TASK-C")
+	assert.Greater(t, c.ran(t), ranBefore, "start-step program having run before write-transaction refusal is accepted")
 
-		bView := showBlockedView(t, c.env, "TASK-B")
-		require.NotNil(t, bView.Step)
-		assert.Equal(t, "work", *bView.Step)
-		require.Len(t, bView.BlockedBy, 1)
-		assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("done"), true)
-	})
+	bView := showBlockedView(t, c.env, "TASK-B")
+	assert.Equal(t, "blocked", bView.Kind)
+	assert.Nil(t, bView.Step)
+	require.Len(t, bView.BlockedBy, 2)
+	assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("done"), true)
+	assertBlockerEntry(t, bView.BlockedBy[1], "TASK-C", strPtr("work"), false)
 }
 
 func TestTaskDeleteWithBlockers(t *testing.T) {

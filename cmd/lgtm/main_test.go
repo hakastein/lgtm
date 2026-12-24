@@ -178,16 +178,22 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 )
+
+func waitForFile(path string) {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 
 func main() {
 	out := flag.String("out", "", "")
 	appendTo := flag.String("append", "", "")
 	errOut := flag.String("err", "", "")
-	waitFile := flag.String("wait-file", "", "")
-	gateDir := flag.String("gate-dir", "", "")
 	code := flag.Int("exit", 0, "")
 	flag.Parse()
 	if *appendTo != "" {
@@ -198,33 +204,25 @@ func main() {
 		fmt.Fprintln(f, "ran")
 		f.Close()
 	}
-	if *gateDir != "" {
-		var slot int
-		for ; ; slot++ {
-			claim := filepath.Join(*gateDir, fmt.Sprintf("entered-%d", slot))
-			f, err := os.OpenFile(claim, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if args := flag.Args(); len(args) > 0 {
+		if len(args)%2 != 0 {
+			os.Exit(97)
+		}
+		claimed := false
+		for i := 0; i < len(args); i += 2 {
+			f, err := os.OpenFile(args[i], os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 			if err == nil {
 				f.Close()
+				waitForFile(args[i+1])
+				claimed = true
 				break
 			}
 			if !errors.Is(err, os.ErrExist) {
 				os.Exit(98)
 			}
 		}
-		release := filepath.Join(*gateDir, fmt.Sprintf("release-%d", slot))
-		for {
-			if _, err := os.Stat(release); err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	if *waitFile != "" {
-		for {
-			if _, err := os.Stat(*waitFile); err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !claimed {
+			os.Exit(96)
 		}
 	}
 	if *out != "" {

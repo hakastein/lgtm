@@ -654,26 +654,112 @@ exports.workflow = () => {
 	})
 }
 
-func TestTaskAdvanceRefusesNewBlockerAddedDuringStartStepProgram(t *testing.T) {
-	c := newCommandSpace(t)
-	gateFile := filepath.Join(t.TempDir(), "release-enter-step")
-	releaseGate := func() { _ = os.WriteFile(gateFile, []byte("go\n"), 0o644) }
-	t.Cleanup(releaseGate)
+type gateSlot struct {
+	entered string
+	release string
+}
 
-	writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
-	writeWorkflow(t, c.repo, "slow", c.js()+"const GATE = "+strconv.Quote(gateFile)+";\n"+`
+type stepGates struct {
+	slots []gateSlot
+}
+
+func newStepGates(t *testing.T, n int) *stepGates {
+	t.Helper()
+	dir := t.TempDir()
+	slots := make([]gateSlot, n)
+	for i := range n {
+		slots[i] = gateSlot{
+			entered: filepath.Join(dir, fmt.Sprintf("entered-%d", i)),
+			release: filepath.Join(dir, fmt.Sprintf("release-%d", i)),
+		}
+	}
+	g := &stepGates{slots: slots}
+	t.Cleanup(g.releaseAll)
+	return g
+}
+
+func (g *stepGates) release(slot int) {
+	_ = os.WriteFile(g.slots[slot].release, []byte("go\n"), 0o644)
+}
+
+func (g *stepGates) releaseAll() {
+	for i := range g.slots {
+		g.release(i)
+	}
+}
+
+func (g *stepGates) args() []string {
+	out := make([]string, 0, len(g.slots)*2)
+	for _, s := range g.slots {
+		out = append(out, s.entered, s.release)
+	}
+	return out
+}
+
+func (g *stepGates) waitEntered(t *testing.T, slot int, ch <-chan cliResult) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(g.slots[slot].entered); err == nil {
+			return
+		}
+		select {
+		case res := <-ch:
+			require.Failf(t, "CLI command exited before claiming start-step gate", "slot=%d err=%v out=%s", slot, res.err, res.out)
+		default:
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.Failf(t, "timed out waiting for start-step gate claim", "slot=%d", slot)
+}
+
+func waitForCLI(t *testing.T, ch <-chan cliResult, label string) cliResult {
+	t.Helper()
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(10 * time.Second):
+		require.Failf(t, "timed out waiting for CLI command", "%s", label)
+		return cliResult{}
+	}
+}
+
+func gatedStartWorkflow(t *testing.T, c commandSpace, name string, gates *stepGates) string {
+	t.Helper()
+	gateArgs, err := json.Marshal(gates.args())
+	require.NoError(t, err)
+	return c.js() + "const GATE_ARGS = " + string(gateArgs) + ";\n" + `
 const { Workflow, Step, Role } = require("lgtm");
-const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER, "-wait-file", GATE]));
-exports.description = "Workflow whose start step pauses on a gate file";
+const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER].concat(GATE_ARGS)));
+const rev = new Role("dev");
+exports.description = "Workflow whose start step pauses on gate files";
 exports.workflow = () => {
-  const wf = new Workflow("slow");
-  wf.addStep("work", new Step(dev.slot("do work").addOutcome("DONE", "finished")));
+  const wf = new Workflow(` + strconv.Quote(name) + `);
+  wf.addStep("work", new Step(
+    dev.slot("do work")
+      .addOutcome("NEXT", "to review")
+      .addOutcome("DONE", "finished")
+  ));
+  wf.addStep("review", new Step(
+    rev.slot("review work")
+      .addOutcome("DONE", "finished")
+  ));
   wf.addExit("done");
   wf.setStartStep("work");
+  wf.addTransition("work", "review", "NEXT");
   wf.addTransition("work", "done", "DONE");
+  wf.addTransition("review", "done", "DONE");
   return wf;
 };
-`)
+`
+}
+
+func TestTaskAdvanceRefusesNewBlockerAddedDuringStartStepProgram(t *testing.T) {
+	c := newCommandSpace(t)
+	gates := newStepGates(t, 1)
+
+	writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
+	writeWorkflow(t, c.repo, "slow", gatedStartWorkflow(t, c, "slow", gates))
 	startRun(t, c.env)
 
 	out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
@@ -683,27 +769,20 @@ exports.workflow = () => {
 	out, err = c.run(c.repo, "task", "create", "TASK-C", "--workflow", "blockers", "--reason", "active blocker")
 	require.NoError(t, err, out)
 
-	out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "slow", "--reason", "slow start", "--blocked-by", "TASK-A")
-	require.NoError(t, err, out)
+	createCh := startCLI(t, c.env, gates.releaseAll, "task", "create", "TASK-B", "--workflow", "slow", "--reason", "slow start", "--blocked-by", "TASK-A")
+	createRes := waitForCLI(t, createCh, "task create TASK-B")
+	require.NoError(t, createRes.err, createRes.out)
+	createView := decodeBlockedView(t, createRes.out)
+	assert.Equal(t, "blocked", createView.Kind)
+	assert.Nil(t, createView.Step)
 
 	ranBefore := c.ran(t)
-	advCh := startCLI(t, c.env, releaseGate, "task", "advance", "TASK-B")
+	advCh := startCLI(t, c.env, gates.releaseAll, "task", "advance", "TASK-B")
+	gates.waitEntered(t, 0, advCh)
+	assert.Equal(t, ranBefore+1, c.ran(t), "start-step program must have started before waiting on gate")
 
-	// buildTestCmd appends to MARKER before waiting on GATE, so ran > ranBefore proves the start-step program is running.
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) && c.ran(t) == ranBefore {
-		time.Sleep(10 * time.Millisecond)
-	}
-	require.Greater(t, c.ran(t), ranBefore, "timed out waiting for task advance to start its first step program")
-
-	blockCh := startCLI(t, c.env, releaseGate, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
-	var blockRes cliResult
-	select {
-	case blockRes = <-blockCh:
-	case <-time.After(10 * time.Second):
-		releaseGate()
-		require.Fail(t, "timed out waiting for task block to commit while task advance runs its start-step program")
-	}
+	blockCh := startCLI(t, c.env, gates.releaseAll, "task", "block", "TASK-B", "--blocked-by", "TASK-C")
+	blockRes := waitForCLI(t, blockCh, "task block TASK-B")
 	require.NoError(t, blockRes.err, blockRes.out)
 	blockView := decodeBlockedView(t, blockRes.out)
 	assert.Equal(t, "blocked", blockView.Kind)
@@ -711,9 +790,9 @@ exports.workflow = () => {
 	assertBlockerEntry(t, blockView.BlockedBy[0], "TASK-A", strPtr("done"), true)
 	assertBlockerEntry(t, blockView.BlockedBy[1], "TASK-C", strPtr("work"), false)
 
-	releaseGate()
+	gates.release(0)
 
-	advRes := <-advCh
+	advRes := waitForCLI(t, advCh, "task advance TASK-B")
 	require.Error(t, advRes.err, advRes.out)
 	assert.Contains(t, advRes.out, "TASK-C")
 	assert.Greater(t, c.ran(t), ranBefore, "start-step program having run before write-transaction refusal is accepted")
@@ -726,107 +805,82 @@ exports.workflow = () => {
 	assertBlockerEntry(t, bView.BlockedBy[1], "TASK-C", strPtr("work"), false)
 }
 
-func TestTaskAdvanceRefusesOverlappingStartAfterTaskEnded(t *testing.T) {
-	c := newCommandSpace(t)
-	gateDir := t.TempDir()
-	releaseSlot := func(slot int) {
-		_ = os.WriteFile(filepath.Join(gateDir, fmt.Sprintf("release-%d", slot)), []byte("go\n"), 0o644)
-	}
-	releaseAll := func() {
-		releaseSlot(0)
-		releaseSlot(1)
-	}
-	t.Cleanup(releaseAll)
-
-	writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
-	writeWorkflow(t, c.repo, "gated", c.js()+"const GATE_DIR = "+strconv.Quote(gateDir)+";\n"+`
-const { Workflow, Step, Role } = require("lgtm");
-const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER, "-gate-dir", GATE_DIR]));
-exports.description = "Workflow whose start step pauses on per-invocation gate files";
-exports.workflow = () => {
-  const wf = new Workflow("gated");
-  wf.addStep("work", new Step(dev.slot("do work").addOutcome("DONE", "finished")));
-  wf.addExit("done");
-  wf.setStartStep("work");
-  wf.addTransition("work", "done", "DONE");
-  return wf;
-};
-`)
-	startRun(t, c.env)
-
-	out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
-	require.NoError(t, err, out)
-	finishTask(t, c.env, "TASK-A", "DONE")
-
-	out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "gated", "--reason", "concurrent start", "--blocked-by", "TASK-A")
-	require.NoError(t, err, out)
-
-	waitForGate := func(slot int, ch <-chan cliResult) {
-		t.Helper()
-		claim := filepath.Join(gateDir, fmt.Sprintf("entered-%d", slot))
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(claim); err == nil {
-				return
-			}
-			select {
-			case res := <-ch:
-				releaseAll()
-				require.Failf(t, "task advance exited before claiming start-step gate", "slot=%d err=%v out=%s", slot, res.err, res.out)
-			default:
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		releaseAll()
-		require.Failf(t, "timed out waiting for start-step gate claim", "slot=%d", slot)
-	}
-	waitForCLI := func(ch <-chan cliResult, label string) cliResult {
-		t.Helper()
-		select {
-		case res := <-ch:
-			return res
-		case <-time.After(10 * time.Second):
-			releaseAll()
-			require.Failf(t, "timed out waiting for CLI command", "%s", label)
-			return cliResult{}
-		}
+func TestTaskAdvanceRefusesOverlappingStart(t *testing.T) {
+	cases := []struct {
+		name     string
+		outcome  string
+		wantKind string
+		wantStep string
+	}{
+		{
+			name:     "after task advances to later active step",
+			outcome:  "NEXT",
+			wantKind: "agent",
+			wantStep: "review",
+		},
+		{
+			name:     "after task reaches exit",
+			outcome:  "DONE",
+			wantKind: "exit",
+			wantStep: "done",
+		},
 	}
 
-	ranBefore := c.ran(t)
-	adv1Ch := startCLI(t, c.env, releaseAll, "task", "advance", "TASK-B")
-	waitForGate(0, adv1Ch)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCommandSpace(t)
+			gates := newStepGates(t, 2)
 
-	adv2Ch := startCLI(t, c.env, releaseAll, "task", "advance", "TASK-B")
-	waitForGate(1, adv2Ch)
-	assert.Equal(t, ranBefore+2, c.ran(t), "both overlapping task advance calls ran the start-step program")
+			writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
+			writeWorkflow(t, c.repo, "gated", gatedStartWorkflow(t, c, "gated", gates))
+			startRun(t, c.env)
 
-	releaseSlot(0)
-	adv1Res := waitForCLI(adv1Ch, "first task advance")
-	require.NoError(t, adv1Res.err, adv1Res.out)
-	adv1View := decodeBlockedView(t, adv1Res.out)
-	require.NotNil(t, adv1View.Step)
-	assert.Equal(t, "work", *adv1View.Step)
+			out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
+			require.NoError(t, err, out)
+			finishTask(t, c.env, "TASK-A", "DONE")
 
-	finishTask(t, c.env, "TASK-B", "DONE")
-	endedView := showBlockedView(t, c.env, "TASK-B")
-	assert.Equal(t, "exit", endedView.Kind)
-	require.NotNil(t, endedView.Step)
-	assert.Equal(t, "done", *endedView.Step)
+			createCh := startCLI(t, c.env, gates.releaseAll, "task", "create", "TASK-B", "--workflow", "gated", "--reason", "concurrent start", "--blocked-by", "TASK-A")
+			createRes := waitForCLI(t, createCh, "task create TASK-B")
+			require.NoError(t, createRes.err, createRes.out)
+			createView := decodeBlockedView(t, createRes.out)
+			assert.Equal(t, "blocked", createView.Kind)
+			assert.Nil(t, createView.Step)
 
-	releaseSlot(1)
-	adv2Res := waitForCLI(adv2Ch, "second task advance")
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, adv2Res.err, &exitErr, adv2Res.out)
-	assert.Equal(t, 1, exitErr.ExitCode(), adv2Res.out)
-	assert.Contains(t, adv2Res.out, "TASK-B")
-	assert.Contains(t, adv2Res.out, "done")
+			ranBefore := c.ran(t)
+			adv1Ch := startCLI(t, c.env, gates.releaseAll, "task", "advance", "TASK-B")
+			gates.waitEntered(t, 0, adv1Ch)
 
-	afterView := showBlockedView(t, c.env, "TASK-B")
-	assert.Equal(t, "exit", afterView.Kind)
-	require.NotNil(t, afterView.Step)
-	assert.Equal(t, "done", *afterView.Step)
-	require.Len(t, afterView.BlockedBy, 1)
-	assertBlockerEntry(t, afterView.BlockedBy[0], "TASK-A", strPtr("done"), true)
+			adv2Ch := startCLI(t, c.env, gates.releaseAll, "task", "advance", "TASK-B")
+			gates.waitEntered(t, 1, adv2Ch)
+			assert.Equal(t, ranBefore+2, c.ran(t), "both overlapping task advance calls ran the start-step program")
+
+			gates.release(0)
+			adv1Res := waitForCLI(t, adv1Ch, "first task advance")
+			require.NoError(t, adv1Res.err, adv1Res.out)
+			adv1View := decodeBlockedView(t, adv1Res.out)
+			require.NotNil(t, adv1View.Step)
+			assert.Equal(t, "work", *adv1View.Step)
+
+			finishTask(t, c.env, "TASK-B", tc.outcome)
+			beforeSecondView := showBlockedView(t, c.env, "TASK-B")
+			assert.Equal(t, tc.wantKind, beforeSecondView.Kind)
+			require.NotNil(t, beforeSecondView.Step)
+			assert.Equal(t, tc.wantStep, *beforeSecondView.Step)
+
+			gates.release(1)
+			adv2Res := waitForCLI(t, adv2Ch, "second task advance")
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, adv2Res.err, &exitErr, adv2Res.out)
+			assert.Equal(t, 1, exitErr.ExitCode(), adv2Res.out)
+
+			afterView := showBlockedView(t, c.env, "TASK-B")
+			assert.Equal(t, tc.wantKind, afterView.Kind)
+			require.NotNil(t, afterView.Step)
+			assert.Equal(t, tc.wantStep, *afterView.Step)
+			require.Len(t, afterView.BlockedBy, 1)
+			assertBlockerEntry(t, afterView.BlockedBy[0], "TASK-A", strPtr("done"), true)
+		})
+	}
 }
 
 func TestTaskDeleteWithBlockers(t *testing.T) {

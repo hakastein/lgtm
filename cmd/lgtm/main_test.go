@@ -174,9 +174,11 @@ func buildTestCmd(t *testing.T) string {
 	const code = `package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -185,6 +187,7 @@ func main() {
 	appendTo := flag.String("append", "", "")
 	errOut := flag.String("err", "", "")
 	waitFile := flag.String("wait-file", "", "")
+	gateDir := flag.String("gate-dir", "", "")
 	code := flag.Int("exit", 0, "")
 	flag.Parse()
 	if *appendTo != "" {
@@ -194,6 +197,27 @@ func main() {
 		}
 		fmt.Fprintln(f, "ran")
 		f.Close()
+	}
+	if *gateDir != "" {
+		var slot int
+		for ; ; slot++ {
+			claim := filepath.Join(*gateDir, fmt.Sprintf("entered-%d", slot))
+			f, err := os.OpenFile(claim, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+			if err == nil {
+				f.Close()
+				break
+			}
+			if !errors.Is(err, os.ErrExist) {
+				os.Exit(98)
+			}
+		}
+		release := filepath.Join(*gateDir, fmt.Sprintf("release-%d", slot))
+		for {
+			if _, err := os.Stat(release); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	if *waitFile != "" {
 		for {

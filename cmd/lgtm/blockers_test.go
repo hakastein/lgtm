@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -722,6 +724,109 @@ exports.workflow = () => {
 	require.Len(t, bView.BlockedBy, 2)
 	assertBlockerEntry(t, bView.BlockedBy[0], "TASK-A", strPtr("done"), true)
 	assertBlockerEntry(t, bView.BlockedBy[1], "TASK-C", strPtr("work"), false)
+}
+
+func TestTaskAdvanceRefusesOverlappingStartAfterTaskEnded(t *testing.T) {
+	c := newCommandSpace(t)
+	gateDir := t.TempDir()
+	releaseSlot := func(slot int) {
+		_ = os.WriteFile(filepath.Join(gateDir, fmt.Sprintf("release-%d", slot)), []byte("go\n"), 0o644)
+	}
+	releaseAll := func() {
+		releaseSlot(0)
+		releaseSlot(1)
+	}
+	t.Cleanup(releaseAll)
+
+	writeWorkflow(t, c.repo, "blockers", blockersWorkflow(c))
+	writeWorkflow(t, c.repo, "gated", c.js()+"const GATE_DIR = "+strconv.Quote(gateDir)+";\n"+`
+const { Workflow, Step, Role } = require("lgtm");
+const dev = new Role("dev", (b) => b.addCommand(HELPER, ["-out", "started", "-append", MARKER, "-gate-dir", GATE_DIR]));
+exports.description = "Workflow whose start step pauses on per-invocation gate files";
+exports.workflow = () => {
+  const wf = new Workflow("gated");
+  wf.addStep("work", new Step(dev.slot("do work").addOutcome("DONE", "finished")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE");
+  return wf;
+};
+`)
+	startRun(t, c.env)
+
+	out, err := c.run(c.repo, "task", "create", "TASK-A", "--workflow", "blockers", "--reason", "done root")
+	require.NoError(t, err, out)
+	finishTask(t, c.env, "TASK-A", "DONE")
+
+	out, err = c.run(c.repo, "task", "create", "TASK-B", "--workflow", "gated", "--reason", "concurrent start", "--blocked-by", "TASK-A")
+	require.NoError(t, err, out)
+
+	waitForGate := func(slot int, ch <-chan cliResult) {
+		t.Helper()
+		claim := filepath.Join(gateDir, fmt.Sprintf("entered-%d", slot))
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(claim); err == nil {
+				return
+			}
+			select {
+			case res := <-ch:
+				releaseAll()
+				require.Failf(t, "task advance exited before claiming start-step gate", "slot=%d err=%v out=%s", slot, res.err, res.out)
+			default:
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		releaseAll()
+		require.Failf(t, "timed out waiting for start-step gate claim", "slot=%d", slot)
+	}
+	waitForCLI := func(ch <-chan cliResult, label string) cliResult {
+		t.Helper()
+		select {
+		case res := <-ch:
+			return res
+		case <-time.After(10 * time.Second):
+			releaseAll()
+			require.Failf(t, "timed out waiting for CLI command", "%s", label)
+			return cliResult{}
+		}
+	}
+
+	ranBefore := c.ran(t)
+	adv1Ch := startCLI(t, c.env, releaseAll, "task", "advance", "TASK-B")
+	waitForGate(0, adv1Ch)
+
+	adv2Ch := startCLI(t, c.env, releaseAll, "task", "advance", "TASK-B")
+	waitForGate(1, adv2Ch)
+	assert.Equal(t, ranBefore+2, c.ran(t), "both overlapping task advance calls ran the start-step program")
+
+	releaseSlot(0)
+	adv1Res := waitForCLI(adv1Ch, "first task advance")
+	require.NoError(t, adv1Res.err, adv1Res.out)
+	adv1View := decodeBlockedView(t, adv1Res.out)
+	require.NotNil(t, adv1View.Step)
+	assert.Equal(t, "work", *adv1View.Step)
+
+	finishTask(t, c.env, "TASK-B", "DONE")
+	endedView := showBlockedView(t, c.env, "TASK-B")
+	assert.Equal(t, "exit", endedView.Kind)
+	require.NotNil(t, endedView.Step)
+	assert.Equal(t, "done", *endedView.Step)
+
+	releaseSlot(1)
+	adv2Res := waitForCLI(adv2Ch, "second task advance")
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, adv2Res.err, &exitErr, adv2Res.out)
+	assert.Equal(t, 1, exitErr.ExitCode(), adv2Res.out)
+	assert.Contains(t, adv2Res.out, "TASK-B")
+	assert.Contains(t, adv2Res.out, "done")
+
+	afterView := showBlockedView(t, c.env, "TASK-B")
+	assert.Equal(t, "exit", afterView.Kind)
+	require.NotNil(t, afterView.Step)
+	assert.Equal(t, "done", *afterView.Step)
+	require.Len(t, afterView.BlockedBy, 1)
+	assertBlockerEntry(t, afterView.BlockedBy[0], "TASK-A", strPtr("done"), true)
 }
 
 func TestTaskDeleteWithBlockers(t *testing.T) {

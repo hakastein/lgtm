@@ -299,18 +299,6 @@ func taskBlockCmd() *cobra.Command {
 			if err := w.find(id); err != nil {
 				return err
 			}
-			unlock, err := w.database.LockTask(w.id, id)
-			if err != nil {
-				return err
-			}
-			defer unlock()
-			w.state, err = w.db.State(w.id)
-			if err != nil {
-				return err
-			}
-			if err := w.find(id); err != nil {
-				return err
-			}
 			if err := workflow.CheckSDKVersion(w.task.SDKVersion); err != nil {
 				return err
 			}
@@ -855,18 +843,6 @@ func taskAdvanceCmd() *cobra.Command {
 			if err := w.find(id); err != nil {
 				return err
 			}
-			unlock, err := w.database.LockTask(w.id, id)
-			if err != nil {
-				return err
-			}
-			defer unlock()
-			w.state, err = w.db.State(w.id)
-			if err != nil {
-				return err
-			}
-			if err := w.find(id); err != nil {
-				return err
-			}
 			if err := workflow.CheckSDKVersion(w.task.SDKVersion); err != nil {
 				return err
 			}
@@ -1082,11 +1058,6 @@ func taskDeleteCmd() *cobra.Command {
 			if err := w.find(id); err != nil {
 				return err
 			}
-			unlock, err := w.database.LockTask(w.id, id)
-			if err != nil {
-				return err
-			}
-			defer unlock()
 			return w.apply("task delete", id, func(tx *store.Tx) error {
 				g, err := tx.BlockerGraph()
 				if err != nil {

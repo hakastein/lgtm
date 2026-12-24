@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"errors"
@@ -165,27 +164,6 @@ func (db *DB) StartRun(repo string, call Call) (int64, error) {
 		return 0, err
 	}
 	return run, tx.Commit()
-}
-
-// TaskLockPath returns the per-task lock file path under the database directory.
-// Hashing id avoids case-folding collisions and reserved filenames across platforms.
-func TaskLockPath(dbPath string, run int64, id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(filepath.Dir(dbPath), "locks", fmt.Sprintf("%d-%x.lock", run, sum[:16]))
-}
-
-// LockTask serializes per-task lifecycle commands across processes without holding SQLite's write lock.
-// Acquire LockTask strictly before DB.Change; lock files are never unlinked on unlock.
-func (db *DB) LockTask(run int64, id string) (func() error, error) {
-	path := TaskLockPath(db.Path, run, id)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
-	}
-	lock := flock.New(path)
-	if err := lock.Lock(); err != nil {
-		return nil, err
-	}
-	return lock.Unlock, nil
 }
 
 // Tx is a change of the state of a run. Only Change makes one, and it records the change's call before it commits,

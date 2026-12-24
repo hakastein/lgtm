@@ -39,9 +39,9 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			[]string{"prepare", "design", "development", "review", "root-cause", "qa", "root-cause", "ci"},
 		},
 		{
-			"the owner gets the task after two rounds of fixes", "task.js",
-			[]string{"DONE", "NO_TESTS", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX"},
-			[]string{"prepare", "design", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "stuck"},
+			"the owner gets the task after four rounds of fixes", "task.js",
+			[]string{"DONE", "NO_TESTS", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX"},
+			[]string{"prepare", "design", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "stuck"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

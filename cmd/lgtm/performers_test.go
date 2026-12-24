@@ -137,3 +137,63 @@ func TestLaunchWithNoHarnessesEntryRunsInTheHarnessOfTheOrchestrator(t *testing.
 		})
 	}
 }
+
+func TestEffortOfAModelIsPrintedWithItsLaunchAndHelper(t *testing.T) {
+	w := workspace(t, "", "models:\n  architect: [{model: opus, effort: high}]\n  writer: [{model: neon, effort: low}]\n  reviewer: [opus]\n")
+	by := createAs(t, w, "claude")
+
+	assert.Equal(t, "opus", by["architect"].Model)
+	assert.Equal(t, "high", by["architect"].Effort)
+	require.Len(t, by["architect"].Helpers, 1)
+	assert.Equal(t, "neon", by["architect"].Helpers[0].Model)
+	assert.Equal(t, "low", by["architect"].Helpers[0].Effort)
+	assert.Equal(t, "opus", by["reviewer"].Model)
+	assert.Empty(t, by["reviewer"].Effort)
+}
+
+func TestOneModelAtTwoEffortsRunsAsTwoLaunches(t *testing.T) {
+	w := workspace(t, "", "models:\n  reviewer: [{model: opus, effort: high}, {model: opus, effort: low}, neon]\n")
+	writeWorkflow(t, w.repo, "performers", performersWorkflow)
+	startRun(t, w)
+	out, err := w.run(w.repo, "task", "create", "T-1", "--workflow", "performers", "--reason", "efforts")
+	require.NoError(t, err, out)
+
+	report := func(model string) (string, error) {
+		return w.run(w.repo, "task", "report", "T-1", "reviewer", "DONE", "--model", model, "--file", writeAnswerFile(t, model+"\n"))
+	}
+	out, err = report("opus")
+	require.Error(t, err, "opus alone names two launches")
+	assert.Contains(t, out, "opus high, opus low, neon")
+	out, err = report("opus high")
+	require.NoError(t, err, out)
+
+	out, err = w.run(w.repo, "task", "relaunch", "T-1", "reviewer", "--model", "opus low")
+	require.NoError(t, err, out)
+	var relaunched parsedLaunch
+	require.NoError(t, yaml.Unmarshal([]byte(out), &relaunched), out)
+	assert.Equal(t, "opus", relaunched.Model)
+	assert.Equal(t, "low", relaunched.Effort)
+
+	out, err = w.run(w.repo, "task", "show", "T-1")
+	require.NoError(t, err, out)
+	var view parsedTaskView
+	require.NoError(t, yaml.Unmarshal([]byte(out), &view), out)
+	status, briefs := map[string]string{}, map[string]bool{}
+	for _, l := range view.Launches {
+		if l.Slot == "reviewer" {
+			status[l.Model+"/"+l.Effort] = l.Status
+			briefs[l.Brief] = true
+		}
+	}
+	assert.Equal(t, map[string]string{"opus/high": "reported", "opus/low": "pending", "neon/": "pending"}, status)
+	assert.Len(t, briefs, 3, "each launch has a brief of its own")
+}
+
+func TestReportAcceptsTheModelAloneWhenOneLaunchRunsIt(t *testing.T) {
+	w := workspace(t, "", "models:\n  reviewer: [{model: opus, effort: high}]\n")
+	createAs(t, w, "claude")
+
+	out, err := w.run(w.repo, "task", "report", "T-1", "reviewer", "DONE", "--model", "opus", "--file", writeAnswerFile(t, "ok\n"))
+
+	require.NoError(t, err, out)
+}

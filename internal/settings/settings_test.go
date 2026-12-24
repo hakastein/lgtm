@@ -61,9 +61,9 @@ allowed-programs: [git, go]
 
 	require.NoError(t, err)
 	assert.Equal(t, "SOUL.md", s.Soul)
-	assert.Equal(t, []string{"sonnet high"}, s.Models["default"])
-	assert.Equal(t, []string{"neon high"}, s.Models["architect"])
-	assert.Equal(t, []string{"opus high", "neon high"}, s.Models["reviewer"])
+	assert.Equal(t, []settings.Model{{Name: "sonnet high"}}, s.Models["default"])
+	assert.Equal(t, []settings.Model{{Name: "neon high"}}, s.Models["architect"])
+	assert.Equal(t, []settings.Model{{Name: "opus high"}, {Name: "neon high"}}, s.Models["reviewer"])
 	assert.Equal(t, "codex", s.Harnesses["qa"])
 	assert.Equal(t, []string{"git", "go"}, s.AllowedPrograms)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
@@ -244,12 +244,12 @@ harnesses:
 	s, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"m-wf-step-slot"}, s.ResolveModels("feature", "review", "task-check", "reviewer"))
-	assert.Equal(t, []string{"m-wf-step-role"}, s.ResolveModels("feature", "review", "other-slot", "reviewer"))
-	assert.Equal(t, []string{"m-step-slot"}, s.ResolveModels("bugfix", "review", "task-check", "reviewer"))
-	assert.Equal(t, []string{"m-step-role"}, s.ResolveModels("bugfix", "review", "other-slot", "reviewer"))
-	assert.Equal(t, []string{"m-role"}, s.ResolveModels("bugfix", "audit", "other-slot", "reviewer"))
-	assert.Equal(t, []string{"m-default"}, s.ResolveModels("bugfix", "audit", "other-slot", "developer"))
+	assert.Equal(t, []settings.Model{{Name: "m-wf-step-slot"}}, s.ResolveModels("feature", "review", "task-check", "reviewer"))
+	assert.Equal(t, []settings.Model{{Name: "m-wf-step-role"}}, s.ResolveModels("feature", "review", "other-slot", "reviewer"))
+	assert.Equal(t, []settings.Model{{Name: "m-step-slot"}}, s.ResolveModels("bugfix", "review", "task-check", "reviewer"))
+	assert.Equal(t, []settings.Model{{Name: "m-step-role"}}, s.ResolveModels("bugfix", "review", "other-slot", "reviewer"))
+	assert.Equal(t, []settings.Model{{Name: "m-role"}}, s.ResolveModels("bugfix", "audit", "other-slot", "reviewer"))
+	assert.Equal(t, []settings.Model{{Name: "m-default"}}, s.ResolveModels("bugfix", "audit", "other-slot", "developer"))
 
 	assert.Equal(t, "codex", s.ResolveHarness("feature", "verify", "qa-smoke", "qa"))
 	assert.Equal(t, "claude", s.ResolveHarness("feature", "verify", "other", "qa"))
@@ -267,10 +267,26 @@ func TestLoadValidatesModelsAndHarnessesSelectorsAndEntries(t *testing.T) {
 		s, err := settings.Load(personalDir, repo)
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"provider/model"}, s.Models["default"])
+		assert.Equal(t, []settings.Model{{Name: "provider/model"}}, s.Models["default"])
+	})
+
+	t.Run("accepts one model at two efforts, also beside a bare name", func(t *testing.T) {
+		personalDir, repo := dirs(t)
+		write(t, filepath.Join(repo, settings.FileName),
+			"prices: prices.json\nmodels:\n  default: [{model: opus, effort: high}, {model: opus, effort: low}, {model: opus}, neon]\n")
+
+		s, err := settings.Load(personalDir, repo)
+
+		require.NoError(t, err)
+		assert.Equal(t, []settings.Model{{Name: "opus", Effort: "high"}, {Name: "opus", Effort: "low"}, {Name: "opus"}, {Name: "neon"}},
+			s.ResolveModels("task", "review", "reviewer", "reviewer"))
 	})
 
 	for name, doc := range map[string]string{
+		"effort without a model":        "models:\n  default: [{effort: high}]\n",
+		"blank effort":                  "models:\n  default: [{model: opus, effort: \" \"}]\n",
+		"duplicate model and effort":    "models:\n  default: [{model: opus, effort: high}, {model: opus, effort: high}]\n",
+		"multi-model effort with slash": "models:\n  default: [opus, {model: opus, effort: a/b}]\n",
 		"empty model list":              "models:\n  default: []\n",
 		"empty single model":            "models:\n  default: [\"\"]\n",
 		"whitespace single model":       "models:\n  default: [\"   \"]\n",
@@ -574,6 +590,6 @@ func TestLoadReadsThePersonalSettingsFromTheLgtmFolderOfTheHome(t *testing.T) {
 	s, err := settings.Load(personalDir, repo)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"from-home"}, s.Models["default"])
+	assert.Equal(t, []settings.Model{{Name: "from-home"}}, s.Models["default"])
 	assert.Equal(t, personalFile, s.Sources["models.default"])
 }

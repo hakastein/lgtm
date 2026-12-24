@@ -6,7 +6,7 @@ Describe a process once, and agents run it while you decide where it matters.
 
 The reference workflows describe a software development life cycle. You hand over tickets: a queue, or a parent item, such as an epic, with its children. For each ticket an architect designs the change within the architecture you set, and agents write the tests and the code, review it, use the result like its consumer, run CI and merge it into the default branch. Before anything they find is fixed, a separate agent finds its source, so a wrong structure is redesigned instead of patched. You pick how closely to watch: hear only from a ticket that got stuck, or review the code of every one. A finished parent item is checked as a whole, and you decide whether it is ready for a release.
 
-Each workflow is a JavaScript module built on the LGTM SDK (`require("lgtm")`) that says only what the process is, while the model and harness of every role, limits, hooks, and allowed programs live in lean YAML settings. `lgtm` snapshots every task's workflow at creation, validates declared outcomes on every report, enforces transition order and loop limits, runs the programs a step lists when a task enters it, and checks your setup before a run starts.
+Each workflow is a JavaScript module built on the LGTM SDK (`require("lgtm")`) that says only what the process is, while the model, effort and harness of every role, limits, hooks, and allowed programs live in lean YAML settings. `lgtm` snapshots every task's workflow at creation, validates declared outcomes on every report, enforces transition order and loop limits, runs the programs a step lists when a task enters it, and checks your setup before a run starts.
 
 The reference is three workflows in [skills/setup-lgtm/workflows/](skills/setup-lgtm/workflows/), with their roles in [roles.js](skills/setup-lgtm/workflows/roles.js):
 
@@ -87,7 +87,7 @@ The smallest working example that passes `lgtm check` (one minimal `lgtm.yaml` a
 ```yaml
 skill-dirs: [~/.claude/skills]
 models:
-  default: [sonnet high]
+  default: [{model: sonnet, effort: high}]
 prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
 ```
 

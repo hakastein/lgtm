@@ -807,22 +807,36 @@ func TestTaskAdvanceRefusesNewBlockerAddedDuringStartStepProgram(t *testing.T) {
 
 func TestTaskAdvanceRefusesOverlappingStart(t *testing.T) {
 	cases := []struct {
-		name     string
-		outcome  string
-		wantKind string
-		wantStep string
+		name          string
+		outcome       string
+		advanceBefore bool
+		wantKind      string
+		wantStep      string
+		wantAfterKind string
+		wantAfterStep string
 	}{
 		{
-			name:     "after task advances to later active step",
-			outcome:  "NEXT",
-			wantKind: "agent",
-			wantStep: "review",
+			name:          "while task remains on start step",
+			outcome:       "NEXT",
+			advanceBefore: false,
+			wantKind:      "agent",
+			wantStep:      "work",
+			wantAfterKind: "agent",
+			wantAfterStep: "review",
 		},
 		{
-			name:     "after task reaches exit",
-			outcome:  "DONE",
-			wantKind: "exit",
-			wantStep: "done",
+			name:          "after task advances to later active step",
+			outcome:       "NEXT",
+			advanceBefore: true,
+			wantKind:      "agent",
+			wantStep:      "review",
+		},
+		{
+			name:          "after task reaches exit",
+			outcome:       "DONE",
+			advanceBefore: true,
+			wantKind:      "exit",
+			wantStep:      "done",
 		},
 	}
 
@@ -861,7 +875,12 @@ func TestTaskAdvanceRefusesOverlappingStart(t *testing.T) {
 			require.NotNil(t, adv1View.Step)
 			assert.Equal(t, "work", *adv1View.Step)
 
-			finishTask(t, c.env, "TASK-B", tc.outcome)
+			if tc.advanceBefore {
+				finishTask(t, c.env, "TASK-B", tc.outcome)
+			} else {
+				out, err = c.run(c.repo, "task", "report", "TASK-B", "dev", tc.outcome, "--file", writeAnswerFile(t, tc.outcome+"\n"))
+				require.NoError(t, err, out)
+			}
 			beforeSecondView := showBlockedView(t, c.env, "TASK-B")
 			assert.Equal(t, tc.wantKind, beforeSecondView.Kind)
 			require.NotNil(t, beforeSecondView.Step)
@@ -879,6 +898,15 @@ func TestTaskAdvanceRefusesOverlappingStart(t *testing.T) {
 			assert.Equal(t, tc.wantStep, *afterView.Step)
 			require.Len(t, afterView.BlockedBy, 1)
 			assertBlockerEntry(t, afterView.BlockedBy[0], "TASK-A", strPtr("done"), true)
+
+			if tc.wantAfterStep != "" {
+				out, err = c.run(c.repo, "task", "advance", "TASK-B")
+				require.NoError(t, err, out)
+				nextView := decodeBlockedView(t, out)
+				assert.Equal(t, tc.wantAfterKind, nextView.Kind)
+				require.NotNil(t, nextView.Step)
+				assert.Equal(t, tc.wantAfterStep, *nextView.Step)
+			}
 		})
 	}
 }

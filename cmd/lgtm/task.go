@@ -28,11 +28,11 @@ import (
 func taskCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "task",
-		Short: "Create, inspect, list, report, relaunch, advance, or delete tasks",
+		Short: "Create, block, inspect, list, report, relaunch, advance, or delete tasks",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	c.AddCommand(taskCreateCmd(), taskShowCmd(), taskListCmd(), taskReportCmd(), taskRelaunchCmd(), taskAdvanceCmd(), taskDeleteCmd())
+	c.AddCommand(taskCreateCmd(), taskBlockCmd(), taskShowCmd(), taskListCmd(), taskReportCmd(), taskRelaunchCmd(), taskAdvanceCmd(), taskDeleteCmd())
 	return c
 }
 
@@ -94,6 +94,12 @@ type taskLaunchView struct {
 	Helpers            []taskHelperView  `yaml:"helpers,omitempty"`
 }
 
+type blockerView struct {
+	Task  string `yaml:"task"`
+	Step  string `yaml:"step,omitempty"`
+	Ended bool   `yaml:"ended"`
+}
+
 type taskView struct {
 	Task           string              `yaml:"task"`
 	Workflow       string              `yaml:"workflow"`
@@ -101,9 +107,10 @@ type taskView struct {
 	WorkflowDigest string              `yaml:"workflow-digest,omitempty"`
 	SDKVersion     int                 `yaml:"sdk-version,omitempty"`
 	Reason         string              `yaml:"reason,omitempty"`
-	Step           string              `yaml:"step"`
+	Step           string              `yaml:"step,omitempty"`
 	Round          int                 `yaml:"round,omitempty"`
-	Kind           workflow.StepKind   `yaml:"kind,omitempty"`
+	Kind           string              `yaml:"kind,omitempty"`
+	BlockedBy      []blockerView       `yaml:"blocked-by,omitempty"`
 	Soul           string              `yaml:"soul,omitempty"`
 	Worktree       string              `yaml:"worktree,omitempty"`
 	TaskFile       string              `yaml:"task-file,omitempty"`
@@ -137,11 +144,15 @@ func (h historyLine) MarshalYAML() (any, error) {
 
 func taskCreateCmd() *cobra.Command {
 	var wfName, reason string
+	var blockedBy []string
 	var v values
 	c := &cobra.Command{
-		Use:   "create <id> --workflow <name> --reason <text> [--set key=value]... [-f file]...",
-		Short: "Create a task on a workflow and print its initial step as YAML",
-		Args:  cobra.ExactArgs(1),
+		Use:   "create <id> --workflow <name> --reason <text> [--blocked-by <id>]... [--set key=value]... [-f file]...",
+		Short: "Create a task on a workflow and print its initial state as YAML",
+		Long: "Create task <id> on workflow <name> and print it as YAML.\n" +
+			"Without --blocked-by, the task enters the workflow's start step and runs its commands.\n" +
+			"With --blocked-by (repeatable), the task is created unstarted even when every named blocker has already reached an exit; run lgtm task advance once all blockers have ended to start it.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			if err := pipeline.CheckID(id); err != nil {
@@ -164,6 +175,13 @@ func taskCreateCmd() *cobra.Command {
 			}
 			if _, exists := w.state.Tasks[id]; exists {
 				return fmt.Errorf("task %s exists", id)
+			}
+			var cleanBlockers []string
+			if len(blockedBy) > 0 {
+				cleanBlockers, err = w.state.BlockerGraph().CheckBlockers(id, blockedBy)
+				if err != nil {
+					return err
+				}
 			}
 			personalDir, err := settings.PersonalDir()
 			if err != nil {
@@ -206,36 +224,142 @@ func taskCreateCmd() *cobra.Command {
 				StartStep:      snap.Graph.StartStep,
 				Reason:         reason,
 				SDKVersion:     snap.SDKVersion,
-				Step:           snap.Graph.StartStep,
+				Blockers:       cleanBlockers,
 			}
-			if err := enterStep(cmd.Context(), id, w.main, task, snap, w.settings.AllowedPrograms); err != nil {
-				return err
+			if len(cleanBlockers) == 0 {
+				task.Step = snap.Graph.StartStep
+				if err := enterStep(cmd.Context(), id, w.main, task, snap, w.settings.AllowedPrograms); err != nil {
+					return err
+				}
 			}
 			readings, err := usage.Readings(w.db, w.settings)
 			if err != nil {
 				return err
 			}
-			view, err := buildTaskView(id, w.main, task, snap, w.settings, readings)
+			view, err := buildTaskView(id, w.main, w.state.BlockerGraph(), task, snap, w.settings, readings)
 			if err != nil {
 				return err
 			}
-			if err := w.apply("task create", id, func(tx *store.Tx) error { return tx.CreateTask(id, task, snap, doc) }); err != nil {
+			var freshGraph *pipeline.BlockerGraph
+			if err := w.apply("task create", id, func(tx *store.Tx) error {
+				if len(cleanBlockers) > 0 {
+					g, err := tx.BlockerGraph()
+					if err != nil {
+						return err
+					}
+					freshBlockers, err := g.CheckBlockers(id, cleanBlockers)
+					if err != nil {
+						return err
+					}
+					task.Blockers = freshBlockers
+					freshGraph = g
+				}
+				return tx.CreateTask(id, task, snap, doc)
+			}); err != nil {
 				return err
+			}
+			if freshGraph != nil {
+				view.BlockedBy = buildBlockerViews(freshGraph, task.Blockers)
 			}
 			return encodeYAML(cmd.OutOrStdout(), view)
 		},
 	}
 	c.Flags().StringVar(&wfName, "workflow", "", "workflow name (from lgtm workflow list)")
 	c.Flags().StringVar(&reason, "reason", "", "why this workflow was chosen for this task")
+	c.Flags().StringArrayVar(&blockedBy, "blocked-by", nil, "task ID that must reach an exit before this task starts; repeat for more")
 	c.Flags().StringArrayVarP(&v.files, "values", "f", nil, "a settings file whose settings are task values; repeat to merge several in order")
 	c.Flags().StringArrayVar(&v.pairs, "set", nil, "a task value as key=value; repeat for more")
+	return c
+}
+
+func taskBlockCmd() *cobra.Command {
+	var blockedBy []string
+	c := &cobra.Command{
+		Use:   "block <id> --blocked-by <id>...",
+		Short: "Add blockers to a task that has not started yet and print it as YAML",
+		Long: "Add one or more blocker tasks to task <id> while it has not entered its start step, and print it as YAML.\n" +
+			"A task whose existing blockers have all reached exits still accepts new blockers until lgtm task advance starts it.\n" +
+			"Refuses tasks that have already started or ended, unknown blockers, and dependency cycles; adding an existing blocker succeeds with no change.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := args[0]
+			if err := pipeline.CheckID(id); err != nil {
+				return err
+			}
+			if len(blockedBy) == 0 {
+				return errors.New("task block: at least one --blocked-by is required")
+			}
+			db, err := openDB()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			w, err := writeRun(db)
+			if err != nil {
+				return err
+			}
+			if err := w.find(id); err != nil {
+				return err
+			}
+			if err := workflow.CheckSDKVersion(w.task.SDKVersion); err != nil {
+				return err
+			}
+			if err := w.load(); err != nil {
+				return err
+			}
+			snap, err := w.db.TaskSnapshot(w.id, id)
+			if err != nil {
+				return err
+			}
+			readings, err := usage.Readings(w.db, w.settings)
+			if err != nil {
+				return err
+			}
+			var freshGraph *pipeline.BlockerGraph
+			if err := w.apply("task block", id, func(tx *store.Tx) error {
+				g, err := tx.BlockerGraph()
+				if err != nil {
+					return err
+				}
+				fresh, err := g.Find(id)
+				if err != nil {
+					return err
+				}
+				if fresh.Ended() {
+					return fmt.Errorf("cannot block task %s: already ended at %q", id, fresh.Step)
+				}
+				if fresh.Started() {
+					return fmt.Errorf("cannot block task %s: already started at step %q", id, fresh.Step)
+				}
+				clean, err := g.CheckBlockers(id, blockedBy)
+				if err != nil {
+					return err
+				}
+				if err := tx.AddBlockers(id, clean); err != nil {
+					return err
+				}
+				g.AddBlockers(id, clean)
+				freshGraph = g
+				return nil
+			}); err != nil {
+				return err
+			}
+			w.task.Blockers = freshGraph.Tasks[id].Blockers
+			view, err := buildTaskView(id, w.main, freshGraph, w.task, snap, w.settings, readings)
+			if err != nil {
+				return err
+			}
+			return encodeYAML(cmd.OutOrStdout(), view)
+		},
+	}
+	c.Flags().StringArrayVar(&blockedBy, "blocked-by", nil, "task ID that must reach an exit before this task starts; repeat for more")
 	return c
 }
 
 func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Print a task at its current step as YAML",
+		Short: "Print a task's current state as YAML",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -265,7 +389,7 @@ func taskShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			view, err := buildTaskView(id, r.main, r.task, snap, r.settings, readings)
+			view, err := buildTaskView(id, r.main, r.state.BlockerGraph(), r.task, snap, r.settings, readings)
 			if err != nil {
 				return err
 			}
@@ -290,22 +414,29 @@ func taskListCmd() *cobra.Command {
 				return err
 			}
 			type row struct {
-				Task     string `yaml:"task"`
-				Workflow string `yaml:"workflow,omitempty"`
-				Reason   string `yaml:"reason,omitempty"`
-				Step     string `yaml:"step"`
-				Round    int    `yaml:"round,omitempty"`
+				Task      string   `yaml:"task"`
+				Workflow  string   `yaml:"workflow,omitempty"`
+				Reason    string   `yaml:"reason,omitempty"`
+				Step      string   `yaml:"step,omitempty"`
+				Round     int      `yaml:"round,omitempty"`
+				Kind      string   `yaml:"kind,omitempty"`
+				BlockedBy []string `yaml:"blocked-by,omitempty"`
 			}
 			list := []row{}
 			for _, id := range r.state.IDs() {
 				task := r.state.Tasks[id]
-				list = append(list, row{
-					Task:     id,
-					Workflow: task.Workflow,
-					Reason:   task.Reason,
-					Step:     task.Step,
-					Round:    task.Round,
-				})
+				item := row{
+					Task:      id,
+					Workflow:  task.Workflow,
+					Reason:    task.Reason,
+					Step:      task.Step,
+					Round:     task.Round,
+					BlockedBy: task.Blockers,
+				}
+				if !task.Started() {
+					item.Kind = "blocked"
+				}
+				list = append(list, item)
 			}
 			return encodeYAML(cmd.OutOrStdout(), list)
 		},
@@ -355,6 +486,9 @@ func taskReportCmd() *cobra.Command {
 				return err
 			}
 
+			if !w.task.Started() {
+				return fmt.Errorf("task %s is blocked and has not entered a step yet", id)
+			}
 			v := w.task.CurrentVisit()
 			if v == nil {
 				return fmt.Errorf("task %s is at exit %q and accepts no reports", id, w.task.Step)
@@ -563,6 +697,9 @@ func taskRelaunchCmd() *cobra.Command {
 				return err
 			}
 
+			if !w.task.Started() {
+				return fmt.Errorf("task %s is blocked and has not entered a step yet", id)
+			}
 			v := w.task.CurrentVisit()
 			if v == nil {
 				return fmt.Errorf("task %s is at exit %q", id, w.task.Step)
@@ -683,11 +820,12 @@ func taskAdvanceCmd() *cobra.Command {
 	var wfName string
 	c := &cobra.Command{
 		Use:   "advance <id> [event] [--workflow <name>]",
-		Short: "Advance a task to its next step and print the result as YAML",
+		Short: "Advance a task to its next step, or start an unblocked task, and print it as YAML",
 		Long: "Advance task <id> using its stored workflow snapshot.\n" +
+			"For a blocked task that has not started yet, pass no event: once every blocker has reached an exit, the task enters its start step.\n" +
 			"At an agent step, pass no event: all live launches must have reported non-CANNOT outcomes.\n" +
 			"At a gate, pass the owner's decision as <event> (and --workflow <name> for rerouted).\n" +
-			"The commands of the entered step run in the same call; a refused command keeps the task on its step.",
+			"The commands of the entered step run in the same call; a refused command leaves the task unstarted or on its previous step.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
@@ -717,119 +855,135 @@ func taskAdvanceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			v := w.task.CurrentVisit()
-			if v == nil {
-				return fmt.Errorf("task %s has already ended at %q", id, w.task.Step)
-			}
-			st, ok := snap.Graph.Step(v.Step)
-			if !ok {
-				return fmt.Errorf("task %s: unknown step %q", id, v.Step)
-			}
-
-			var outcomes []workflow.LaunchOutcome
-			switch st.Kind {
-			case workflow.KindAgent:
+			startingBlocked := false
+			if !w.task.Started() {
 				if event != "" {
-					return fmt.Errorf("task advance takes no event at agent step %q (got %q)", v.Step, event)
+					return fmt.Errorf("task advance takes no event for blocked task %s (got %q)", id, event)
 				}
 				if wfName != "" {
 					return errors.New("task advance: --workflow is only allowed at gates")
 				}
-				matchedSeqs := map[string]map[int]bool{}
-				rerouteTarget := ""
-				for _, a := range st.Slots {
-					lanes, _, err := resolveSlotLanes(id, w.main, w.task, v, a, w.settings)
-					if err != nil {
-						return err
+				graph := w.state.BlockerGraph()
+				if unfinished := graph.UnfinishedBlockers(w.task.Blockers); len(unfinished) > 0 {
+					return fmt.Errorf("cannot advance task %s: blocked by %s", id, formatUnfinishedBlockers(graph, unfinished))
+				}
+				w.task.Step = snap.Graph.StartStep
+				startingBlocked = true
+			} else {
+				v := w.task.CurrentVisit()
+				if v == nil {
+					return fmt.Errorf("task %s has already ended at %q", id, w.task.Step)
+				}
+				st, ok := snap.Graph.Step(v.Step)
+				if !ok {
+					return fmt.Errorf("task %s: unknown step %q", id, v.Step)
+				}
+
+				var outcomes []workflow.LaunchOutcome
+				switch st.Kind {
+				case workflow.KindAgent:
+					if event != "" {
+						return fmt.Errorf("task advance takes no event at agent step %q (got %q)", v.Step, event)
 					}
-					matchedSeqs[a.Slot] = map[int]bool{}
-					for _, lane := range lanes {
-						if lane.Report == nil || lane.Report.Outcome == "" {
-							return fmt.Errorf("cannot advance task %s: %s (%s) at step %q has not reported yet", id, a.Slot, lane.Model, v.Step)
+					if wfName != "" {
+						return errors.New("task advance: --workflow is only allowed at gates")
+					}
+					matchedSeqs := map[string]map[int]bool{}
+					rerouteTarget := ""
+					for _, a := range st.Slots {
+						lanes, _, err := resolveSlotLanes(id, w.main, w.task, v, a, w.settings)
+						if err != nil {
+							return err
 						}
-						if lane.Report.Outcome == "CANNOT" {
-							return fmt.Errorf("cannot advance task %s: %s reported CANNOT: %s", id, a.Slot, lane.Report.Reason)
-						}
-						matchedSeqs[a.Slot][lane.Report.Seq] = true
-						if lane.Report.RerouteWorkflow != "" {
-							if rerouteTarget != "" && rerouteTarget != lane.Report.RerouteWorkflow {
-								return fmt.Errorf("cannot advance task %s: conflicting reroute targets %q and %q", id, rerouteTarget, lane.Report.RerouteWorkflow)
+						matchedSeqs[a.Slot] = map[int]bool{}
+						for _, lane := range lanes {
+							if lane.Report == nil || lane.Report.Outcome == "" {
+								return fmt.Errorf("cannot advance task %s: %s (%s) at step %q has not reported yet", id, a.Slot, lane.Model, v.Step)
 							}
-							rerouteTarget = lane.Report.RerouteWorkflow
+							if lane.Report.Outcome == "CANNOT" {
+								return fmt.Errorf("cannot advance task %s: %s reported CANNOT: %s", id, a.Slot, lane.Report.Reason)
+							}
+							matchedSeqs[a.Slot][lane.Report.Seq] = true
+							if lane.Report.RerouteWorkflow != "" {
+								if rerouteTarget != "" && rerouteTarget != lane.Report.RerouteWorkflow {
+									return fmt.Errorf("cannot advance task %s: conflicting reroute targets %q and %q", id, rerouteTarget, lane.Report.RerouteWorkflow)
+								}
+								rerouteTarget = lane.Report.RerouteWorkflow
+							}
+							outcomes = append(outcomes, workflow.LaunchOutcome{
+								Slot:    a.Slot,
+								Role:    a.Role,
+								Model:   lane.Report.Model,
+								Outcome: lane.Report.Outcome,
+								Answer:  lane.Report.AnswerPath,
+								Reroute: lane.Report.RerouteWorkflow,
+							})
 						}
-						outcomes = append(outcomes, workflow.LaunchOutcome{
-							Slot:    a.Slot,
-							Role:    a.Role,
-							Model:   lane.Report.Model,
-							Outcome: lane.Report.Outcome,
-							Answer:  lane.Report.AnswerPath,
-							Reroute: lane.Report.RerouteWorkflow,
-						})
 					}
-				}
-				// Mark any dropped-model rows superseded in memory before committing.
-				for i := range v.Reports {
-					r := &v.Reports[i]
-					if !r.Superseded && !matchedSeqs[r.Slot][r.Seq] {
-						r.Superseded = true
+					// Mark any dropped-model rows superseded in memory before committing.
+					for i := range v.Reports {
+						r := &v.Reports[i]
+						if !r.Superseded && !matchedSeqs[r.Slot][r.Seq] {
+							r.Superseded = true
+						}
 					}
+
+				case workflow.KindGate:
+					if event == "" {
+						var decl []string
+						for _, o := range st.Outcomes {
+							decl = append(decl, o.Name)
+						}
+						return fmt.Errorf("gate %q requires a decision event (%s)", v.Step, strings.Join(decl, ", "))
+					}
+					valid := false
+					for _, o := range st.Outcomes {
+						if o.Name == event {
+							valid = true
+							break
+						}
+					}
+					if !valid {
+						var decl []string
+						for _, o := range st.Outcomes {
+							decl = append(decl, fmt.Sprintf("%s (%s)", o.Name, o.Meaning))
+						}
+						return fmt.Errorf("event %q is not declared for gate %q; declared outcomes: %s", event, v.Step, strings.Join(decl, ", "))
+					}
+					if event == workflow.ReroutedOutcome {
+						if strings.TrimSpace(wfName) == "" {
+							return errors.New("task advance: rerouted requires --workflow <name>")
+						}
+						if err := validateRerouteTarget(cmd.Context(), id, w.main, wfName); err != nil {
+							return err
+						}
+					} else if wfName != "" {
+						return errors.New("task advance: --workflow is only allowed with rerouted")
+					}
+					outcomes = []workflow.LaunchOutcome{{Outcome: event, Reroute: wfName}}
+
+				default:
+					return fmt.Errorf("task %s is at %s step %q which cannot be advanced directly", id, st.Kind, v.Step)
 				}
 
-			case workflow.KindGate:
-				if event == "" {
-					var decl []string
-					for _, o := range st.Outcomes {
-						decl = append(decl, o.Name)
-					}
-					return fmt.Errorf("gate %q requires a decision event (%s)", v.Step, strings.Join(decl, ", "))
+				tc := buildTaskContext(id, w.main, w.task, v.Worktree)
+				ev, err := snap.Evaluate(cmd.Context(), v.Step, tc, outcomes, w.task.Taken(&snap.Graph))
+				if err != nil {
+					return fmt.Errorf("task %s: %w", id, err)
 				}
-				valid := false
-				for _, o := range st.Outcomes {
-					if o.Name == event {
-						valid = true
-						break
-					}
-				}
-				if !valid {
-					var decl []string
-					for _, o := range st.Outcomes {
-						decl = append(decl, fmt.Sprintf("%s (%s)", o.Name, o.Meaning))
-					}
-					return fmt.Errorf("event %q is not declared for gate %q; declared outcomes: %s", event, v.Step, strings.Join(decl, ", "))
-				}
-				if event == workflow.ReroutedOutcome {
-					if strings.TrimSpace(wfName) == "" {
-						return errors.New("task advance: rerouted requires --workflow <name>")
-					}
-					if err := validateRerouteTarget(cmd.Context(), id, w.main, wfName); err != nil {
+
+				if snap.Graph.IsReroutedExit(ev.Next) {
+					if err := validateRerouteTarget(cmd.Context(), id, w.main, ev.Reroute); err != nil {
 						return err
 					}
-				} else if wfName != "" {
-					return errors.New("task advance: --workflow is only allowed with rerouted")
+					w.task.RerouteWorkflow = ev.Reroute
 				}
-				outcomes = []workflow.LaunchOutcome{{Outcome: event, Reroute: wfName}}
 
-			default:
-				return fmt.Errorf("task %s is at %s step %q which cannot be advanced directly", id, st.Kind, v.Step)
+				v.Left = time.Now()
+				v.Outcome = ev.Outcome
+				v.Edges = toVisitEdges(ev.Edges)
+				w.task.Step = ev.Next
 			}
-
-			tc := buildTaskContext(id, w.main, w.task, v.Worktree)
-			ev, err := snap.Evaluate(cmd.Context(), v.Step, tc, outcomes, w.task.Taken(&snap.Graph))
-			if err != nil {
-				return fmt.Errorf("task %s: %w", id, err)
-			}
-
-			if snap.Graph.IsReroutedExit(ev.Next) {
-				if err := validateRerouteTarget(cmd.Context(), id, w.main, ev.Reroute); err != nil {
-					return err
-				}
-				w.task.RerouteWorkflow = ev.Reroute
-			}
-
-			v.Left = time.Now()
-			v.Outcome = ev.Outcome
-			v.Edges = toVisitEdges(ev.Edges)
-			w.task.Step = ev.Next
 
 			if err := enterStep(cmd.Context(), id, w.main, w.task, snap, w.settings.AllowedPrograms); err != nil {
 				return err
@@ -839,12 +993,36 @@ func taskAdvanceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			view, err := buildTaskView(id, w.main, w.task, snap, w.settings, readings)
+			view, err := buildTaskView(id, w.main, w.state.BlockerGraph(), w.task, snap, w.settings, readings)
 			if err != nil {
 				return err
 			}
-			if err := w.apply("task advance", id, func(tx *store.Tx) error { return tx.SaveTask(id, w.task) }); err != nil {
+			var freshGraph *pipeline.BlockerGraph
+			if err := w.apply("task advance", id, func(tx *store.Tx) error {
+				if startingBlocked {
+					g, err := tx.BlockerGraph()
+					if err != nil {
+						return err
+					}
+					fresh, err := g.Find(id)
+					if err != nil {
+						return err
+					}
+					if fresh.Started() {
+						return fmt.Errorf("task %s has already started at step %q", id, fresh.Step)
+					}
+					if unfinished := g.UnfinishedBlockers(fresh.Blockers); len(unfinished) > 0 {
+						return fmt.Errorf("cannot advance task %s: blocked by %s", id, formatUnfinishedBlockers(g, unfinished))
+					}
+					w.task.Blockers = fresh.Blockers
+					freshGraph = g
+				}
+				return tx.SaveTask(id, w.task)
+			}); err != nil {
 				return err
+			}
+			if freshGraph != nil {
+				view.BlockedBy = buildBlockerViews(freshGraph, w.task.Blockers)
 			}
 			if err := usage.Ingest(w.database.Cache, true); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "usage not read:", err)
@@ -859,8 +1037,11 @@ func taskAdvanceCmd() *cobra.Command {
 func taskDeleteCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Delete an untouched task (still at its start step), its task values and its task folder",
-		Args:  cobra.ExactArgs(1),
+		Short: "Delete a blocked or untouched task that blocks no other task, its task values, and its task folder",
+		Long: "Delete task <id>, its task values, and its folder under .lgtm/tasks/.\n" +
+			"Allowed while the task has not started yet or has not left its start step.\n" +
+			"Refuses tasks that block another task, naming every dependent task.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			db, err := openDB()
@@ -875,10 +1056,21 @@ func taskDeleteCmd() *cobra.Command {
 			if err := w.find(id); err != nil {
 				return err
 			}
-			if !w.task.Untouched() {
-				return fmt.Errorf("task %s has left the step it was created at: it ends by the events of its workflow", id)
-			}
 			return w.apply("task delete", id, func(tx *store.Tx) error {
+				g, err := tx.BlockerGraph()
+				if err != nil {
+					return err
+				}
+				fresh, err := g.Find(id)
+				if err != nil {
+					return err
+				}
+				if deps := g.Dependents(id); len(deps) > 0 {
+					return fmt.Errorf("cannot delete task %s: blocks %s", id, strings.Join(deps, ", "))
+				}
+				if !fresh.Untouched() {
+					return fmt.Errorf("task %s has left the step it was created at: it ends by the events of its workflow", id)
+				}
 				if err := tx.DeleteTask(id); err != nil {
 					return err
 				}
@@ -1086,13 +1278,46 @@ func toVisitEdges(edges []workflow.Edge) []pipeline.VisitEdge {
 	return out
 }
 
-func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot, s *settings.Settings, readings []usage.Reading) (taskView, error) {
+func buildBlockerViews(graph *pipeline.BlockerGraph, blockers []string) []blockerView {
+	if len(blockers) == 0 {
+		return nil
+	}
+	out := make([]blockerView, 0, len(blockers))
+	for _, bid := range blockers {
+		bv := blockerView{Task: bid}
+		if graph != nil {
+			if bt := graph.Tasks[bid]; bt != nil {
+				bv.Step = bt.Step
+				bv.Ended = bt.Ended()
+			}
+		}
+		out = append(out, bv)
+	}
+	return out
+}
+
+func formatUnfinishedBlockers(graph *pipeline.BlockerGraph, ids []string) string {
+	parts := make([]string, 0, len(ids))
+	for _, bid := range ids {
+		bt := graph.Tasks[bid]
+		switch {
+		case bt == nil:
+			parts = append(parts, fmt.Sprintf("%s (missing)", bid))
+		case !bt.Started():
+			parts = append(parts, fmt.Sprintf("%s (blocked)", bid))
+		default:
+			parts = append(parts, fmt.Sprintf("%s (step %q)", bid, bt.Step))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func buildTaskView(id, main string, graph *pipeline.BlockerGraph, task *pipeline.Task, snap *workflow.Snapshot, s *settings.Settings, readings []usage.Reading) (taskView, error) {
 	root := rundir.Root(main)
 	taskFile, err := rundir.TaskFile(root, id)
 	if err != nil {
 		return taskView{}, err
 	}
-	st, _ := snap.Graph.Step(task.Step)
 	view := taskView{
 		Task:           id,
 		Workflow:       task.Workflow,
@@ -1102,12 +1327,22 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 		Reason:         task.Reason,
 		Step:           task.Step,
 		Round:          task.Round,
-		Kind:           st.Kind,
+		BlockedBy:      buildBlockerViews(graph, task.Blockers),
 		TaskFile:       taskFile,
 	}
 	if s.Soul != "" {
 		view.Soul, _ = s.File(main, s.Soul)
 	}
+	for _, r := range readings {
+		view.Limits = append(view.Limits, r.String())
+	}
+	if !task.Started() {
+		view.Kind = "blocked"
+		return view, nil
+	}
+
+	st, _ := snap.Graph.Step(task.Step)
+	view.Kind = string(st.Kind)
 	if v := task.CurrentVisit(); v != nil {
 		view.Worktree = v.Worktree
 	}
@@ -1127,7 +1362,6 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 		view.Answers = answers
 	}
 
-	// History, loops, limits.
 	for _, v := range task.History() {
 		view.History = append(view.History, historyLine(v))
 	}
@@ -1140,9 +1374,6 @@ func buildTaskView(id, main string, task *pipeline.Task, snap *workflow.Snapshot
 				view.Loops = append(view.Loops, fmt.Sprintf("%s --%s--> %s: %d of %d", from, formatTransitionLabel(tr), tr.To, taken[k], tr.LimitMax))
 			}
 		}
-	}
-	for _, r := range readings {
-		view.Limits = append(view.Limits, r.String())
 	}
 
 	switch st.Kind {

@@ -4,7 +4,7 @@ Instructions: <the launch's `instructions` in their printed order — text as wr
 Task: <the ID in the tracker, or `task-file` path> — read it yourself, with all its comments
 Attachments: <the launch's `attachments` and every file under its `commands` (each holds a program's stdout, stderr and exit code; a non-zero exit code is a result to judge), plus relevant `answers` from `task show`>
 Resumes: <the launch's `resume` path> — you did that launch. What you read and did there stands; read what is new: this brief, the attachments and the commits since. Omit for a fresh agent or when `resume` is `new`
-Material: <the owner's decisions on this task, quoted from `interview.md`; logs; answers carried from a rerouted task; the path of a run-wide record (`interview.md`, `doctrine.md`) only for a role whose file asks for it; omit if none>
+Material: <the owner's decisions on this task, quoted from `interview.md`; blockers and the exits they reached; logs; answers carried from a rerouted task; the path of a run-wide record (`interview.md`, `doctrine.md`) only for a role whose file asks for it; omit if none>
 Commits: <base>..<head> — for roles judging a branch diff; omit otherwise
 Run directory: <path>
 Worktree: <the task's `worktree` path, when present>

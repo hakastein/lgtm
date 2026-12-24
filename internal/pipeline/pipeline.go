@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/hakastein/lgtm/internal/rundir"
@@ -86,10 +87,22 @@ type Task struct {
 	SDKVersion      int
 	RerouteWorkflow string
 	Step            string
-	// Round counts the task's entries into Step, this one included; 0 at a final exit.
+	// Round counts the task's entries into Step, this one included; 0 at a final exit or while unstarted.
 	Round int
 	// Visits are the steps the task entered, the current one last; an exit gets no visit.
 	Visits []Visit
+	// Blockers are the sorted unique IDs of tasks that must reach an exit before this task starts.
+	Blockers []string
+}
+
+// Started reports whether the task has entered its workflow.
+func (t *Task) Started() bool {
+	return t.Step != ""
+}
+
+// Ended reports whether the task has reached an exit.
+func (t *Task) Ended() bool {
+	return t.Started() && t.CurrentVisit() == nil
 }
 
 // History returns the visits the task ended, oldest first.
@@ -103,7 +116,7 @@ func (t *Task) History() []Visit {
 	return out
 }
 
-// CurrentVisit returns the currently open visit, or nil if the task has ended.
+// CurrentVisit returns the currently open visit, or nil while the task is unstarted or after it has ended.
 func (t *Task) CurrentVisit() *Visit {
 	if n := len(t.Visits); n > 0 && t.Visits[n-1].Outcome == "" {
 		return &t.Visits[n-1]
@@ -324,9 +337,55 @@ func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
 	return false
 }
 
-// Untouched reports whether the task has not left the step it was created at.
+// Untouched reports whether the task is unstarted or is still in its first visit.
 func (t *Task) Untouched() bool {
-	return len(t.Visits) == 1 && t.Visits[0].Outcome == ""
+	return !t.Started() || (len(t.Visits) == 1 && t.Visits[0].Outcome == "")
+}
+
+// Status returns a lightweight lifecycle and blocker summary for t without visit history or reports.
+func (t *Task) Status() *TaskStatus {
+	return &TaskStatus{
+		Step:       t.Step,
+		VisitCount: len(t.Visits),
+		HasOpen:    t.CurrentVisit() != nil,
+		Blockers:   t.Blockers,
+	}
+}
+
+// TaskStatus is a task's lifecycle summary and sorted unique blocker IDs,
+// without visit history, briefs, or launch reports.
+type TaskStatus struct {
+	Step       string
+	VisitCount int
+	HasOpen    bool
+	Blockers   []string
+}
+
+// Started reports whether the task has entered its workflow.
+func (s *TaskStatus) Started() bool {
+	return s.Step != ""
+}
+
+// Ended reports whether the task has reached an exit.
+func (s *TaskStatus) Ended() bool {
+	return s.Started() && !s.HasOpen
+}
+
+// Untouched reports whether the task is unstarted or is still in its first visit.
+func (s *TaskStatus) Untouched() bool {
+	return !s.Started() || (s.VisitCount == 1 && s.HasOpen)
+}
+
+// BlockerGraph holds every task's lifecycle summary and dependency edges in a run.
+type BlockerGraph struct {
+	Tasks map[string]*TaskStatus
+}
+
+func NewBlockerGraph(tasks map[string]*TaskStatus) *BlockerGraph {
+	if tasks == nil {
+		tasks = map[string]*TaskStatus{}
+	}
+	return &BlockerGraph{Tasks: tasks}
 }
 
 // State is every task of the run.
@@ -340,6 +399,15 @@ func NewState(tasks map[string]*Task) *State {
 		tasks = map[string]*Task{}
 	}
 	return &State{Tasks: tasks, Now: time.Now}
+}
+
+// BlockerGraph projects st into a BlockerGraph without visit history or reports.
+func (st *State) BlockerGraph() *BlockerGraph {
+	tasks := make(map[string]*TaskStatus, len(st.Tasks))
+	for id, t := range st.Tasks {
+		tasks[id] = t.Status()
+	}
+	return NewBlockerGraph(tasks)
 }
 
 // IDs returns the tasks in a stable order.
@@ -372,4 +440,128 @@ func (st *State) Find(id string) (*Task, error) {
 		return task, nil
 	}
 	return nil, fmt.Errorf("task %s does not exist", id)
+}
+
+// Find returns the task status, refusing invalid IDs or tasks absent from the run.
+func (g *BlockerGraph) Find(id string) (*TaskStatus, error) {
+	if err := CheckID(id); err != nil {
+		return nil, err
+	}
+	if task, ok := g.Tasks[id]; ok {
+		return task, nil
+	}
+	return nil, fmt.Errorf("task %s does not exist", id)
+}
+
+// CheckBlockers validates the ID syntax and returns sorted, unique blockers.
+// The task itself may be new; each blocker must exist, and adding the dependencies must be acyclic.
+func (g *BlockerGraph) CheckBlockers(taskID string, blockers []string) ([]string, error) {
+	if err := CheckID(taskID); err != nil {
+		return nil, err
+	}
+	clean := make([]string, 0, len(blockers))
+	seen := make(map[string]bool, len(blockers))
+	for _, b := range blockers {
+		if err := CheckID(b); err != nil {
+			return nil, err
+		}
+		if seen[b] {
+			continue
+		}
+		seen[b] = true
+		clean = append(clean, b)
+	}
+	sort.Strings(clean)
+	for _, b := range clean {
+		if b == taskID {
+			return nil, fmt.Errorf("dependency cycle: %s -> %s", taskID, b)
+		}
+	}
+	for _, b := range clean {
+		if _, ok := g.Tasks[b]; !ok {
+			return nil, fmt.Errorf("blocker task %s does not exist", b)
+		}
+	}
+	visited := make(map[string]bool)
+	var findPath func(cur string) []string
+	findPath = func(cur string) []string {
+		if cur == taskID {
+			return []string{taskID}
+		}
+		if visited[cur] {
+			return nil
+		}
+		visited[cur] = true
+		t := g.Tasks[cur]
+		if t == nil {
+			return nil
+		}
+		for _, next := range t.Blockers {
+			if tail := findPath(next); tail != nil {
+				return append([]string{cur}, tail...)
+			}
+		}
+		return nil
+	}
+	for _, b := range clean {
+		if path := findPath(b); path != nil {
+			cycle := append([]string{taskID}, path...)
+			return nil, fmt.Errorf("dependency cycle: %s", strings.Join(cycle, " -> "))
+		}
+	}
+	return clean, nil
+}
+
+// AddBlockers merges blockers into taskID's in-memory blocker list, keeping it sorted and unique.
+func (g *BlockerGraph) AddBlockers(taskID string, blockers []string) {
+	t := g.Tasks[taskID]
+	if t == nil || len(blockers) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(t.Blockers)+len(blockers))
+	merged := make([]string, 0, len(t.Blockers)+len(blockers))
+	for _, b := range t.Blockers {
+		if !seen[b] {
+			seen[b] = true
+			merged = append(merged, b)
+		}
+	}
+	for _, b := range blockers {
+		if !seen[b] {
+			seen[b] = true
+			merged = append(merged, b)
+		}
+	}
+	sort.Strings(merged)
+	t.Blockers = merged
+}
+
+// UnfinishedBlockers returns the sorted unique IDs from blockers that are missing or have not reached an exit.
+func (g *BlockerGraph) UnfinishedBlockers(blockers []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(blockers))
+	for _, b := range blockers {
+		if seen[b] {
+			continue
+		}
+		seen[b] = true
+		t := g.Tasks[b]
+		if t == nil || !t.Ended() {
+			out = append(out, b)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Dependents returns the sorted IDs of tasks whose blockers include taskID.
+func (g *BlockerGraph) Dependents(taskID string) []string {
+	var out []string
+	for id, t := range g.Tasks {
+		if slices.Contains(t.Blockers, taskID) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

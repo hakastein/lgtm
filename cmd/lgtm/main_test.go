@@ -174,10 +174,21 @@ func buildTestCmd(t *testing.T) string {
 	const code = `package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"time"
 )
+
+func waitForFile(path string) {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 
 func main() {
 	out := flag.String("out", "", "")
@@ -192,6 +203,27 @@ func main() {
 		}
 		fmt.Fprintln(f, "ran")
 		f.Close()
+	}
+	if args := flag.Args(); len(args) > 0 {
+		if len(args)%2 != 0 {
+			os.Exit(97)
+		}
+		claimed := false
+		for i := 0; i < len(args); i += 2 {
+			f, err := os.OpenFile(args[i], os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+			if err == nil {
+				f.Close()
+				waitForFile(args[i+1])
+				claimed = true
+				break
+			}
+			if !errors.Is(err, os.ErrExist) {
+				os.Exit(98)
+			}
+		}
+		if !claimed {
+			os.Exit(96)
+		}
 	}
 	if *out != "" {
 		fmt.Fprint(os.Stdout, *out)

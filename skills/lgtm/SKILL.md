@@ -44,7 +44,7 @@ Every step `lgtm` prints has a `kind`:
   - When `interactive` is true, run the launch as a session the owner interacts with directly where your harness supports it.
   - For each entry under `helpers` (helpers have no `report` command because they reply to their parent role), write its brief at its `brief` path. To start a helper with no `held` field, launch it in its `harness` on its `model` at its `effort`, following its `launch-instructions`, and give the parent how to reach it. When `held` is set, skip starting it and mark it as held in an unheld parent's brief; after a subscription window resets, run `lgtm limits --task <id>` and recheck `lgtm task show <id>` (another exhausted window can keep `held` active), then start it once `held` clears.
   - When any launch reports `CANNOT`, follow **Reports, relaunches, and `CANNOT`** below instead of advancing (`CANNOT` also has `status: reported` and `task advance` refuses it). Once every launch shows `status: reported` with a non-`CANNOT` outcome, call `lgtm task advance <id>` with **no event**. `lgtm` evaluates the workflow's transition conditions and guards and prints the next step.
-- **Gate (`kind: gate`):** Bring a **Decision** to the owner using the printed `instructions`, `attachments`, every file under `commands`, and `outcomes` (each with its meaning). When `ran-out` is present, include across-round history so the owner can decide. Advance with `lgtm task advance <id> <event>` (and `--workflow <name>` when `<event>` is `rerouted`). When the owner answers with remarks instead of an outcome name and several paths back exist, propose the matching outcome with its scope and downstream path (`lgtm workflow show --task <id>`) and wait for confirmation; when their answer already selects the path, state it and advance.
+- **Gate (`kind: gate`):** Bring a **Decision** to the owner using the printed `instructions`, `attachments`, every file under `commands`, and `outcomes`: each outcome becomes one option, told by its meaning. When `ran-out` is present, include across-round history so the owner can decide. The owner answers in their own words or with an option's number; you translate the answer into the outcome and advance with `lgtm task advance <id> <event>` (and `--workflow <name>` when `<event>` is `rerouted`). When the answer is remarks that fit several paths back, propose one by what it redoes and what follows (`lgtm workflow show --task <id>`) and wait for confirmation; when the answer already selects the path, say what happens next and advance.
 - **Commands:** `lgtm task create` and `lgtm task advance` run the programs a step lists when the task enters it, and print the files that hold their output under `commands`. When `lgtm` refuses a program, the task stays on its previous step (`task create` creates no task) and the error names the program; tell the owner to add it to `allowed-programs` in their personal settings or `lgtm.local.yaml`, or to change the workflow.
 - **Exit (`kind: exit`):** End kept agents for the task.
   - When `reroute` is printed (`step: rerouted`), create a new task on `reroute.workflow` via `lgtm task create` with `--reason` explaining the reroute, and pass `reroute.answers` and `reroute.task-file` in `Material` for the new task's briefs.
@@ -106,7 +106,9 @@ Fill in [brief.md](brief.md), save it at the launch's `brief` path from `launche
 
 ## Owner gates
 
-Every gate message carries everything the owner needs to decide from that message alone, in the voice of `soul` when set:
+Every gate message carries everything the owner needs to decide from that message alone, in the voice of `soul` when set.
+
+Outcome, step, slot and role names are the protocol between you, `lgtm` and the roles. To the owner, in every message of the run, say what each one means, in the owner's language: an outcome `REDO` that means "back to the author with the owner's remarks" reads "Return it to the author with your remarks".
 
 - **Decision** (`kind: gate` step, or any block the workflow cannot resolve):
 
@@ -114,8 +116,8 @@ Every gate message carries everything the owner needs to decide from that messag
   ## <ID>: <the task in one line>
   Context: <what the workflow did, what roles produced or found in their own words, grounded in code, input or output; across-round history when `ran-out` is present>
   Options:
-  1. <choice> — <cost and consequence>
-  2. <choice> — <cost and consequence>
+  1. <what will be done, as a plain phrase> — <cost and consequence>
+  2. <what will be done, as a plain phrase> — <cost and consequence>
   Recommendation: <the option and why>
   ```
 

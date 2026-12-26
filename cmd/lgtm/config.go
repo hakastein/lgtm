@@ -36,10 +36,10 @@ func configCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if len(r.settings.Layers) > 0 {
+			if len(r.settings.LayerSources) > 0 {
 				fmt.Fprintln(out, "# Layers (in merge order):")
-				for _, layer := range r.settings.Layers {
-					fmt.Fprintf(out, "#   %s\n", layer)
+				for _, source := range r.settings.LayerSources {
+					fmt.Fprintf(out, "#   %s\n", source)
 				}
 				fmt.Fprintln(out)
 			}

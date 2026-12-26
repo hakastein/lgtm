@@ -67,7 +67,7 @@ allowed-programs: [git, go]
 	assert.Equal(t, "codex", s.Harnesses["qa"])
 	assert.Equal(t, []string{"git", "go"}, s.AllowedPrograms)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
-	assert.Equal(t, []string{personalFile, repoFile, localFile, "run", "task T-1"}, s.Layers)
+	assert.Equal(t, []string{personalFile, repoFile, localFile, "run", "task T-1"}, s.LayerSources)
 }
 
 func TestTheLocalFileRemovesRepositoryEntriesWithNull(t *testing.T) {
@@ -115,15 +115,15 @@ func TestLoadRefusesRemovedOldKeysAsUnknownWithNoMigrationHint(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesDerivedLayersKeyAsUnknown(t *testing.T) {
+func TestLoadRefusesDerivedLayerSourcesKeyAsUnknown(t *testing.T) {
 	personalDir, repo := dirs(t)
 	write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 	repoFile := filepath.Join(repo, settings.FileName)
-	write(t, repoFile, "layers: [elsewhere]\n")
+	write(t, repoFile, "LayerSources: [elsewhere]\n")
 
 	_, err := settings.Load(personalDir, repo)
 
-	require.EqualError(t, err, repoFile+":\n  has invalid keys: layers")
+	require.EqualError(t, err, repoFile+":\n  has invalid keys: LayerSources")
 }
 
 func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
@@ -583,5 +583,5 @@ func TestLoadReadsThePersonalSettingsFromTheLgtmFolderOfTheHome(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []settings.Model{{Name: "from-home"}}, s.Models["default"])
-	assert.Equal(t, []string{personalFile}, s.Layers)
+	assert.Equal(t, []string{personalFile}, s.LayerSources)
 }

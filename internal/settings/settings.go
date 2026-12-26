@@ -47,8 +47,8 @@ type Settings struct {
 	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty" validate:"dive,dive,gt=0,lte=100"`
 	// AllowedPrograms lists executables the addCommand entries of workflow steps may run; personal and local layers only.
 	AllowedPrograms []string `json:"allowed-programs,omitempty" yaml:"allowed-programs,omitempty"`
-	// Layers lists the loaded settings layers in merge order (existing settings files, "run", "task <ID>").
-	Layers []string `json:"-" yaml:"-"`
+	// LayerSources lists the Source of each loaded layer in merge order (existing settings files, "run", "task <ID>").
+	LayerSources []string `json:"-" yaml:"-"`
 }
 
 // Model is an entry of a models list. A settings file writes one without an effort as the bare name.
@@ -76,7 +76,7 @@ func (m Model) MarshalYAML() (any, error) {
 
 // Layer is a document of settings given outside the settings files: the values of a run or of a task.
 type Layer struct {
-	// Source names the layer in Settings.Layers and validation errors: "run" or "task <ID>".
+	// Source names the layer in Settings.LayerSources and validation errors: "run" or "task <ID>".
 	Source string
 	// Doc is the layer's settings as YAML or JSON.
 	Doc []byte
@@ -217,9 +217,9 @@ func LoadWithLocalTrust(personalDir, repo string, trustLocal bool, layers ...Lay
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
-	s.Layers = make([]string, len(all))
+	s.LayerSources = make([]string, len(all))
 	for i, l := range all {
-		s.Layers[i] = l.Source
+		s.LayerSources[i] = l.Source
 	}
 	return s, nil
 }

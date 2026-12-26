@@ -47,9 +47,8 @@ type Settings struct {
 	Limits map[string]map[string]float64 `json:"limits,omitempty" yaml:"limits,omitempty" validate:"dive,dive,gt=0,lte=100"`
 	// AllowedPrograms lists executables the addCommand entries of workflow steps may run; personal and local layers only.
 	AllowedPrograms []string `json:"allowed-programs,omitempty" yaml:"allowed-programs,omitempty"`
-	// Sources maps each setting, by its dotted path, to the layer that set it last: a settings file, "run" or
-	// "task <ID>". Load derives it; no layer sets it.
-	Sources map[string]string `json:"-" yaml:"sources,omitempty"`
+	// LayerSources lists the Source of each loaded layer in merge order (existing settings files, "run", "task <ID>").
+	LayerSources []string `json:"-" yaml:"-"`
 }
 
 // Model is an entry of a models list. A settings file writes one without an effort as the bare name.
@@ -77,7 +76,7 @@ func (m Model) MarshalYAML() (any, error) {
 
 // Layer is a document of settings given outside the settings files: the values of a run or of a task.
 type Layer struct {
-	// Source names the layer in Settings.Sources: "run" or "task <ID>".
+	// Source names the layer in Settings.LayerSources and validation errors: "run" or "task <ID>".
 	Source string
 	// Doc is the layer's settings as YAML or JSON.
 	Doc []byte
@@ -205,13 +204,9 @@ func LoadWithLocalTrust(personalDir, repo string, trustLocal bool, layers ...Lay
 	}
 
 	merged := koanf.New(".")
-	sources := map[string]string{}
-	for i, layer := range decoded {
+	for _, layer := range decoded {
 		if err := merged.Merge(layer); err != nil {
 			return nil, err
-		}
-		for _, key := range layer.Keys() {
-			sources[key] = all[i].Source
 		}
 	}
 
@@ -222,10 +217,9 @@ func LoadWithLocalTrust(personalDir, repo string, trustLocal bool, layers ...Lay
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
-	flat := merged.All()
-	maps.DeleteFunc(sources, func(key, _ string) bool { return flat[key] == nil })
-	if len(sources) > 0 {
-		s.Sources = sources
+	s.LayerSources = make([]string, len(all))
+	for i, l := range all {
+		s.LayerSources[i] = l.Source
 	}
 	return s, nil
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -96,12 +97,13 @@ func TestValuesOfATaskHoldFromItsStartStepOn(t *testing.T) {
 func TestConfigSetAndUnsetChangeWhatConfigPrints(t *testing.T) {
 	w := workspace(t, "", "")
 	startRun(t, w)
-	w.must(t, "config", "set", "models.reviewer=[neon]")
+	w.must(t, "config", "set", "models.reviewer=[{model: opus, effort: high}, neon]")
 
-	set := yamlMap(t, w.must(t, "config"))
+	out := w.must(t, "config")
 
-	assert.Equal(t, []any{"neon"}, set["models"].(map[string]any)["reviewer"])
-	assert.Equal(t, "run", set["sources"].(map[string]any)["models.reviewer"])
+	assert.Equal(t, []any{map[string]any{"model": "opus", "effort": "high"}, "neon"}, yamlMap(t, out)["models"].(map[string]any)["reviewer"])
+	assert.True(t, strings.HasPrefix(out, "# Layers (in merge order):\n#   "+filepath.Join(w.home, ".lgtm", "lgtm.yaml")+
+		"\n#   "+filepath.Join(w.repo, "lgtm.yaml")+"\n#   run\n\n"), out)
 
 	w.must(t, "config", "unset", "models.reviewer")
 

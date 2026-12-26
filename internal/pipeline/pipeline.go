@@ -1,29 +1,16 @@
 package pipeline
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
-
-// VisitEdge is one concrete transition recorded when a visit ended.
-type VisitEdge struct {
-	From          string
-	TransitionIdx int
-	To            string
-}
-
-// BriefItem is one ordered entry of a VisitBrief; its kinds are those of workflow.BriefItem.
-type BriefItem struct {
-	Kind  string
-	Value string
-}
 
 // VisitBrief is a stored instruction block computed once upon entering a step.
 type VisitBrief struct {
@@ -37,7 +24,7 @@ type VisitBrief struct {
 	ResumeRole       string
 	ResumeInWorkflow bool
 	Interactive      bool
-	Items            []BriefItem
+	Items            []workflow.BriefItem
 }
 
 // LaunchReport records one launch attempt (open or reported) of a slot during a visit.
@@ -57,25 +44,24 @@ type LaunchReport struct {
 	ReportedAt      time.Time
 }
 
-// MatchedLaunch pairs a live model lane with its matched active LaunchReport (nil if not yet opened or reported).
-type MatchedLaunch struct {
-	Model  string
-	Report *LaunchReport
-}
-
 // Visit is one stay of a task at a step; Left is zero while the task stands there.
 type Visit struct {
-	Step     string
-	Round    int
-	Entered  time.Time
-	Left     time.Time
-	Outcome  string
-	Commit   string
-	Worktree string
-	Edges    []VisitEdge
-	Briefs   []VisitBrief
-	Reports  []LaunchReport
+	Step    string
+	Round   int
+	Entered time.Time
+	Left    time.Time
+	Outcome string
+	// MoveReason is why lgtm task move ended the visit; empty when the workflow did.
+	MoveReason string
+	Commit     string
+	Worktree   string
+	Edges      []workflow.Edge
+	Briefs     []VisitBrief
+	Reports    []LaunchReport
 }
+
+// Moved tells whether lgtm task move ended the visit.
+func (v Visit) Moved() bool { return v.MoveReason != "" }
 
 // Task is where one task stands and its snapshotted workflow metadata and history.
 type Task struct {
@@ -98,11 +84,6 @@ type Task struct {
 // Started reports whether the task has entered its workflow.
 func (t *Task) Started() bool {
 	return t.Step != ""
-}
-
-// Ended reports whether the task has reached an exit.
-func (t *Task) Ended() bool {
-	return t.Started() && t.CurrentVisit() == nil
 }
 
 // History returns the visits the task ended, oldest first.
@@ -133,7 +114,7 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 			continue
 		}
 		if g != nil {
-			if st, ok := g.Step(v.Step); ok && st.Kind == workflow.KindGate && v.Outcome != "" {
+			if st, ok := g.Step(v.Step); ok && st.Kind == workflow.KindGate && v.Outcome != "" && !v.Moved() {
 				clear(taken)
 			}
 		}
@@ -144,69 +125,34 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 	return taken
 }
 
-// MatchLaunchReports matches active (non-superseded) launch reports for slot against the live model list,
-// ordered by monotonic Seq.
-func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string) []MatchedLaunch {
-	var active []LaunchReport
-	for _, r := range reports {
-		if r.Slot == slot && !r.Superseded {
-			active = append(active, r)
+// matchReports lets a slot down to one model take over the report of a model it no longer runs: the owner who swaps the
+// model of a running launch does not lose it. A relaunch still open goes first, or its answer would never be waited for.
+func matchReports(reports []LaunchReport, slot string, models []string) []*LaunchReport {
+	out := make([]*LaunchReport, len(models))
+	bySeq := slices.SortedFunc(slices.Values(reports), func(a, b LaunchReport) int { return a.Seq - b.Seq })
+	for i, model := range models {
+		var own, inherited *LaunchReport
+		for _, r := range bySeq {
+			switch {
+			case r.Slot != slot || r.Superseded:
+			case r.Model == model:
+				own = &r
+			case len(models) == 1 && (inherited == nil || r.Outcome == "" || inherited.Outcome != ""):
+				inherited = &r
+			}
 		}
+		out[i] = cmp.Or(own, inherited)
 	}
-	slices.SortFunc(active, func(a, b LaunchReport) int {
-		return a.Seq - b.Seq
-	})
+	return out
+}
 
-	if len(liveModels) == 1 {
-		model := liveModels[0]
-		var openAny, openModel, doneAny, doneModel *LaunchReport
-		for i := range active {
-			r := &active[i]
-			if r.Outcome == "" {
-				openAny = r
-				if r.Model == model {
-					openModel = r
-				}
-			} else {
-				doneAny = r
-				if r.Model == model {
-					doneModel = r
-				}
-			}
+// AnswersByStep are the active answers of every step that has any.
+func (t *Task) AnswersByStep() map[string][]string {
+	out := map[string][]string{}
+	for _, v := range t.Visits {
+		if list := t.Answers(v.Step); len(list) > 0 {
+			out[v.Step] = list
 		}
-		var best *LaunchReport
-		switch {
-		case openModel != nil:
-			best = openModel
-		case doneModel != nil:
-			best = doneModel
-		case openAny != nil:
-			best = openAny
-		case doneAny != nil:
-			best = doneAny
-		}
-		return []MatchedLaunch{{Model: model, Report: best}}
-	}
-
-	out := make([]MatchedLaunch, 0, len(liveModels))
-	for _, m := range liveModels {
-		var openRow, doneRow *LaunchReport
-		for i := range active {
-			r := &active[i]
-			if r.Model != m {
-				continue
-			}
-			if r.Outcome == "" {
-				openRow = r
-			} else {
-				doneRow = r
-			}
-		}
-		best := doneRow
-		if openRow != nil {
-			best = openRow
-		}
-		out = append(out, MatchedLaunch{Model: m, Report: best})
 	}
 	return out
 }
@@ -320,7 +266,7 @@ func (t *Task) Resume(role, model string, inWorkflow bool, g *workflow.Graph) st
 	return ""
 }
 
-func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
+func leavesGroup(edges []workflow.Edge, group string, g *workflow.Graph) bool {
 	for _, e := range edges {
 		if e.From == group {
 			return true
@@ -337,57 +283,6 @@ func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
 	return false
 }
 
-// Untouched reports whether the task is unstarted or is still in its first visit.
-func (t *Task) Untouched() bool {
-	return !t.Started() || (len(t.Visits) == 1 && t.Visits[0].Outcome == "")
-}
-
-// Status returns a lightweight lifecycle and blocker summary for t without visit history or reports.
-func (t *Task) Status() *TaskStatus {
-	return &TaskStatus{
-		Step:       t.Step,
-		VisitCount: len(t.Visits),
-		HasOpen:    t.CurrentVisit() != nil,
-		Blockers:   t.Blockers,
-	}
-}
-
-// TaskStatus is a task's lifecycle summary and sorted unique blocker IDs,
-// without visit history, briefs, or launch reports.
-type TaskStatus struct {
-	Step       string
-	VisitCount int
-	HasOpen    bool
-	Blockers   []string
-}
-
-// Started reports whether the task has entered its workflow.
-func (s *TaskStatus) Started() bool {
-	return s.Step != ""
-}
-
-// Ended reports whether the task has reached an exit.
-func (s *TaskStatus) Ended() bool {
-	return s.Started() && !s.HasOpen
-}
-
-// Untouched reports whether the task is unstarted or is still in its first visit.
-func (s *TaskStatus) Untouched() bool {
-	return !s.Started() || (s.VisitCount == 1 && s.HasOpen)
-}
-
-// BlockerGraph holds every task's lifecycle summary and dependency edges in a run.
-type BlockerGraph struct {
-	Tasks map[string]*TaskStatus
-}
-
-func NewBlockerGraph(tasks map[string]*TaskStatus) *BlockerGraph {
-	if tasks == nil {
-		tasks = map[string]*TaskStatus{}
-	}
-	return &BlockerGraph{Tasks: tasks}
-}
-
 // State is every task of the run.
 type State struct {
 	Tasks map[string]*Task
@@ -399,15 +294,6 @@ func NewState(tasks map[string]*Task) *State {
 		tasks = map[string]*Task{}
 	}
 	return &State{Tasks: tasks, Now: time.Now}
-}
-
-// BlockerGraph projects st into a BlockerGraph without visit history or reports.
-func (st *State) BlockerGraph() *BlockerGraph {
-	tasks := make(map[string]*TaskStatus, len(st.Tasks))
-	for id, t := range st.Tasks {
-		tasks[id] = t.Status()
-	}
-	return NewBlockerGraph(tasks)
 }
 
 // IDs returns the tasks in a stable order.
@@ -440,128 +326,4 @@ func (st *State) Find(id string) (*Task, error) {
 		return task, nil
 	}
 	return nil, fmt.Errorf("task %s does not exist", id)
-}
-
-// Find returns the task status, refusing invalid IDs or tasks absent from the run.
-func (g *BlockerGraph) Find(id string) (*TaskStatus, error) {
-	if err := CheckID(id); err != nil {
-		return nil, err
-	}
-	if task, ok := g.Tasks[id]; ok {
-		return task, nil
-	}
-	return nil, fmt.Errorf("task %s does not exist", id)
-}
-
-// CheckBlockers validates the ID syntax and returns sorted, unique blockers.
-// The task itself may be new; each blocker must exist, and adding the dependencies must be acyclic.
-func (g *BlockerGraph) CheckBlockers(taskID string, blockers []string) ([]string, error) {
-	if err := CheckID(taskID); err != nil {
-		return nil, err
-	}
-	clean := make([]string, 0, len(blockers))
-	seen := make(map[string]bool, len(blockers))
-	for _, b := range blockers {
-		if err := CheckID(b); err != nil {
-			return nil, err
-		}
-		if seen[b] {
-			continue
-		}
-		seen[b] = true
-		clean = append(clean, b)
-	}
-	sort.Strings(clean)
-	for _, b := range clean {
-		if b == taskID {
-			return nil, fmt.Errorf("dependency cycle: %s -> %s", taskID, b)
-		}
-	}
-	for _, b := range clean {
-		if _, ok := g.Tasks[b]; !ok {
-			return nil, fmt.Errorf("blocker task %s does not exist", b)
-		}
-	}
-	visited := make(map[string]bool)
-	var findPath func(cur string) []string
-	findPath = func(cur string) []string {
-		if cur == taskID {
-			return []string{taskID}
-		}
-		if visited[cur] {
-			return nil
-		}
-		visited[cur] = true
-		t := g.Tasks[cur]
-		if t == nil {
-			return nil
-		}
-		for _, next := range t.Blockers {
-			if tail := findPath(next); tail != nil {
-				return append([]string{cur}, tail...)
-			}
-		}
-		return nil
-	}
-	for _, b := range clean {
-		if path := findPath(b); path != nil {
-			cycle := append([]string{taskID}, path...)
-			return nil, fmt.Errorf("dependency cycle: %s", strings.Join(cycle, " -> "))
-		}
-	}
-	return clean, nil
-}
-
-// AddBlockers merges blockers into taskID's in-memory blocker list, keeping it sorted and unique.
-func (g *BlockerGraph) AddBlockers(taskID string, blockers []string) {
-	t := g.Tasks[taskID]
-	if t == nil || len(blockers) == 0 {
-		return
-	}
-	seen := make(map[string]bool, len(t.Blockers)+len(blockers))
-	merged := make([]string, 0, len(t.Blockers)+len(blockers))
-	for _, b := range t.Blockers {
-		if !seen[b] {
-			seen[b] = true
-			merged = append(merged, b)
-		}
-	}
-	for _, b := range blockers {
-		if !seen[b] {
-			seen[b] = true
-			merged = append(merged, b)
-		}
-	}
-	sort.Strings(merged)
-	t.Blockers = merged
-}
-
-// UnfinishedBlockers returns the sorted unique IDs from blockers that are missing or have not reached an exit.
-func (g *BlockerGraph) UnfinishedBlockers(blockers []string) []string {
-	var out []string
-	seen := make(map[string]bool, len(blockers))
-	for _, b := range blockers {
-		if seen[b] {
-			continue
-		}
-		seen[b] = true
-		t := g.Tasks[b]
-		if t == nil || !t.Ended() {
-			out = append(out, b)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// Dependents returns the sorted IDs of tasks whose blockers include taskID.
-func (g *BlockerGraph) Dependents(taskID string) []string {
-	var out []string
-	for id, t := range g.Tasks {
-		if slices.Contains(t.Blockers, taskID) {
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

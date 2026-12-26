@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/settings"
 )
@@ -94,7 +95,9 @@ func TestLoadWithoutFilesNamesThePaths(t *testing.T) {
 
 	_, err := settings.Load(personalDir, repo)
 
-	assert.ErrorContains(t, err, settings.LocalFileName)
+	for _, path := range settings.Paths(personalDir, repo) {
+		assert.ErrorContains(t, err, path)
+	}
 }
 
 func TestLoadRefusesRemovedOldKeysAsUnknownWithNoMigrationHint(t *testing.T) {
@@ -592,4 +595,13 @@ func TestLoadReadsThePersonalSettingsFromTheLgtmFolderOfTheHome(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []settings.Model{{Name: "from-home"}}, s.Models["default"])
 	assert.Equal(t, personalFile, s.Sources["models.default"])
+}
+
+func TestAModelIsPrintedTheWayASettingsFileWritesIt(t *testing.T) {
+	out, err := yaml.Marshal([]settings.Model{{Name: "opus", Effort: "high"}, {Name: "neon"}})
+	require.NoError(t, err)
+
+	var printed []any
+	require.NoError(t, yaml.Unmarshal(out, &printed))
+	assert.Equal(t, []any{map[string]any{"model": "opus", "effort": "high"}, "neon"}, printed)
 }

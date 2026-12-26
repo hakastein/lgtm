@@ -14,6 +14,7 @@ const writer = new Role("writer", (b) => {
 
 const architect = new Role("architect", (b) => {
   b.addInstruction(file("architect.md"));
+  b.addSkill("test-design");
   b.addSkill("domain-naming");
   b.addSkill("codebase-design");
   b.addSkill("owner-engineering-defaults");
@@ -21,12 +22,14 @@ const architect = new Role("architect", (b) => {
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
   b.addInstruction(file("root-cause.md"));
+  b.addSkill("test-design");
   b.addSkill("codebase-design");
   b.addSkill("owner-engineering-defaults");
 });
 
 const testWriter = new Role("test-writer", (b) => {
   b.addInstruction(file("test-writer.md"));
+  b.addSkill("test-design");
   b.addSkill("domain-naming");
   b.addSkill("useful-tests");
   b.addSkill("writing-go-tests");

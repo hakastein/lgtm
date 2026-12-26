@@ -120,6 +120,7 @@ func Ingest(db *store.Cache, wait bool) error {
 		if err != nil {
 			return nil, err
 		}
+		// Only the prices are read here, so a harness or a program that a command would refuse does not stop the ingest.
 		s, err := settings.Load(personalDir, repo, values.Layers("")...)
 		if err != nil {
 			return nil, err

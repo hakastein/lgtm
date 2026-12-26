@@ -1,0 +1,21 @@
+const { Workflow, Step, Role, limit } = require("lgtm");
+const dev = new Role("dev", (b) => b.resume(dev, { inWorkflow: true }));
+const fixer = new Role("fixer", (b) => b.resume(dev));
+exports.description = "A fixer goes on with the agent of dev; dev only within the nested workflow";
+exports.workflow = () => {
+  const work = new Workflow("work");
+  work.addStep("build", new Step(dev.slot("go").addOutcome("DONE", "built").addOutcome("AGAIN", "once more")));
+  work.addStep("fix", new Step(fixer.slot("go").addOutcome("DONE", "fixed")));
+  work.addExit("built");
+  work.setStartStep("build");
+  work.addTransition("build", "build", "AGAIN");
+  work.addTransition("build", "fix", "DONE");
+  work.addTransition("fix", "built", "DONE");
+  const wf = new Workflow("resume");
+  wf.addStep("work", work);
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "work", "built", limit(1));
+  wf.addTransition("work", "done", "built");
+  return wf;
+};

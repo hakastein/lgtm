@@ -1,4 +1,4 @@
-package workflow_test
+package pipeline_test
 
 import (
 	"context"
@@ -9,14 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
-func walkInputs(t *testing.T, raw ...string) []workflow.WalkInput {
+func walkInputs(t *testing.T, raw ...string) []pipeline.WalkInput {
 	t.Helper()
-	out := make([]workflow.WalkInput, len(raw))
+	out := make([]pipeline.WalkInput, len(raw))
 	for i, s := range raw {
-		in, err := workflow.ParseWalkInput(s)
+		in, err := pipeline.ParseWalkInput(s)
 		require.NoError(t, err, s)
 		out[i] = in
 	}
@@ -25,7 +26,7 @@ func walkInputs(t *testing.T, raw ...string) []workflow.WalkInput {
 
 func TestWalkTracesAgentAndGateStepsAndRecordsCommandsWithoutRunningThem(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "should-not-exist")
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role, REROUTED } = require("lgtm");
 
 const dev = new Role("dev", (b) => b.addInstruction("dev role"));
@@ -56,7 +57,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "dev=CLEAN,rev=FOUND", "rerouted:hotfix"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "dev=CLEAN,rev=FOUND", "rerouted:hotfix"))
 	require.NoError(t, err)
 	assert.NoFileExists(t, marker, "walk records the commands of a step and never runs them")
 	assert.Equal(t, "rerouted", res.Exit)
@@ -80,7 +81,7 @@ exports.workflow = () => {
 }
 
 func TestWalkCountsInGroupAndGroupExitLimitsSeparatelyAndTerminates(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role, limit } = require("lgtm");
 const r = new Role("worker");
 exports.description = "in-group and group-exit limits to same target";
@@ -106,7 +107,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "RETRY", "RETRY", "RETRY"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "RETRY", "RETRY", "RETRY"))
 	require.NoError(t, err)
 	assert.Equal(t, "stopped", res.Exit, "in-group limit(1) + group-exit limit(1) both exhaust and reach stopped")
 	require.Len(t, res.Steps, 3)
@@ -116,7 +117,7 @@ exports.workflow = () => {
 }
 
 func TestWalkResolvesWorktreeAndCarriesHistoryAndAnswersAcrossSteps(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 const rev = new Role("rev");
@@ -144,7 +145,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "DONE", "PASS"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "DONE", "PASS"))
 	require.NoError(t, err)
 	assert.Equal(t, "done", res.Exit)
 	require.Len(t, res.Steps, 2)
@@ -171,7 +172,7 @@ exports.workflow = () => {
 }
 
 func TestWalkRefusesUndeclaredAgentOutcome(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const rev = new Role("rev");
 exports.description = "undeclared walk outcome";
@@ -189,13 +190,13 @@ exports.workflow = () => {
 };
 `)
 
-	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "TYPO"))
+	_, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "TYPO"))
 	require.Error(t, err, "walk must refuse undeclared agent outcome TYPO even against r.none(FAIL)")
 	assert.Contains(t, err.Error(), "TYPO")
 }
 
 func TestWalkIncludesDeclaredOutcomesOnStoppedAgentAndOwnerSteps(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const rev = new Role("rev");
 exports.description = "declared outcomes in walk";
@@ -218,7 +219,7 @@ exports.workflow = () => {
 };
 `)
 
-	atAgent, err := workflow.Walk(context.Background(), snap, nil)
+	atAgent, err := pipeline.Walk(context.Background(), snap, nil)
 	require.NoError(t, err)
 	require.Len(t, atAgent.Steps, 1)
 	agentYAML, err := yaml.Marshal(atAgent.Steps[0])
@@ -229,7 +230,7 @@ exports.workflow = () => {
 	assert.Contains(t, string(agentYAML), "FOUND")
 	assert.Contains(t, string(agentYAML), "defect found")
 
-	atOwner, err := workflow.Walk(context.Background(), snap, walkInputs(t, "CLEAN"))
+	atOwner, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "CLEAN"))
 	require.NoError(t, err)
 	require.Len(t, atOwner.Steps, 2)
 	ownerYAML, err := yaml.Marshal(atOwner.Steps[1])
@@ -242,7 +243,7 @@ exports.workflow = () => {
 }
 
 func TestWalkCurrentStepAnswersVisibleToTransitionGuard(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "current-step answers visible to guard";
@@ -258,7 +259,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "DONE"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "DONE"))
 	require.NoError(t, err)
 	assert.Equal(t, "with_answer", res.Exit, "walk must expose current step's synthetic answers to its transition guard")
 	require.Len(t, res.Steps, 1)
@@ -266,7 +267,7 @@ exports.workflow = () => {
 }
 
 func TestWalkPrintsResumeFieldsOfTheBrief(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Role } = require("lgtm");
 const dev = new Role("dev");
 const rev = new Role("rev");
@@ -293,7 +294,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "TO_B", "DONE"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "TO_B", "DONE"))
 	require.NoError(t, err)
 	assert.Equal(t, "done", res.Exit)
 	require.Len(t, res.Steps, 2)
@@ -306,7 +307,7 @@ exports.workflow = () => {
 }
 
 func TestWalkSupportsRepeatedOutcomesForMultiModelConsensusPredicate(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const rev = new Role("reviewer");
 exports.description = "walk multi-model consensus";
@@ -322,21 +323,21 @@ exports.workflow = () => {
 };
 `)
 
-	pos, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
+	pos, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
 	require.NoError(t, err)
 	assert.Equal(t, "approved", pos.Exit, "positional PASS,PASS on a 1-slot step must satisfy count(PASS) >= 2")
 
-	bySlot, err := workflow.Walk(context.Background(), snap, walkInputs(t, "reviewer=PASS,reviewer=PASS"))
+	bySlot, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "reviewer=PASS,reviewer=PASS"))
 	require.NoError(t, err)
 	assert.Equal(t, "approved", bySlot.Exit, "repeated slot=PASS,slot=PASS must satisfy count(PASS) >= 2")
 
-	single, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS"))
+	single, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "PASS"))
 	require.NoError(t, err)
 	assert.Equal(t, "rejected", single.Exit)
 }
 
 func TestWalkRefusesConflictingRerouteTargets(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role, REROUTED } = require("lgtm");
 const dev = new Role("dev");
 exports.description = "conflicting reroute targets";
@@ -354,19 +355,19 @@ exports.workflow = () => {
 };
 `)
 
-	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "dev=rerouted:alpha,dev=rerouted:beta"))
+	_, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "dev=rerouted:alpha,dev=rerouted:beta"))
 	require.Error(t, err, "conflicting reroute targets must be refused")
 	assert.Contains(t, err.Error(), "alpha")
 	assert.Contains(t, err.Error(), "beta")
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "dev=rerouted:alpha,dev=rerouted:alpha"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "dev=rerouted:alpha,dev=rerouted:alpha"))
 	require.NoError(t, err)
 	assert.Equal(t, "rerouted", res.Exit)
 	assert.Equal(t, "alpha", res.Reroute)
 }
 
 func TestWalkNumbersHistoryReportSeqFromOnePerSlot(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role } = require("lgtm");
 const rev = new Role("rev");
 const test = new Role("test");
@@ -397,7 +398,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "rev=PASS,rev=PASS,test=PASS", "DONE"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "rev=PASS,rev=PASS,test=PASS", "DONE"))
 	require.NoError(t, err)
 	assert.Equal(t, "seq_ok", res.Exit, "each slot's HistoryReport.Seq must start at 1 independently")
 	require.Len(t, res.Steps, 2)
@@ -407,7 +408,7 @@ exports.workflow = () => {
 }
 
 func TestWalkRefusesReroutedExitWithoutTargetWorkflow(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate, Role, REROUTED } = require("lgtm");
 const rev = new Role("rev");
 exports.description = "walk empty reroute target";
@@ -426,13 +427,13 @@ exports.workflow = () => {
 };
 `)
 
-	_, err := workflow.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
+	_, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "PASS,PASS"))
 	require.Error(t, err, "reaching top-level rerouted exit without a reroute target must be refused")
 	assert.Contains(t, err.Error(), "rerouted")
 }
 
 func TestWalkAllowsNonExitStepNamedRerouted(t *testing.T) {
-	snap := mustBuild(t, `
+	snap := buildWorkflow(t, `
 const { Workflow, Step, Gate } = require("lgtm");
 exports.description = "non-exit step named rerouted";
 exports.workflow = () => {
@@ -447,7 +448,7 @@ exports.workflow = () => {
 };
 `)
 
-	res, err := workflow.Walk(context.Background(), snap, walkInputs(t, "GO", "END"))
+	res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, "GO", "END"))
 	require.NoError(t, err)
 	assert.Equal(t, "done", res.Exit)
 	assert.Empty(t, res.Reroute)
@@ -458,4 +459,17 @@ exports.workflow = () => {
 	assert.Equal(t, "done", res.Steps[1].Next)
 	require.Len(t, res.Steps[1].Briefs, 1)
 	assert.Contains(t, res.Steps[1].Briefs[0].Items, workflow.BriefItem{Kind: "text", Value: "second owner step"})
+}
+
+func TestWalkRefusesWhatARunRefuses(t *testing.T) {
+	for want, inputs := range map[string][]string{
+		`outcome "DONE" takes no target workflow`: {"DONE:hotfix"},
+		"rerouted requires a target workflow":     {"rerouted"},
+		"reported CANNOT: a walk has no agent":    {"CANNOT"},
+		`outcome "PASS" takes no target workflow`: {"DONE", "CLEAN", "PASS:hotfix"},
+		"a gate takes one outcome":                {"DONE", "CLEAN", "PASS,BACK"},
+	} {
+		_, err := pipeline.Walk(context.Background(), workflowOf(t, "feature.js"), walkInputs(t, inputs...))
+		assert.ErrorContains(t, err, want, inputs)
+	}
 }

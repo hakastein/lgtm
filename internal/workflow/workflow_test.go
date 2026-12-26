@@ -1708,116 +1708,44 @@ exports.workflow = () => {
 	assert.Equal(t, []workflow.BriefItem{{Kind: "text", Value: "polish"}}, briefs[0].Helpers[0].Items)
 }
 
-func TestRunCommandsRunsEachDistinctCommandOnceInOrderAndTreatsExitCodeAsData(t *testing.T) {
+func TestRunCommandGivesTheOutputAndTheExitCode(t *testing.T) {
 	helper := buildTestCmd(t)
 	dir := t.TempDir()
 
-	logs, err := workflow.RunCommands(context.Background(), []workflow.Command{
-		{Program: helper, Args: []string{"-out", "one\n"}},
-		{Program: helper, Args: []string{"-out", "one\n"}},
-		{Program: helper, Args: []string{"-out", "bad\n", "-err", "boom\n", "-exit", "3"}},
-		{Program: helper, Args: []string{"-out", "one\n"}},
-	}, dir, []string{helper})
-	require.NoError(t, err, "a non-zero exit code is data, not an error")
-	require.Len(t, logs, 2, "identical (program, args) run once, in first-appearance order")
+	log := workflow.RunCommand(context.Background(), workflow.Command{
+		Program: helper, Args: []string{"-out", "  bad  \n", "-err", "  boom  \n", "-exit", "3"},
+	}, dir)
 
-	assert.Equal(t, helper, logs[0].Program)
-	assert.Equal(t, []string{"-out", "one\n"}, logs[0].Args)
-	assert.Equal(t, 0, logs[0].ExitCode)
-	assert.Equal(t, "one", strings.TrimSpace(logs[0].Stdout))
-
-	assert.Equal(t, 3, logs[1].ExitCode)
-	assert.Equal(t, "bad", strings.TrimSpace(logs[1].Stdout))
-	assert.Equal(t, "boom", strings.TrimSpace(logs[1].Stderr))
+	assert.Equal(t, workflow.CommandLog{
+		Program: helper, Args: []string{"-out", "  bad  \n", "-err", "  boom  \n", "-exit", "3"}, Cwd: dir,
+		ExitCode: 3, Stdout: "  bad  ", Stderr: "  boom  ",
+	}, log)
 }
 
-func TestRunCommandsRunsInTheGivenDirectoryWithoutAShell(t *testing.T) {
+func TestRunCommandRunsInTheGivenDirectoryWithoutAShell(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pwd is not a program on Windows")
 	}
-	pwd, err := exec.LookPath("pwd")
-	require.NoError(t, err)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 
-	logs, err := workflow.RunCommands(context.Background(), []workflow.Command{{Program: pwd}}, dir, []string{pwd})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	assert.Equal(t, dir, strings.TrimSpace(logs[0].Stdout))
+	log := workflow.RunCommand(context.Background(), workflow.Command{Program: "pwd"}, dir)
+	assert.Equal(t, dir, log.Stdout)
 
-	marker := filepath.Join(dir, "shell-ran")
-	echo, err := exec.LookPath("echo")
-	require.NoError(t, err)
-	logs, err = workflow.RunCommands(context.Background(), []workflow.Command{{Program: echo, Args: []string{"x;", "touch", marker}}}, dir, []string{echo})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	assert.NoFileExists(t, marker, "arguments are not interpreted by a shell")
+	log = workflow.RunCommand(context.Background(), workflow.Command{Program: "echo", Args: []string{"x;", "touch", "shell-ran"}}, dir)
+	assert.Equal(t, "x; touch shell-ran", log.Stdout)
 }
 
-func TestRunCommandsChecksEveryProgramBeforeRunningAny(t *testing.T) {
-	helper := buildTestCmd(t)
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "ran")
-	touch := func() workflow.Command {
-		return workflow.Command{Program: helper, Args: []string{"-out", "x"}}
-	}
+func TestRunCommandSaysWhyAProgramGaveNoResult(t *testing.T) {
+	log := workflow.RunCommand(context.Background(), workflow.Command{Program: "lgtm-no-such-program"}, t.TempDir())
 
-	t.Run("a program outside allowed-programs refuses the chain and runs nothing", func(t *testing.T) {
-		logs, err := workflow.RunCommands(context.Background(), []workflow.Command{
-			touch(),
-			{Program: "forbidden-program", Args: []string{marker}},
-		}, dir, []string{helper})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "forbidden-program")
-		assert.Contains(t, err.Error(), "allowed-programs")
-		assert.Empty(t, logs, "an earlier command of the same step must not have run")
-	})
-
-	t.Run("an allowed program that is not on PATH refuses the chain and runs nothing", func(t *testing.T) {
-		logs, err := workflow.RunCommands(context.Background(), []workflow.Command{
-			touch(),
-			{Program: "lgtm-no-such-program-xyz"},
-		}, dir, []string{helper, "lgtm-no-such-program-xyz"})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "lgtm-no-such-program-xyz")
-		assert.Empty(t, logs)
-	})
-
-	t.Run("a refused chain leaves no trace of the earlier command", func(t *testing.T) {
-		touchBin := buildTouchCmd(t)
-		_, err := workflow.RunCommands(context.Background(), []workflow.Command{
-			{Program: touchBin, Args: []string{marker}},
-			{Program: "forbidden-program"},
-		}, dir, []string{touchBin})
-		require.Error(t, err)
-		assert.NoFileExists(t, marker)
-	})
+	assert.Equal(t, -1, log.ExitCode)
+	assert.NotEmpty(t, log.Error)
 }
 
-func buildTouchCmd(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	src := filepath.Join(dir, "main.go")
-	const code = `package main
-
-import "os"
-
-func main() {
-	for _, p := range os.Args[1:] {
-		if err := os.WriteFile(p, nil, 0o644); err != nil {
-			os.Exit(1)
-		}
-	}
-}
-`
-	require.NoError(t, os.WriteFile(src, []byte(code), 0o644))
-	bin := filepath.Join(dir, "touchcmd")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput()
-	require.NoError(t, err, string(out))
-	return bin
+func TestDistinctCommandsKeepsTheFirstOfEachProgramWithItsArguments(t *testing.T) {
+	a, b := workflow.Command{Program: "a", Args: []string{"1", "2"}}, workflow.Command{Program: "a", Args: []string{"1"}}
+	assert.Equal(t, []workflow.Command{a, b}, workflow.DistinctCommands([]workflow.Command{a, b, a, b}))
 }
 
 func TestEvaluateMultiAssignmentPredicatesGuardsLimitsAndNestedExits(t *testing.T) {
@@ -1902,4 +1830,83 @@ exports.workflow = () => {
 	res4, err := snap.Evaluate(ctx, "review", tc, clean, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "done", res4.Next)
+}
+
+func TestEvaluateRefusesOutcomesNoTransitionTakes(t *testing.T) {
+	snap := mustBuild(t, `
+const { Workflow, Step, Role } = require("lgtm");
+exports.description = "a guard that is false when the task runs";
+exports.workflow = () => {
+  const wf = new Workflow("wf");
+  wf.addStep("work", new Step(new Role("dev").slot().addOutcome("DONE", "done")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE", (task) => false);
+  return wf;
+};
+`)
+
+	_, err := snap.Evaluate(context.Background(), "work", workflow.TaskContext{ID: "T-1", Step: "work", Round: 1},
+		[]workflow.LaunchOutcome{{Slot: "dev", Role: "dev", Outcome: "DONE"}}, nil)
+
+	assert.ErrorContains(t, err, `no transition from "work" matched the reported outcomes`)
+}
+
+func TestEveryNameOfTheSDKBuildsAndEntersItsStep(t *testing.T) {
+	snap, err := workflow.BuildDir(context.Background(), "testdata", "everything.js")
+	require.NoError(t, err)
+
+	for _, step := range []string{"work", "scoped", "cleared", "again", "gate"} {
+		briefs, err := snap.Enter(context.Background(), step, workflow.TaskContext{ID: "T-1", Step: step, Round: 1})
+		require.NoError(t, err, step)
+		assert.NotEmpty(t, briefs, step)
+	}
+}
+
+func TestClearKeepsTheHelpersAndClearHelpersKeepsTheRest(t *testing.T) {
+	snap := mustBuild(t, `
+const { Workflow, Step, Role } = require("lgtm");
+const writer = new Role("writer");
+const init = (b) => { b.addInstruction("from the role"); b.addCommand("make"); b.addHelper(writer); };
+const dev = new Role("dev", init);
+const lead = new Role("lead", init);
+exports.description = "clear";
+exports.workflow = () => {
+  const wf = new Workflow("wf");
+  wf.addStep("work", new Step(
+    dev.slot((b) => b.clear()).addOutcome("DONE", "ok"),
+    lead.slot((b) => b.clearHelpers()).addOutcome("DONE", "ok")
+  ));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", (r) => r.all("DONE"));
+  return wf;
+};
+`)
+
+	briefs, err := snap.Enter(context.Background(), "work", workflow.TaskContext{ID: "T-1", Step: "work", Round: 1})
+
+	require.NoError(t, err)
+	require.Len(t, briefs, 2)
+	cleared, helperless := briefs[0], briefs[1]
+	assert.Empty(t, cleared.Items)
+	assert.Empty(t, cleared.Commands)
+	assert.Len(t, cleared.Helpers, 1)
+	assert.Equal(t, []workflow.BriefItem{{Kind: "text", Value: "from the role"}}, helperless.Items)
+	assert.Equal(t, []workflow.Command{{Program: "make"}}, helperless.Commands)
+	assert.Empty(t, helperless.Helpers)
+}
+
+func TestCheckProgramNamesWhereItLooked(t *testing.T) {
+	dir := t.TempDir()
+	absolute := filepath.Join(dir, "elsewhere", "missing")
+	t.Setenv("PATH", filepath.Join(dir, "path-marker"))
+
+	for program, want := range map[string]string{
+		"./scripts/missing": "looked for " + filepath.Join(dir, "scripts", "missing"),
+		absolute:            "looked for " + absolute,
+		"missing":           "is not found on PATH: looked in " + filepath.Join(dir, "path-marker"),
+	} {
+		assert.ErrorContains(t, workflow.CheckProgram(program, dir, []string{program}), want)
+	}
 }

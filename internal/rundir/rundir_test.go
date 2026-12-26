@@ -2,6 +2,7 @@ package rundir_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/rundir"
 )
 
@@ -137,13 +139,9 @@ func TestWriteStoresEachAttemptSeparatelyAndReplacesOnlyItsOwnAttachmentsFolder(
 	a2Answer := filepath.Join(root, "tasks", "T-1", "qa", "1.2-qa-opus high.md")
 	a2Attach := filepath.Join(root, "tasks", "T-1", "qa", "1.2-qa-opus high")
 
-	got, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "opus high", []byte("FAIL\nfirst\n"), []string{firstShot, logFile})
-	require.NoError(t, err)
-	assert.Equal(t, a1Answer, got)
+	require.NoError(t, rundir.Write(root, a1Answer, []byte("FAIL\nfirst\n"), []string{firstShot, logFile}))
 
-	got, err = rundir.Write(root, "T-1", "qa", 1, 2, "qa", "opus high", []byte("PASS\nsecond\n"), []string{secondShot})
-	require.NoError(t, err)
-	assert.Equal(t, a2Answer, got)
+	require.NoError(t, rundir.Write(root, a2Answer, []byte("PASS\nsecond\n"), []string{secondShot}))
 
 	body1, err := os.ReadFile(a1Answer)
 	require.NoError(t, err)
@@ -158,9 +156,7 @@ func TestWriteStoresEachAttemptSeparatelyAndReplacesOnlyItsOwnAttachmentsFolder(
 	require.NoError(t, err)
 	assert.Equal(t, "second-img", string(data))
 
-	got, err = rundir.Write(root, "T-1", "qa", 1, 2, "qa", "opus high", []byte("PASS\nthird\n"), nil)
-	require.NoError(t, err)
-	assert.Equal(t, a2Answer, got)
+	require.NoError(t, rundir.Write(root, a2Answer, []byte("PASS\nthird\n"), nil))
 	assert.NoDirExists(t, a2Attach)
 	assert.FileExists(t, filepath.Join(a1Attach, "first.png"))
 }
@@ -187,7 +183,7 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 			wantAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa.md")
 			attachDir := filepath.Join(root, "tasks", "T-1", "qa", "1-qa")
 
-			_, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("DONE\n"), attachments)
+			err := rundir.Write(root, wantAnswer, []byte("DONE\n"), attachments)
 
 			assert.Error(t, err)
 			assert.NoFileExists(t, wantAnswer)
@@ -196,10 +192,9 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 	}
 
 	root := runDir(t)
-	firstAnswer, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("FAIL\nfirst\n"), []string{keep})
-	require.NoError(t, err)
-	_, err = rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("PASS\nsecond\n"), []string{dupA, dupB})
-	require.Error(t, err)
+	firstAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa.md")
+	require.NoError(t, rundir.Write(root, firstAnswer, []byte("FAIL\nfirst\n"), []string{keep}))
+	require.Error(t, rundir.Write(root, firstAnswer, []byte("PASS\nsecond\n"), []string{dupA, dupB}))
 	body, err := os.ReadFile(firstAnswer)
 	require.NoError(t, err)
 	assert.Equal(t, "FAIL\nfirst\n", string(body))
@@ -472,15 +467,25 @@ func TestWorkflowsIsTheWorkflowsFolderOfTheRunDirectory(t *testing.T) {
 	assert.Equal(t, filepath.Join("/m", ".lgtm", "workflows"), rundir.Workflows(rundir.Root("/m")))
 }
 
-func TestInitCreatesTheRunDirectoryWithAGitignoreThatTracksOnlyTheWorkflows(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "main", ".lgtm")
+func TestInitMakesGitIgnoreEverythingButTheWorkflows(t *testing.T) {
+	main := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = main
+		cmd.Env = append(repo.CleanGitEnv(os.Environ()), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		return string(out)
+	}
+	git("init", "-q")
+	require.NoError(t, rundir.Init(rundir.Root(main)))
+	for _, file := range []string{"workflows/task.js", "workflows/lib/roles.js", "tasks/T-1/briefs/work/1-dev.md", "anything-else"} {
+		touch(t, filepath.Join(rundir.Root(main), filepath.FromSlash(file)))
+	}
 
-	require.NoError(t, rundir.Init(root))
+	tracked := strings.Fields(git("ls-files", "--others", "--exclude-standard"))
 
-	body, err := os.ReadFile(filepath.Join(root, ".gitignore"))
-	require.NoError(t, err)
-	assert.Equal(t, []string{"/*", "!/.gitignore", "!/workflows/"}, strings.Fields(string(body)),
-		"the anchored /* ignores the run data without ignoring the files inside workflows/")
+	assert.ElementsMatch(t, []string{".lgtm/.gitignore", ".lgtm/workflows/task.js", ".lgtm/workflows/lib/roles.js"}, tracked)
 }
 
 func TestInitLeavesAnExistingGitignoreByteIdentical(t *testing.T) {
@@ -515,15 +520,47 @@ func TestCommandPathNamesTheStepRoundAndIndexOfTheCommandOutput(t *testing.T) {
 	assert.Error(t, err, "round 0")
 }
 
-func TestWriteCommandCreatesTheFoldersAndReplacesAnEarlierFile(t *testing.T) {
+func TestTheFileOfACommandIsCreatedWithItsFoldersAndFilledOnlyWhileItIsThere(t *testing.T) {
 	root := runDir(t)
 	path, err := rundir.Command(root, "T-1", "build", 1, 1)
 	require.NoError(t, err)
 
-	require.NoError(t, rundir.WriteCommand(path, []byte("exit-code: 3\n")))
-	require.NoError(t, rundir.WriteCommand(path, []byte("exit-code: 0\n")), "a retry of the same round overwrites")
+	require.NoError(t, rundir.CreateCommand(path, []byte("exit-code: 3\n")))
+	require.NoError(t, rundir.CreateCommand(path, []byte("exit-code: 2\n")), "a retry of the same round overwrites")
+	require.NoError(t, rundir.FillCommand(path, []byte("exit-code: 0\n")))
 
 	body, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "exit-code: 0\n", string(body))
+
+	require.NoError(t, rundir.Remove(root, "T-1"))
+	require.Error(t, rundir.FillCommand(path, []byte("exit-code: 0\n")))
+	assert.NoFileExists(t, path)
+}
+
+func TestWriteStaysInTheRunDirectory(t *testing.T) {
+	root := runDir(t)
+	for _, path := range []string{"", filepath.Join(filepath.Dir(root), "answer.md"), filepath.Join(root, "answer.txt")} {
+		assert.Error(t, rundir.Write(root, path, []byte("DONE\n"), nil), path)
+	}
+}
+
+func TestFileModelReadsTheModelOutOfALaunchFileName(t *testing.T) {
+	for _, tc := range []struct {
+		path, model string
+		ok          bool
+	}{
+		{"/run/briefs/work/1-dev.md", "", true},
+		{`C:\run\briefs\work\1.2-dev-opus high.md`, "opus high", true},
+		{"/run/briefs/work/1-dev-x.md", "x", true},
+		{"/run/briefs/work/1-review.md", "", false},
+		{"/run/briefs/work/dev.md", "", false},
+		{"", "", false},
+	} {
+		model, ok := rundir.FileModel(tc.path, "dev")
+		assert.Equal(t, tc.ok, ok, tc.path)
+		if ok {
+			assert.Equal(t, tc.model, model, tc.path)
+		}
+	}
 }

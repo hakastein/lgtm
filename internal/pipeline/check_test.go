@@ -2,7 +2,6 @@ package pipeline_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,7 +32,7 @@ func TestCheckNamesEverythingARunWouldMiss(t *testing.T) {
 		{pipeline.Fail, "lacking.work.helper", "refused-in-helper"},
 		{pipeline.Fail, "lacking.approve", "refused-at-gate"},
 		{pipeline.Fail, "lacking.modelless.nobody", "models.nobody"},
-		{pipeline.Skip, "lacking.dynamic.dev", "reports"},
+		{pipeline.Skip, "lacking.dynamic.nobody", "reports"},
 		{pipeline.Fail, "lacking.collide", "x.md"},
 	}
 	require.Len(t, findings, len(want), findings)
@@ -52,11 +51,9 @@ func TestCheckFindsNothingInAWorkflowThatCanRun(t *testing.T) {
 func TestCheckLooksForAProgramInTheWorktreeTheRunWillUse(t *testing.T) {
 	e := featureEnv(t)
 	e.Snap = workflowOf(t, "worktree.js")
-	e.Settings.AllowedPrograms = []string{"./check.sh"}
+	e.Settings.AllowedPrograms = []string{"./check"}
 	require.Len(t, e.Check(context.Background()), 1)
 
-	tree := filepath.Join(e.Repo, "tree")
-	require.NoError(t, os.Mkdir(tree, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(tree, "check.sh"), []byte("not a program"), 0o755))
+	writeCheckScript(t, filepath.Join(e.Repo, "tree"))
 	assert.Empty(t, e.Check(context.Background()))
 }

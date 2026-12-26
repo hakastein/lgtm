@@ -16,7 +16,7 @@ Judge a change of a workflow as a change of the process: what the people and age
 |---|---|
 | a role or workflow of the reference | `skills/setup-lgtm/workflows/` (`roles.js`, `task.js`, `supervised-task.js`, `acceptance.js`), `docs/workflow-dark.svg` and `docs/workflow-light.svg` (`make drawing`) |
 | the workflow SDK or its API | `internal/workflow/` (including `internal/workflow/sdk/lgtm.d.ts`) and `skills/setup-lgtm/workflows/lgtm.d.ts` (keep both copies identical) |
-| task state, visits, launch reports, or edge-counted limits | `internal/pipeline/` |
+| task state, visits, launches and their reports, moves between steps, edge-counted limits, `lgtm check` of a workflow, or `lgtm workflow walk` | `internal/pipeline/` |
 | a settings key | `internal/settings/`, `skills/setup-lgtm/SETTINGS.md` |
 | a decision about how workflows or the engine work | a row in `skills/setup-lgtm/PRINCIPLES.md` with its basis: a link to a measurement, or whose requirement it is |
 | a command, its flags or its output | `cmd/lgtm/` (including `--help`), the command table of `README.md`, `skills/setup-lgtm/SETTINGS.md`. Commands are noun-verb groups named as cliche command paths (`task/create.js` is `lgtm task create`). A change of a command's contract breaks its callers with no alias, and the callers change in the same PR |

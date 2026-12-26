@@ -129,22 +129,12 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 func matchReports(reports []LaunchReport, slot string, models []string) []*LaunchReport {
 	out := make([]*LaunchReport, len(models))
 	for i, model := range models {
-		best := -1
 		for _, r := range slices.SortedFunc(slices.Values(reports), func(a, b LaunchReport) int { return a.Seq - b.Seq }) {
-			rank := 0
-			switch open := r.Outcome == ""; {
-			case r.Slot != slot || r.Superseded || (r.Model != model && len(models) > 1):
+			own := r.Model == model
+			if r.Slot != slot || r.Superseded || !own && (len(models) > 1 || out[i] != nil && out[i].Model == model) {
 				continue
-			case r.Model == model && open:
-				rank = 3
-			case r.Model == model:
-				rank = 2
-			case open:
-				rank = 1
 			}
-			if rank >= best {
-				best, out[i] = rank, &r
-			}
+			out[i] = &r
 		}
 	}
 	return out

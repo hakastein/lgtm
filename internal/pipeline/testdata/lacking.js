@@ -17,7 +17,7 @@ exports.workflow = () => {
   ));
   wf.addStep("approve", new Gate((b) => b.addCommand("refused-at-gate")).addOutcome("PASS", "go on"));
   wf.addStep("modelless", new Step(nobody.slot("go").addOutcome("DONE", "done")));
-  wf.addStep("dynamic", new Step(dev.slot((b, task) => b.addInstruction(task.history[0].reports[0].answer)).addOutcome("DONE", "done")));
+  wf.addStep("dynamic", new Step(nobody.slot((b, task) => b.addInstruction(task.history[0].reports[0].answer)).addOutcome("DONE", "done")));
   wf.addStep("collide", new Step(dev.slot("go").addOutcome("DONE", "done")));
   wf.addExit("done");
   wf.setStartStep("work");

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/settings"
@@ -99,7 +100,7 @@ func TestARerouteEndsTheTaskOnlyWhenItsTargetCanRun(t *testing.T) {
 	assert.Equal(t, workflow.ReroutedOutcome, task.Step)
 	assert.Equal(t, "hotfix", task.RerouteWorkflow)
 
-	require.NoError(t, os.WriteFile(target, bytes.Replace(source, []byte(`wf.addExit("done");`), []byte(`wf.addExit("done"); wf.addExit("unreachable");`), 1), 0o644))
+	require.NoError(t, os.WriteFile(target, bytes.Replace(source, []byte(`wf.addExit("done");`), []byte(`wf.addExit("done"); wf.addStep("orphan", new Gate("?").addOutcome("PASS", "ok")); wf.addTransition("orphan", "done", "PASS");`), 1), 0o644))
 	_, err = e.Advance(context.Background(), late, pipeline.Decision{}, nil, time.Now())
 	assert.ErrorContains(t, err, `reroute target "hotfix"`)
 }
@@ -173,25 +174,31 @@ func TestACommandThatCouldNotRunIsNamedAndTheNextOnesRun(t *testing.T) {
 func TestStepCommandsRunInTheWorktreeWhenItExists(t *testing.T) {
 	e := featureEnv(t)
 	e.Snap = workflowOf(t, "worktree.js")
-	program := "./check.sh"
-	e.Settings.AllowedPrograms = []string{program}
-	begin := func() (pipeline.StepCommands, *pipeline.Task, error) {
-		task := &pipeline.Task{Workflow: "feature"}
+	e.Settings.AllowedPrograms = []string{"./check"}
+	begin := func() (*pipeline.Task, pipeline.StepCommands, error) {
+		task := &pipeline.Task{Workflow: "worktree"}
 		cmds, err := e.Start(context.Background(), task, time.Now())
-		return cmds, task, err
+		return task, cmds, err
 	}
-
+	runs := func(where string) {
+		t.Helper()
+		task, cmds, err := begin()
+		require.NoError(t, err)
+		require.NoError(t, cmds.Run(context.Background()))
+		data, err := os.ReadFile(filepath.Join(e.Repo, ".lgtm", "tasks", "T", commandFiles(t, e, task.Visits[0].Briefs[0])[0]))
+		require.NoError(t, err)
+		var log workflow.CommandLog
+		require.NoError(t, yaml.Unmarshal(data, &log))
+		assert.Equal(t, where, log.Cwd)
+		assert.Equal(t, "checked", log.Stdout)
+	}
 	_, _, err := begin()
-	assert.ErrorContains(t, err, program, "neither the repository nor a worktree has the program")
+	assert.ErrorContains(t, err, "./check")
 
-	tree := filepath.Join(e.Repo, "tree")
-	require.NoError(t, os.Mkdir(tree, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(tree, program), []byte("not a program"), 0o755))
-	cmds, task, err := begin()
-	require.NoError(t, err)
-	require.NoError(t, cmds.Run(context.Background()))
-	require.Len(t, task.UnfinishedCommands(), 1)
-	assert.Equal(t, tree, task.UnfinishedCommands()[0].Cwd)
+	writeCheckScript(t, e.Repo)
+	runs(e.Repo)
+	writeCheckScript(t, filepath.Join(e.Repo, "tree"))
+	runs(filepath.Join(e.Repo, "tree"))
 }
 
 func confirmed(t *testing.T, e pipeline.Env, task *pipeline.Task, to string) string {

@@ -69,6 +69,11 @@ func TestLaunchFilesFollowTheLiveModelsAndNeverTakeTheNameOfAnother(t *testing.T
 			},
 		},
 		{
+			"a superseded attempt never comes back with its model",
+			[]step{{models: "dev: A; writer: W", report: "A", relaunch: "A"}, {models: "dev: B; writer: W", report: "B"}, {models: "dev: A; writer: W"}},
+			[]launch{{"A", true, "1.2-dev", "1.2-dev", []string{"dev/1.2-writer"}}},
+		},
+		{
 			"a model that differs in case takes the next attempt",
 			[]step{{models: "dev: Opus, B; writer: W", report: "Opus"}, {models: "dev: opus, B; writer: W", report: "opus"}},
 			[]launch{
@@ -186,6 +191,30 @@ func TestAReportRecordsWhatTheLaunchSaid(t *testing.T) {
 		Outcome: pipeline.Cannot, Reason: "no access", ReportedAt: now,
 	}, got)
 	assert.Equal(t, []pipeline.LaunchReport{got}, task.CurrentVisit().Reports)
+}
+
+func TestARelaunchTakesTheAnswerOfTheEarlierAttemptBack(t *testing.T) {
+	e := featureEnv(t)
+	task := start(t, e)
+	first := report(t, e, task, "dev", "", "DONE")
+	require.Equal(t, map[string][]string{"build": {first.AnswerPath}}, task.AnswersByStep())
+
+	_, err := e.Relaunch(task, "dev", "")
+
+	require.NoError(t, err)
+	assert.Empty(t, task.AnswersByStep())
+}
+
+func TestASlotDownToOneModelKeepsTheReportOfThatModel(t *testing.T) {
+	e := featureEnv(t)
+	task := start(t, e)
+	e.Settings.Models = models("default: opus; dev: A, B")
+	report(t, e, task, "dev", "A", "DONE")
+	_, err := e.Relaunch(task, "dev", "B")
+	require.NoError(t, err)
+
+	e.Settings.Models = models("default: opus; dev: A")
+	assert.True(t, launches(t, e, task)[0].Reported())
 }
 
 func TestAReportIsRefused(t *testing.T) {

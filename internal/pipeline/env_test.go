@@ -87,3 +87,11 @@ func underTasks(t *testing.T, e pipeline.Env, path string) string {
 	require.NoError(t, err)
 	return filepath.ToSlash(rel)
 }
+
+// writeCheckScript puts ./check into dir, as a batch file too: Windows finds a program by its extension.
+func writeCheckScript(t *testing.T, dir string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "check"), []byte("#!/bin/sh\necho checked\n"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "check.bat"), []byte("@echo checked\r\n"), 0o755))
+}

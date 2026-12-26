@@ -9,6 +9,7 @@ const writer = new Role("writer", (b) => {
 
 const architect = new Role("architect", (b) => {
   b.addInstruction(file("architect.md"));
+  b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
@@ -27,10 +28,12 @@ const gitOps = new Role("git-ops", (b) => {
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
   b.addInstruction(file("root-cause.md"));
+  b.addSkill("test-design");
 });
 
 const testWriter = new Role("test-writer", (b) => {
   b.addInstruction(file("test-writer.md"));
+  b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
@@ -42,6 +45,7 @@ const developer = new Role("developer", (b) => {
 
 const reviewer = new Role("reviewer", (b) => {
   b.addInstruction(file("reviewer.md"));
+  b.addSkill("test-design");
 });
 
 const qa = new Role("qa", (b) => {

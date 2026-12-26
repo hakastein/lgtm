@@ -6,6 +6,9 @@
 ## Solution
 - <decision: data and its owner, signature, order of application, what is reused — file> — <why; what was considered instead>
 
+## Rules
+- <the rule, with what it refuses> — <function and signature, file>; <where it is moved from, when it exists elsewhere>
+
 ## Traps
 - <where the developer will go wrong, and why>
 

@@ -6,18 +6,18 @@ Read the task and its parent item, the owner's decisions in `Material`, `doctrin
 
 ## Which are real
 
-Confirm a finding by reading the code at the place it names. What worked on the target branch and no longer works is always real. Drop a finding when the code does not show what it says; when the target branch behaves the same and the task does not ask to change it; when its input or environment is outside what the task, the design and the documentation promise; when it makes code or a comment read better without breaking a rule; or when the owner or an earlier round dropped it and nothing changed since. A dropped finding that is a real problem outside the task gets a follow-up to propose.
+Confirm a finding by reading the code at the place it names. What worked on the target branch and no longer works is always real. Drop a finding when the code does not show what it says; when it asks for a test of a breakage that a test already catches; when the target branch behaves the same and the task does not ask to change it; when its input or environment is outside what the task, the design and the documentation promise; when it makes code or a comment read better without breaking a rule; or when the owner or an earlier round dropped it and nothing changed since. A dropped finding that is a real problem outside the task gets a follow-up to propose.
 
 ## Where they come from
 
 For every real finding of the step that sent the task here, name what made it possible, at `file:line`, and put findings with one source together. Earlier rounds show whether a source repeats. Ask of each source: after a correct fix at that place, does the whole class end, or does the next input, caller or state bring the next finding?
 
-Signs that the structure is the source: a rule repeated in several places; a module that builds its own dependencies or knows who calls it; one fact stored twice; an abstraction that needs a special case per input; a finding caused by the fix of the round before.
+Signs that the structure is the source: a rule repeated in several places; a module that builds its own dependencies or knows who calls it; one fact stored twice; an abstraction that needs a special case per input; a finding caused by the fix of the round before; a rule that a test can reach only by running the whole program.
 
 | Source | When |
 |---|---|
 | `CODE` | a mistake in a sound structure: a correct fix ends it |
-| `TESTS` | a test is wrong or checks internals, or a behaviour the task names has no test |
+| `TESTS` | a test is wrong, checks internals, repeats another or stands at a level that does not own the behaviour, or a behaviour the task names has no test; name the level by the skill `test-design` |
 | `STRUCTURE` | the design or the code splits the responsibility wrongly, and a design within the architecture the parent item and the owner set removes the source |
 | `OWNER` | only a departure from that architecture or from the task removes the source, or the texts do not settle whether the finding is real |
 

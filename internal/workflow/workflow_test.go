@@ -1903,3 +1903,82 @@ exports.workflow = () => {
 	require.NoError(t, err)
 	assert.Equal(t, "done", res4.Next)
 }
+
+func TestEvaluateRefusesOutcomesNoTransitionTakes(t *testing.T) {
+	snap := mustBuild(t, `
+const { Workflow, Step, Role } = require("lgtm");
+exports.description = "a guard that is false when the task runs";
+exports.workflow = () => {
+  const wf = new Workflow("wf");
+  wf.addStep("work", new Step(new Role("dev").slot().addOutcome("DONE", "done")));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", "DONE", (task) => false);
+  return wf;
+};
+`)
+
+	_, err := snap.Evaluate(context.Background(), "work", workflow.TaskContext{ID: "T-1", Step: "work", Round: 1},
+		[]workflow.LaunchOutcome{{Slot: "dev", Role: "dev", Outcome: "DONE"}}, nil)
+
+	assert.ErrorContains(t, err, `no transition from "work" matched the reported outcomes`)
+}
+
+func TestEveryNameOfTheSDKBuildsAndEntersItsStep(t *testing.T) {
+	snap, err := workflow.BuildDir(context.Background(), "testdata", "everything.js")
+	require.NoError(t, err)
+
+	for _, step := range []string{"work", "scoped", "cleared", "again", "gate"} {
+		briefs, err := snap.Enter(context.Background(), step, workflow.TaskContext{ID: "T-1", Step: step, Round: 1})
+		require.NoError(t, err, step)
+		assert.NotEmpty(t, briefs, step)
+	}
+}
+
+func TestClearKeepsTheHelpersAndClearHelpersKeepsTheRest(t *testing.T) {
+	snap := mustBuild(t, `
+const { Workflow, Step, Role } = require("lgtm");
+const writer = new Role("writer");
+const init = (b) => { b.addInstruction("from the role"); b.addCommand("make"); b.addHelper(writer); };
+const dev = new Role("dev", init);
+const lead = new Role("lead", init);
+exports.description = "clear";
+exports.workflow = () => {
+  const wf = new Workflow("wf");
+  wf.addStep("work", new Step(
+    dev.slot((b) => b.clear()).addOutcome("DONE", "ok"),
+    lead.slot((b) => b.clearHelpers()).addOutcome("DONE", "ok")
+  ));
+  wf.addExit("done");
+  wf.setStartStep("work");
+  wf.addTransition("work", "done", (r) => r.all("DONE"));
+  return wf;
+};
+`)
+
+	briefs, err := snap.Enter(context.Background(), "work", workflow.TaskContext{ID: "T-1", Step: "work", Round: 1})
+
+	require.NoError(t, err)
+	require.Len(t, briefs, 2)
+	cleared, helperless := briefs[0], briefs[1]
+	assert.Empty(t, cleared.Items)
+	assert.Empty(t, cleared.Commands)
+	assert.Len(t, cleared.Helpers, 1)
+	assert.Equal(t, []workflow.BriefItem{{Kind: "text", Value: "from the role"}}, helperless.Items)
+	assert.Equal(t, []workflow.Command{{Program: "make"}}, helperless.Commands)
+	assert.Empty(t, helperless.Helpers)
+}
+
+func TestCheckProgramNamesWhereItLooked(t *testing.T) {
+	dir := t.TempDir()
+	absolute := filepath.Join(dir, "elsewhere", "missing")
+	t.Setenv("PATH", filepath.Join(dir, "path-marker"))
+
+	for program, want := range map[string]string{
+		"./scripts/missing": "looked for " + filepath.Join(dir, "scripts", "missing"),
+		absolute:            "looked for " + absolute,
+		"missing":           "is not found on PATH: looked in " + filepath.Join(dir, "path-marker"),
+	} {
+		assert.ErrorContains(t, workflow.CheckProgram(program, dir, []string{program}), want)
+	}
+}

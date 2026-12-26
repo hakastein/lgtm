@@ -25,15 +25,7 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 	return loadState(tx, run)
 }
 
-func (r *Reader) BlockerGraph(run int64) (*pipeline.BlockerGraph, error) {
-	tx, err := r.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	return loadBlockerGraph(tx, run)
-}
-
+// BlockerGraph is the tasks of the run and their blockers as the transaction sees them.
 func (tx *Tx) BlockerGraph() (*pipeline.BlockerGraph, error) {
 	return loadBlockerGraph(tx.tx, tx.run)
 }
@@ -81,7 +73,7 @@ func loadBlockerGraph(q queryer, run int64) (*pipeline.BlockerGraph, error) {
 		}
 	}
 	rows.Close()
-	return pipeline.NewBlockerGraph(tasks), rows.Err()
+	return &pipeline.BlockerGraph{Tasks: tasks}, rows.Err()
 }
 
 func loadState(q queryer, run int64) (*pipeline.State, error) {
@@ -651,9 +643,8 @@ func (tx *Tx) RecordLaunchReport(id string, visitSeq int, lr pipeline.LaunchRepo
 	return lr.Seq, nil
 }
 
-// AddBlockers inserts dependencies for id and skips duplicates. Callers must
-// check for cycles before calling it and roll back the transaction on error.
-func (tx *Tx) AddBlockers(id string, blockers []string) error {
+// addBlockers does not validate: blockers must already have passed the pipeline.BlockerGraph checks.
+func (tx *Tx) addBlockers(id string, blockers []string) error {
 	for _, b := range blockers {
 		if _, err := tx.tx.Exec(`INSERT INTO task_blockers (run, task, blocker) VALUES (?, ?, ?)
 			ON CONFLICT (run, task, blocker) DO NOTHING`, tx.run, id, b); err != nil {
@@ -663,8 +654,33 @@ func (tx *Tx) AddBlockers(id string, blockers []string) error {
 	return nil
 }
 
+// BlockTask adds blockers to a task that has not started.
+func (tx *Tx) BlockTask(id string, blockers []string) error {
+	g, err := tx.BlockerGraph()
+	if err != nil {
+		return err
+	}
+	clean, err := g.CheckBlock(id, blockers)
+	if err != nil {
+		return err
+	}
+	return tx.addBlockers(id, clean)
+}
+
+// StartTask stores t, which entered its start step, when the task has not started and all its blockers have ended.
+func (tx *Tx) StartTask(id string, t *pipeline.Task) error {
+	g, err := tx.BlockerGraph()
+	if err != nil {
+		return err
+	}
+	if err := g.CheckStart(id); err != nil {
+		return err
+	}
+	return tx.SaveTask(id, t)
+}
+
 // CreateTask stores a new task with its visits and blockers, plus any non-nil snapshot and values.
-// An ID the run already has is refused.
+// It refuses an ID the run already has and blockers that do not exist or close a dependency cycle.
 func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, values []byte) error {
 	var hasWorktree bool
 	var entryKey string
@@ -692,8 +708,18 @@ func (tx *Tx) CreateTask(id string, t *pipeline.Task, snap *workflow.Snapshot, v
 	if err := tx.upsertVisits(id, t.Visits); err != nil {
 		return err
 	}
-	if err := tx.AddBlockers(id, t.Blockers); err != nil {
-		return err
+	if len(t.Blockers) > 0 {
+		g, err := tx.BlockerGraph()
+		if err != nil {
+			return err
+		}
+		clean, err := g.CheckBlockers(id, t.Blockers)
+		if err != nil {
+			return err
+		}
+		if err := tx.addBlockers(id, clean); err != nil {
+			return err
+		}
 	}
 	if values == nil {
 		return nil
@@ -759,7 +785,15 @@ func (tx *Tx) insertSnapshot(id string, snap *workflow.Snapshot) error {
 	return nil
 }
 
+// DeleteTask deletes a task that blocks no other task and has not left its start step.
 func (tx *Tx) DeleteTask(id string) error {
+	g, err := tx.BlockerGraph()
+	if err != nil {
+		return err
+	}
+	if err := g.CheckDelete(id); err != nil {
+		return err
+	}
 	for _, query := range []string{
 		"DELETE FROM visits WHERE run = ? AND task = ?",
 		"DELETE FROM settings_values WHERE run = ? AND task = ?",

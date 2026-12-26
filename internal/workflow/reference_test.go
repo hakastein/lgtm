@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -56,4 +57,12 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			assert.Equal(t, tc.steps, steps)
 		})
 	}
+}
+
+func TestTheReferenceCopyOfTheSDKTypesIsTheEmbeddedOne(t *testing.T) {
+	embedded, err := os.ReadFile(filepath.Join("sdk", "lgtm.d.ts"))
+	require.NoError(t, err)
+	reference, err := os.ReadFile(filepath.Join("..", "..", "skills", "setup-lgtm", "workflows", "lgtm.d.ts"))
+	require.NoError(t, err)
+	assert.Equal(t, string(embedded), string(reference))
 }

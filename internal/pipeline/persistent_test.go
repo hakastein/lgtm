@@ -149,3 +149,12 @@ func TestResumeInWorkflowContinuesInsideWorkflowAndStopsOnExitSelfTransitionOrAn
 			"!g.InMachine(qa, inner) stops in-group continuation even though qa transitioned directly to ancestor build")
 	})
 }
+
+func TestResumeOfAnotherRoleContinuesItsAgentAndNotTheOwnOne(t *testing.T) {
+	architect := resumingVisit("design", 1, "architect", "opus", "/b/design/1-architect.md")
+	reviewer := resumingVisit("review", 1, "reviewer", "opus", "/b/review/1-reviewer.md")
+	reviewer.Briefs[0].ResumeRole = "architect"
+	task := &pipeline.Task{Step: "review", Round: 2, Visits: []pipeline.Visit{architect, reviewer, {Step: "review", Round: 2}}}
+
+	assert.Equal(t, "/b/design/1-architect.md", task.Resume("architect", "opus", false, nestedGraph()))
+}

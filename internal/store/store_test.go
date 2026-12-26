@@ -608,36 +608,29 @@ func TestAFailedReadingKeepsTheWindowsReadBefore(t *testing.T) {
 	assert.Equal(t, 87.0, sub.Limits.Windows["seven_day"].UsedPercent)
 }
 
-func TestOpeningADatabaseAtMigration6MigratesCleanlyAndPreservesLegacyTasksAndOrchestratorCalls(t *testing.T) {
-	known := t.TempDir()
-	files, err := filepath.Glob("migrations/0000[1-6]_*.sql")
-	require.NoError(t, err)
-	require.Len(t, files, 6)
-	for _, f := range files {
-		body, err := os.ReadFile(f)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
-	}
+func openMigratedFrom(t *testing.T, version int) *store.DB {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "lgtm.db")
 	conn, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS(known))
+	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS("migrations"))
 	require.NoError(t, err)
-	_, err = p.Up(context.Background())
+	_, err = p.UpTo(context.Background(), int64(version))
 	require.NoError(t, err)
-	_, err = conn.Exec(`
-INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
-INSERT INTO calls (run, time, command, task, driver, session) VALUES (1, '2026-12-01T00:00:00.000Z', 'run start', '', 'claude', 'old-orch');
-INSERT INTO tasks (run, id, step, round) VALUES (1, 'OLD-1', 'review', 2);
-INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, commit_sha) VALUES
-  (1, 'OLD-1', 0, 'write', 1, '2026-12-01T00:01:00.000Z', '2026-12-01T00:02:00.000Z', 'DONE', 'abc'),
-  (1, 'OLD-1', 1, 'review', 2, '2026-12-01T00:02:00.000Z', '', '', '');`)
+	rows, err := os.ReadFile(filepath.Join("testdata", fmt.Sprintf("migration%d.sql", version)))
+	require.NoError(t, err)
+	_, err = conn.Exec(string(rows))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
 	db, err := store.Open(path)
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func TestOpeningADatabaseAtMigration6MigratesCleanlyAndPreservesLegacyTasksAndOrchestratorCalls(t *testing.T) {
+	db := openMigratedFrom(t, 6)
 
 	st, err := db.State(1)
 	require.NoError(t, err)
@@ -660,43 +653,7 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, comm
 }
 
 func TestOpeningADatabaseAtMigration7KeepsAV1TaskReadableAndDropsTaskDataAndChecks(t *testing.T) {
-	known := t.TempDir()
-	files, err := filepath.Glob("migrations/0000[1-7]_*.sql")
-	require.NoError(t, err)
-	require.Len(t, files, 7)
-	for _, f := range files {
-		body, err := os.ReadFile(f)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
-	}
-	path := filepath.Join(t.TempDir(), "lgtm.db")
-	conn, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS(known))
-	require.NoError(t, err)
-	_, err = p.Up(context.Background())
-	require.NoError(t, err)
-	_, err = conn.Exec(`
-INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
-INSERT INTO tasks (run, id, step, round, workflow, start_state, sdk_version) VALUES (1, 'V1-1', 'review', 1, 'feature', 'write', 1);
-INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, commit_sha) VALUES
-  (1, 'V1-1', 0, 'write', 1, '2026-12-01T00:01:00.000Z', '2026-12-01T00:02:00.000Z', 'DONE', ''),
-  (1, 'V1-1', 1, 'review', 1, '2026-12-01T00:02:00.000Z', '', '', '');
-INSERT INTO visit_briefs (run, task, visit_seq, seq, kind, slot, role, command, keep, continue_role, continue_in_group, continues_path) VALUES
-  (1, 'V1-1', 0, 0, 'assignment', 'dev', 'developer', 'codex exec {brief}', 1, 'developer', 1, '/old/brief.md');
-INSERT INTO visit_brief_items (run, task, visit_seq, brief_seq, seq, kind, value) VALUES
-  (1, 'V1-1', 0, 0, 0, 'say', 'build it');
-INSERT INTO launch_reports (run, task, visit_seq, slot, seq, attempt, role, model, brief_path, outcome) VALUES
-  (1, 'V1-1', 0, 'dev', 1, 1, 'developer', 'm', '/b/1-dev.md', 'DONE');
-INSERT INTO task_data (run, task, key, value) VALUES (1, 'V1-1', 'branch', 'feat');
-INSERT INTO task_checks (run, task, seq, name, program) VALUES (1, 'V1-1', 0, 'git', 'git');
-INSERT INTO task_check_args (run, task, check_seq, arg_seq, arg) VALUES (1, 'V1-1', 0, 0, '--version');`)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-
-	db, err := store.Open(path)
-	require.NoError(t, err, "a database at migration 7 holding a v1 task must open")
-	defer db.Close()
+	db := openMigratedFrom(t, 7)
 
 	st, err := db.State(1)
 	require.NoError(t, err)

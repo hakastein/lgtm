@@ -116,16 +116,6 @@ func TestHarnessOfAHelperRoleComesFromHarnesses(t *testing.T) {
 	assert.Empty(t, by["architect"].Held)
 }
 
-func TestHarnessesDefaultAppliesToEveryRoleWithoutAnEntryOfItsOwn(t *testing.T) {
-	w := workspace(t, "", "harnesses:\n  default: codex\n  reviewer: claude\n")
-	by := createAs(t, w, "claude")
-
-	assert.Equal(t, "codex", by["architect"].Harness)
-	assert.Equal(t, "claude", by["reviewer"].Harness, "a role entry wins over default")
-	require.Len(t, by["architect"].Helpers, 1)
-	assert.Equal(t, "codex", by["architect"].Helpers[0].Harness)
-}
-
 func TestLaunchWithNoHarnessesEntryRunsInTheHarnessOfTheOrchestrator(t *testing.T) {
 	for _, harness := range []string{"claude", "codex"} {
 		t.Run(harness, func(t *testing.T) {

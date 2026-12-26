@@ -73,6 +73,7 @@ type run struct {
 	state    *pipeline.State
 	taskID   string
 	task     *pipeline.Task
+	snap     *workflow.Snapshot
 	settings *settings.Settings
 }
 
@@ -112,6 +113,39 @@ func writeRun(db *store.DB) (*change, error) {
 		return nil, errNoRun
 	}
 	return &change{run: r, database: db}, nil
+}
+
+// readTask opens task id of the run with the workflow it was created on, without settings.
+func readTask(db *store.Reader, id string) (*run, error) {
+	r, err := readRun(db)
+	if err != nil {
+		return nil, err
+	}
+	return r, r.open(id)
+}
+
+// changeTask opens task id of the run with its workflow and settings.
+func changeTask(db *store.DB, id string) (*change, error) {
+	w, err := writeRun(db)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.open(id); err != nil {
+		return nil, err
+	}
+	return w, w.load()
+}
+
+func (r *run) open(id string) error {
+	if err := r.find(id); err != nil {
+		return err
+	}
+	if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
+		return err
+	}
+	var err error
+	r.snap, err = r.db.TaskSnapshot(r.id, id)
+	return err
 }
 
 func (r *run) find(id string) error {

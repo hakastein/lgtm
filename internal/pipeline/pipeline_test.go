@@ -192,7 +192,7 @@ func TestTaskAnswersReturnsActiveNonSupersededReportsInOrder(t *testing.T) {
 	}, task.Answers(""))
 }
 
-func TestFindCheckIDUntouchedAndHistory(t *testing.T) {
+func TestFindCheckIDAndHistory(t *testing.T) {
 	known := &pipeline.Task{
 		Step:  "work",
 		Round: 1,
@@ -202,7 +202,6 @@ func TestFindCheckIDUntouchedAndHistory(t *testing.T) {
 	}
 	st := pipeline.NewState(map[string]*pipeline.Task{"T-1": known})
 
-	assert.True(t, known.Untouched())
 	assert.Empty(t, known.History())
 
 	got, err := st.Find("T-1")
@@ -222,7 +221,6 @@ func TestFindCheckIDUntouchedAndHistory(t *testing.T) {
 	}
 
 	known.Visits[0].Outcome = "DONE"
-	assert.False(t, known.Untouched())
 	assert.Len(t, known.History(), 1)
 }
 

@@ -2,6 +2,7 @@ package rundir_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/rundir"
 )
 
@@ -472,15 +474,25 @@ func TestWorkflowsIsTheWorkflowsFolderOfTheRunDirectory(t *testing.T) {
 	assert.Equal(t, filepath.Join("/m", ".lgtm", "workflows"), rundir.Workflows(rundir.Root("/m")))
 }
 
-func TestInitCreatesTheRunDirectoryWithAGitignoreThatTracksOnlyTheWorkflows(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "main", ".lgtm")
+func TestInitMakesGitIgnoreEverythingButTheWorkflows(t *testing.T) {
+	main := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = main
+		cmd.Env = append(repo.CleanGitEnv(os.Environ()), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		return string(out)
+	}
+	git("init", "-q")
+	require.NoError(t, rundir.Init(rundir.Root(main)))
+	for _, file := range []string{"workflows/task.js", "workflows/lib/roles.js", "tasks/T-1/briefs/work/1-dev.md", "anything-else"} {
+		touch(t, filepath.Join(rundir.Root(main), filepath.FromSlash(file)))
+	}
 
-	require.NoError(t, rundir.Init(root))
+	tracked := strings.Fields(git("ls-files", "--others", "--exclude-standard"))
 
-	body, err := os.ReadFile(filepath.Join(root, ".gitignore"))
-	require.NoError(t, err)
-	assert.Equal(t, []string{"/*", "!/.gitignore", "!/workflows/"}, strings.Fields(string(body)),
-		"the anchored /* ignores the run data without ignoring the files inside workflows/")
+	assert.ElementsMatch(t, []string{".lgtm/.gitignore", ".lgtm/workflows/task.js", ".lgtm/workflows/lib/roles.js"}, tracked)
 }
 
 func TestInitLeavesAnExistingGitignoreByteIdentical(t *testing.T) {

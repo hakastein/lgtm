@@ -114,21 +114,11 @@ func drawnWorkflow(cmd *cobra.Command, args []string, taskID string) (*workflow.
 		return nil, nil, err
 	}
 	defer db.Close()
-	r, err := readRun(db.Reader)
+	r, err := readTask(db.Reader, taskID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := r.find(taskID); err != nil {
-		return nil, nil, err
-	}
-	if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
-		return nil, nil, err
-	}
-	snap, err := r.db.TaskSnapshot(r.id, r.taskID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return snap, &drawing.Task{Step: r.task.Step, Taken: r.task.Taken(&snap.Graph)}, nil
+	return r.snap, &drawing.Task{Step: r.task.Step, Taken: r.task.Taken(&r.snap.Graph)}, nil
 }
 
 func workflowShowCmd() *cobra.Command {
@@ -156,31 +146,21 @@ func workflowShowCmd() *cobra.Command {
 					return err
 				}
 				defer db.Close()
-				r, err := readRun(db.Reader)
-				if err != nil {
-					return err
-				}
-				if err := r.find(taskID); err != nil {
-					return err
-				}
-				if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
-					return err
-				}
-				snap, err := r.db.TaskSnapshot(r.id, r.taskID)
+				r, err := readTask(db.Reader, taskID)
 				if err != nil {
 					return err
 				}
 				takenMap := map[string]int{}
-				for k, n := range r.task.Taken(&snap.Graph) {
+				for k, n := range r.task.Taken(&r.snap.Graph) {
 					takenMap[fmt.Sprintf("%s[%d]", k.From, k.Idx)] = n
 				}
 				v := view{
-					Workflow:  snap.Name,
+					Workflow:  r.snap.Name,
 					Step:      r.task.Step,
 					Round:     r.task.Round,
-					Graph:     snap.Graph,
+					Graph:     r.snap.Graph,
 					Taken:     takenMap,
-					Unlimited: snap.Graph.Unlimited(),
+					Unlimited: r.snap.Graph.Unlimited(),
 				}
 				enc := yaml.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent(2)

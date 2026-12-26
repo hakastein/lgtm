@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,17 +126,22 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 }
 
 // matchReports lets a slot down to one model take over the report of a model it no longer runs: the owner who swaps the
-// model of a running launch does not lose it.
+// model of a running launch does not lose it. A relaunch still open goes first, or its answer would never be waited for.
 func matchReports(reports []LaunchReport, slot string, models []string) []*LaunchReport {
 	out := make([]*LaunchReport, len(models))
+	bySeq := slices.SortedFunc(slices.Values(reports), func(a, b LaunchReport) int { return a.Seq - b.Seq })
 	for i, model := range models {
-		for _, r := range slices.SortedFunc(slices.Values(reports), func(a, b LaunchReport) int { return a.Seq - b.Seq }) {
-			own := r.Model == model
-			if r.Slot != slot || r.Superseded || !own && (len(models) > 1 || out[i] != nil && out[i].Model == model) {
-				continue
+		var own, inherited *LaunchReport
+		for _, r := range bySeq {
+			switch {
+			case r.Slot != slot || r.Superseded:
+			case r.Model == model:
+				own = &r
+			case len(models) == 1 && (inherited == nil || r.Outcome == "" || inherited.Outcome != ""):
+				inherited = &r
 			}
-			out[i] = &r
 		}
+		out[i] = cmp.Or(own, inherited)
 	}
 	return out
 }

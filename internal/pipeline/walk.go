@@ -28,7 +28,6 @@ type WalkInput struct {
 	Reroute    string
 }
 
-// WalkStep is one visited step in a WalkResult.
 type WalkStep struct {
 	Step     string                 `yaml:"step"`
 	Kind     workflow.StepKind      `yaml:"kind"`
@@ -40,13 +39,14 @@ type WalkStep struct {
 	Next     string                 `yaml:"next,omitempty"`
 }
 
-// WalkResult is the trace produced by Walk.
 type WalkResult struct {
 	Workflow string     `yaml:"workflow"`
 	Steps    []WalkStep `yaml:"steps"`
 	Exit     string     `yaml:"exit,omitempty"`
 	Reroute  string     `yaml:"reroute,omitempty"`
 }
+
+const walkReason = "a walk has no agent to give a reason"
 
 // ParseWalkInput parses a step outcome token in any of the forms:
 //   - OUTCOME
@@ -166,7 +166,7 @@ func (e Env) walkOn(ctx context.Context, t *Task, st workflow.StepSpec, in WalkI
 		v := t.CurrentVisit()
 		for _, s := range st.Slots {
 			for i, out := range bySlot[s.Slot] {
-				if err := CheckReport(s, out.Outcome, "a walk has no agent to give a reason", out.Reroute); err != nil {
+				if err := CheckReport(s, out.Outcome, walkReason, out.Reroute); err != nil {
 					return nil, err
 				}
 				model := ""
@@ -174,7 +174,7 @@ func (e Env) walkOn(ctx context.Context, t *Task, st workflow.StepSpec, in WalkI
 					model = fmt.Sprintf("m%d", i+1)
 				}
 				models[s.Slot] = append(models[s.Slot], model)
-				r := LaunchReport{Slot: s.Slot, Attempt: 1, Role: s.Role, Model: model, Outcome: out.Outcome, RerouteWorkflow: out.Reroute}
+				r := LaunchReport{Slot: s.Slot, Attempt: 1, Role: s.Role, Model: model, Outcome: out.Outcome, Reason: walkReason, RerouteWorkflow: out.Reroute}
 				if r.BriefPath, err = rundir.Brief(e.root(), e.ID, v.Step, v.Round, 1, s.Slot, model); err != nil {
 					return nil, err
 				}

@@ -74,6 +74,11 @@ func TestLaunchFilesFollowTheLiveModelsAndNeverTakeTheNameOfAnother(t *testing.T
 			[]launch{{"A", true, "1.2-dev", "1.2-dev", []string{"dev/1.2-writer"}}},
 		},
 		{
+			"an open relaunch waits for the model that replaced several",
+			[]step{{models: "dev: A, B; writer: W", report: "A", relaunch: "A"}, {report: "B"}, {models: "dev: C; writer: W"}},
+			[]launch{{"C", false, "1.2-dev-A", "1.2-dev-A", []string{"dev-A/1.2-writer"}}},
+		},
+		{
 			"a model that differs in case takes the next attempt",
 			[]step{{models: "dev: Opus, B; writer: W", report: "Opus"}, {models: "dev: opus, B; writer: W", report: "opus"}},
 			[]launch{
@@ -143,6 +148,27 @@ func TestALaunchContinuesTheAgentOfItsModelFromAnEarlierRound(t *testing.T) {
 	second := launches(t, e, task)
 	assert.Equal(t, first[0].BriefPath, second[0].Resume)
 	assert.Equal(t, first[1].BriefPath, second[1].Resume)
+}
+
+func TestABriefResumesTheRoleItNamesAsFarAsItAsks(t *testing.T) {
+	e := featureEnv(t)
+	e.Snap = workflowOf(t, "resume.js")
+	task := start(t, e)
+	first := launches(t, e, task)[0].BriefPath
+	report(t, e, task, "dev", "", "DONE")
+	advance(t, e, task, "")
+	require.Equal(t, "fix", task.Step)
+	assert.Equal(t, first, launches(t, e, task)[0].Resume, "the fixer goes on with the agent of dev")
+
+	report(t, e, task, "fixer", "", "DONE")
+	advance(t, e, task, "")
+	require.Equal(t, "build", task.Step)
+	assert.Equal(t, pipeline.ResumeNew, launches(t, e, task)[0].Resume, "the task has left the nested workflow in between")
+
+	again := launches(t, e, task)[0].BriefPath
+	report(t, e, task, "dev", "", "AGAIN")
+	advance(t, e, task, "")
+	assert.Equal(t, again, launches(t, e, task)[0].Resume)
 }
 
 func TestLaunchesOfAStepRefuseASlotWithoutAModelAndNamesThatCollide(t *testing.T) {

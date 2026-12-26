@@ -15,12 +15,10 @@ type TaskStatus struct {
 	Blockers   []string
 }
 
-// Started reports whether the task has entered its workflow.
 func (s *TaskStatus) Started() bool {
 	return s.Step != ""
 }
 
-// Ended reports whether the task has reached an exit.
 func (s *TaskStatus) Ended() bool {
 	return s.Started() && !s.HasOpen
 }

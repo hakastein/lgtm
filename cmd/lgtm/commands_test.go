@@ -96,6 +96,7 @@ func TestTheTaskStandsOnTheStepWhileItsCommandsRun(t *testing.T) {
 	assert.Equal(t, "verify", during.Step)
 	require.Len(t, during.Unfinished, 1)
 	assert.Equal(t, verify.Launches[0].Commands[0], during.Unfinished[0].File)
+	assert.Equal(t, lgtm, during.Unfinished[0].Program)
 	assert.Empty(t, verify.Unfinished)
 }
 

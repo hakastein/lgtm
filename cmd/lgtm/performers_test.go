@@ -64,7 +64,7 @@ func saveCodexUsage(t *testing.T, w env, usedPercent float64) {
 }
 
 func TestALaunchIsHeldByTheLimitOfTheHarnessItRunsIn(t *testing.T) {
-	w := workspace(t, "", "harnesses:\n  reviewer: codex\n  writer: claude\nlimits:\n  codex: {seven_day: 80}\n"+
+	w := workspace(t, "", "harnesses:\n  reviewer: codex\n  writer: codex\nlimits:\n  codex: {seven_day: 80}\n"+
 		"models:\n  default: [opus]\n  writer: [{model: neon, effort: low}]\n")
 	createAs(t, w, "claude")
 	saveCodexUsage(t, w, 85)
@@ -88,7 +88,7 @@ func TestALaunchIsHeldByTheLimitOfTheHarnessItRunsIn(t *testing.T) {
 	assert.Equal(t, map[string]performer{
 		"reviewer":  {"codex", "opus", "", true},
 		"architect": {"claude", "opus", "", false},
-		"writer":    {"claude", "neon", "low", false},
+		"writer":    {"codex", "neon", "low", true},
 	}, performers("claude"))
 	assert.Equal(t, performer{"codex", "opus", "", true}, performers("codex")["architect"], "a role with no entry runs in the harness of the orchestrator")
 }

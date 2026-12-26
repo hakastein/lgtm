@@ -184,9 +184,9 @@ func (v *Visit) lastAttempt(slot, fileModel string) int {
 		if path == "" {
 			path = r.AnswerPath
 		}
-		model, ok := rundir.FileModel(path, slot)
-		if path == "" {
-			model, ok = r.Model, true
+		model, ok := r.Model, true
+		if path != "" {
+			model, ok = rundir.FileModel(path, slot)
 		}
 		if ok && strings.EqualFold(model, fileModel) {
 			last = max(last, r.Attempt)
@@ -245,7 +245,6 @@ func (e Env) Launch(t *Task, slot, model string) (Launch, error) {
 	}
 }
 
-// Report is what a launch reports about itself.
 type Report struct {
 	Slot, Model, Outcome, Reason, Reroute string
 }

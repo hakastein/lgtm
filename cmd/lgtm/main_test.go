@@ -329,8 +329,9 @@ type parsedVisit struct {
 }
 
 type parsedUnfinished struct {
-	File  string `yaml:"file"`
-	Error string `yaml:"error"`
+	File    string `yaml:"file"`
+	Program string `yaml:"program"`
+	Error   string `yaml:"error"`
 }
 
 type parsedTaskView struct {

@@ -520,17 +520,22 @@ func TestCommandPathNamesTheStepRoundAndIndexOfTheCommandOutput(t *testing.T) {
 	assert.Error(t, err, "round 0")
 }
 
-func TestWriteCommandCreatesTheFoldersAndReplacesAnEarlierFile(t *testing.T) {
+func TestTheFileOfACommandIsCreatedWithItsFoldersAndFilledOnlyWhileItIsThere(t *testing.T) {
 	root := runDir(t)
 	path, err := rundir.Command(root, "T-1", "build", 1, 1)
 	require.NoError(t, err)
 
-	require.NoError(t, rundir.WriteCommand(path, []byte("exit-code: 3\n")))
-	require.NoError(t, rundir.WriteCommand(path, []byte("exit-code: 0\n")), "a retry of the same round overwrites")
+	require.NoError(t, rundir.CreateCommand(path, []byte("exit-code: 3\n")))
+	require.NoError(t, rundir.CreateCommand(path, []byte("exit-code: 2\n")), "a retry of the same round overwrites")
+	require.NoError(t, rundir.FillCommand(path, []byte("exit-code: 0\n")))
 
 	body, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "exit-code: 0\n", string(body))
+
+	require.NoError(t, rundir.Remove(root, "T-1"))
+	require.Error(t, rundir.FillCommand(path, []byte("exit-code: 0\n")))
+	assert.NoFileExists(t, path)
 }
 
 func TestWriteStaysInTheRunDirectory(t *testing.T) {

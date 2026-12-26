@@ -51,7 +51,7 @@ func TestCheckFindsNothingInAWorkflowThatCanRun(t *testing.T) {
 func TestCheckLooksForAProgramInTheWorktreeTheRunWillUse(t *testing.T) {
 	e := featureEnv(t)
 	e.Snap = workflowOf(t, "worktree.js")
-	e.Settings.AllowedPrograms = []string{"./check"}
+	e.Settings.AllowedPrograms = []string{"git", "./check"}
 	require.Len(t, e.Check(context.Background()), 1)
 
 	writeCheckScript(t, filepath.Join(e.Repo, "tree"))

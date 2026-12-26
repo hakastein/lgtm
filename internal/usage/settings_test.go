@@ -51,7 +51,7 @@ func TestSettingsAllowProgramsOnlyFromALocalFileGitDoesNotTrack(t *testing.T) {
 
 func TestSettingsRefuseAHarnessWithoutADriver(t *testing.T) {
 	_, err := usage.Settings(repository(t, "harnesses:\n  qa: one\nhooks: [two]\nlimits:\n  three: {seven_day: 80}\n", ""))
-	for _, name := range []string{"one", "two", "three"} {
+	for _, name := range []string{"harnesses.qa: one", "hooks: two", "limits: three"} {
 		assert.ErrorContains(t, err, name)
 	}
 }

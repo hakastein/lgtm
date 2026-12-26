@@ -53,8 +53,8 @@ func (e Env) Check(ctx context.Context) []Finding {
 			continue
 		}
 		var keys []rundir.LaunchKey
-		for _, b := range briefs {
-			for _, b := range append([]workflow.Brief{b}, b.Helpers...) {
+		for _, launch := range briefs {
+			for _, b := range append([]workflow.Brief{launch}, launch.Helpers...) {
 				at := where
 				if b.Slot != "" {
 					at += "." + b.Slot
@@ -85,7 +85,7 @@ func (e Env) Check(ctx context.Context) []Finding {
 	return out
 }
 
-func (e Env) briefProblems(b workflow.Brief, commandDir string) []string {
+func (e Env) briefProblems(b workflow.Brief, dir string) []string {
 	var out []string
 	missing := func(kind, file string) {
 		if _, ok := e.Settings.File(e.Repo, file); file != "" && !ok {
@@ -104,7 +104,7 @@ func (e Env) briefProblems(b workflow.Brief, commandDir string) []string {
 		}
 	}
 	for _, c := range workflow.DistinctCommands(b.Commands) {
-		if err := workflow.CheckProgram(c.Program, commandDir, e.Settings.AllowedPrograms); err != nil {
+		if err := workflow.CheckProgram(c.Program, dir, e.Settings.AllowedPrograms); err != nil {
 			out = append(out, err.Error())
 		}
 	}

@@ -25,6 +25,12 @@ func atReview(t *testing.T, e pipeline.Env) (*pipeline.Task, pipeline.StepComman
 	return task, advance(t, e, task, "")
 }
 
+func run(t *testing.T, cmds pipeline.StepCommands) {
+	t.Helper()
+	require.NoError(t, cmds.Prepare())
+	require.NoError(t, cmds.Run(context.Background()))
+}
+
 func commandFiles(t *testing.T, e pipeline.Env, b pipeline.VisitBrief) []string {
 	t.Helper()
 	var out []string
@@ -140,7 +146,9 @@ func TestEveryCommandOfAStepRunsOnceAndItsFileGoesToThoseWhoAskedForIt(t *testin
 	briefs := task.CurrentVisit().Briefs
 	assert.Equal(t, []string{"commands/review/1-1.yaml", "commands/review/1-2.yaml"}, commandFiles(t, e, briefs[0]))
 	assert.Equal(t, []string{"commands/review/1-1.yaml", "commands/review/1-3.yaml"}, commandFiles(t, e, briefs[1]))
-	assert.Len(t, task.UnfinishedCommands(), 3, "the task stands on the step before its commands run")
+	require.NoError(t, cmds.Prepare())
+	assert.Len(t, task.UnfinishedCommands(), 3)
+	assert.Equal(t, []string{"--exec-path"}, task.UnfinishedCommands()[2].Args)
 
 	require.NoError(t, cmds.Run(context.Background()))
 
@@ -158,7 +166,7 @@ func TestACommandThatCouldNotRunIsNamedAndTheNextOnesRun(t *testing.T) {
 	t.Setenv("PATH", bin)
 	task, cmds := atReview(t, e)
 
-	require.NoError(t, cmds.Run(context.Background()))
+	run(t, cmds)
 
 	unfinished := task.UnfinishedCommands()
 	require.Len(t, unfinished, 3)
@@ -167,14 +175,14 @@ func TestACommandThatCouldNotRunIsNamedAndTheNextOnesRun(t *testing.T) {
 	assert.Equal(t, e.Repo, unfinished[2].Cwd)
 	assert.NotEmpty(t, unfinished[2].Error)
 
-	require.NoError(t, os.WriteFile(unfinished[0].File, []byte("git version 2, run by hand\n"), 0o644))
+	require.NoError(t, os.WriteFile(unfinished[0].File, []byte("error: pathspec did not match\n"), 0o644))
 	assert.Len(t, task.UnfinishedCommands(), 2, "an output written by hand is a result")
 }
 
 func TestStepCommandsRunInTheWorktreeWhenItExists(t *testing.T) {
 	e := featureEnv(t)
 	e.Snap = workflowOf(t, "worktree.js")
-	e.Settings.AllowedPrograms = []string{"./check"}
+	e.Settings.AllowedPrograms = []string{"git", "./check"}
 	begin := func() (*pipeline.Task, pipeline.StepCommands, error) {
 		task := &pipeline.Task{Workflow: "worktree"}
 		cmds, err := e.Start(context.Background(), task, time.Now())
@@ -184,8 +192,8 @@ func TestStepCommandsRunInTheWorktreeWhenItExists(t *testing.T) {
 		t.Helper()
 		task, cmds, err := begin()
 		require.NoError(t, err)
-		require.NoError(t, cmds.Run(context.Background()))
-		data, err := os.ReadFile(filepath.Join(e.Repo, ".lgtm", "tasks", "T", commandFiles(t, e, task.Visits[0].Briefs[0])[0]))
+		run(t, cmds)
+		data, err := os.ReadFile(filepath.Join(e.Repo, ".lgtm", "tasks", "T", commandFiles(t, e, task.Visits[0].Briefs[0])[1]))
 		require.NoError(t, err)
 		var log workflow.CommandLog
 		require.NoError(t, yaml.Unmarshal(data, &log))

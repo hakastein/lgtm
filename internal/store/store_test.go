@@ -227,9 +227,9 @@ func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *test
 	task.Visits[0].Outcome = "DONE"
 	task.Visits[0].MoveReason = "by hand"
 	task.Visits[0].Edges = []workflow.Edge{{From: "write", TransitionIdx: 0, To: "gate"}}
-	task.Step, task.Round = "gate", 1
+	task.Step, task.Round = "gate", 2
 	task.Visits = append(task.Visits, pipeline.Visit{
-		Step: "gate", Round: 1, Entered: reportedAt,
+		Step: "gate", Round: 2, Entered: reportedAt,
 		Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "owner", Items: []workflow.BriefItem{{Kind: "text", Value: "approve?"}}}},
 	})
 	require.NoError(t, db.Change(run, callAt("task advance", "T-1"), func(tx *store.Tx) error {
@@ -247,6 +247,7 @@ func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *test
 	assert.Equal(t, "implement #59", got.Reason)
 	assert.Equal(t, workflow.SDKVersion, got.SDKVersion)
 	assert.Equal(t, "gate", got.Step)
+	assert.Equal(t, 2, got.Round)
 	require.Len(t, got.Visits, 2)
 	assert.Equal(t, "/repo/.wt/T-1", got.Visits[0].Worktree)
 	assert.Equal(t, "by hand", got.Visits[0].MoveReason)
@@ -445,6 +446,29 @@ func TestARunBelongsToOneRepository(t *testing.T) {
 
 	assert.NotZero(t, first)
 	assert.Zero(t, other)
+}
+
+func TestTasksOfOneNameInTwoRunsAreApart(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	createTask(t, db, run, "A", nil)
+	createBlocked(t, db, run, "NEXT", "A")
+	before, err := db.State(run)
+	require.NoError(t, err)
+
+	other, err := db.StartRun("/other", callAt("run start", ""))
+	require.NoError(t, err)
+	createTask(t, db, other, "A", nil)
+	createTask(t, db, other, "B", nil)
+	createBlocked(t, db, other, "NEXT", "B")
+	ended := endedTask()
+	ended.Visits[0].Edges = []workflow.Edge{{From: "write", TransitionIdx: 0, To: "gate"}}
+	ended.Visits[0].Reports = []pipeline.LaunchReport{{Seq: 1, Slot: "dev", Attempt: 1, Outcome: "DONE"}}
+	change(t, db, other, func(tx *store.Tx) error { return save(tx, "A", ended) })
+
+	after, err := db.State(run)
+	require.NoError(t, err)
+	assert.Equal(t, before.Tasks, after.Tasks)
 }
 
 func TestStartingARunTwiceKeepsOneRunItsStartAndRecordsBothCalls(t *testing.T) {

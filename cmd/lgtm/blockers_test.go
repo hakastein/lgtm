@@ -43,6 +43,7 @@ func TestABlockedTaskStartsWhenItsBlockersEnd(t *testing.T) {
 		"task": "NEXT", "workflow": "blockers", "reason": "waits", "kind": "blocked", "blocked-by": []any{"A", "B"},
 	}, list[2])
 
+	c.refused(t, "blocked-by", "task", "block", "NEXT")
 	c.finish(t, "A")
 	c.refused(t, "blocked by B", "task", "advance", "NEXT")
 	c.refused(t, "blocks NEXT", "task", "delete", "B")

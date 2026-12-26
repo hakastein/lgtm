@@ -247,6 +247,7 @@ func taskReportCmd() *cobra.Command {
 				return err
 			}
 
+			var step string
 			var done pipeline.LaunchReport
 			call := w.call("task report")
 			call.Actor = store.ActorAgent
@@ -256,7 +257,7 @@ func taskReportCmd() *cobra.Command {
 					if done, err = w.env().Report(cmd.Context(), t, r, call.Time); err != nil {
 						return err
 					}
-					w.task = t
+					step = t.Step
 					return rundir.Write(rundir.Root(w.main), done.AnswerPath, body, attach)
 				})
 			}); err != nil {
@@ -264,7 +265,7 @@ func taskReportCmd() *cobra.Command {
 			}
 			return encodeYAML(cmd.OutOrStdout(), map[string]any{
 				"task":    id,
-				"step":    w.task.Step,
+				"step":    step,
 				"slot":    slot,
 				"model":   done.Model,
 				"attempt": done.Attempt,
@@ -459,8 +460,10 @@ func (w *change) enter(cmd *cobra.Command, command string, write func(*store.Tx)
 		if err != nil {
 			return err
 		}
-		view, err = w.view(w.task, g)
-		return err
+		if view, err = w.view(w.task, g); err != nil {
+			return err
+		}
+		return cmds.Prepare()
 	}); err != nil {
 		return err
 	}

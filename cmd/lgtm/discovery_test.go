@@ -82,6 +82,17 @@ func TestOutsideGitBelowTheHomeDirectoryTheRunIsNotTheHomeDirectorys(t *testing.
 	assert.NoFileExists(t, filepath.Join(home, ".lgtm", ".gitignore"))
 }
 
+func TestValuesOfATaskHoldFromItsStartStepOn(t *testing.T) {
+	w := workspace(t, "", "")
+	writeTestdataWorkflow(t, w.repo, "demo", "demo")
+	startRun(t, w)
+
+	created := decodeView(t, w.must(t, "task", "create", "T-1", "--workflow", "demo", "--reason", "values", "--set", "models.dev=[neon]"))
+
+	assert.Equal(t, "neon", created.Launches[0].Model)
+	assert.Equal(t, created, showTask(t, w, "T-1"))
+}
+
 func TestConfigSetAndUnsetChangeWhatConfigPrints(t *testing.T) {
 	w := workspace(t, "", "")
 	startRun(t, w)

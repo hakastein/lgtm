@@ -246,31 +246,36 @@ type StepCommands struct {
 	files []string
 }
 
-const notFinished = "the command has not finished"
-
-// Run runs the commands one after another and writes their outputs. A command that could not run does not stop the
-// next one: UnfinishedCommands of the visit names it.
-func (c StepCommands) Run(ctx context.Context) error {
+// Prepare names every command in the file for its output, so that UnfinishedCommands knows them until Run ends.
+func (c StepCommands) Prepare() error {
 	for i, cmd := range c.list {
-		pending := workflow.CommandLog{Program: cmd.Program, Args: cmd.Args, Cwd: c.dir, ExitCode: -1, Error: notFinished}
-		if err := writeLog(c.files[i], pending); err != nil {
+		data, err := yaml.Marshal(workflow.CommandLog{
+			Program: cmd.Program, Args: cmd.Args, Cwd: c.dir, ExitCode: -1,
+			Error: fmt.Sprintf("lgtm process %d has not finished the command", os.Getpid()),
+		})
+		if err != nil {
 			return err
 		}
-	}
-	for i, cmd := range c.list {
-		if err := writeLog(c.files[i], workflow.RunCommand(ctx, cmd, c.dir)); err != nil {
+		if err := rundir.CreateCommand(c.files[i], data); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func writeLog(file string, log workflow.CommandLog) error {
-	data, err := yaml.Marshal(log)
-	if err != nil {
-		return err
+// Run runs the prepared commands one after another and writes their outputs. A command that could not run does not
+// stop the next one: UnfinishedCommands of the visit names it.
+func (c StepCommands) Run(ctx context.Context) error {
+	for i, cmd := range c.list {
+		data, err := yaml.Marshal(workflow.RunCommand(ctx, cmd, c.dir))
+		if err != nil {
+			return err
+		}
+		if err := rundir.FillCommand(c.files[i], data); err != nil {
+			return err
+		}
 	}
-	return rundir.WriteCommand(file, data)
+	return nil
 }
 
 // UnfinishedCommand is a command of a step that has given no result.
@@ -282,7 +287,8 @@ type UnfinishedCommand struct {
 	Error   string   `yaml:"error"`
 }
 
-// UnfinishedCommands reads the output files of the step t stands at. A file written by hand in any form is a result.
+// UnfinishedCommands reads the output files of the step t stands at. A file
+// that does not name a program is an output written by hand, whatever it holds.
 func (t *Task) UnfinishedCommands() []UnfinishedCommand {
 	v := t.CurrentVisit()
 	if v == nil {
@@ -296,15 +302,15 @@ func (t *Task) UnfinishedCommands() []UnfinishedCommand {
 				continue
 			}
 			seen[it.Value] = true
-			u := UnfinishedCommand{File: it.Value}
 			data, err := os.ReadFile(it.Value)
 			if err != nil {
-				u.Error = err.Error()
-			} else {
-				_ = yaml.Unmarshal(data, &u)
-				u.File = it.Value
+				out = append(out, UnfinishedCommand{File: it.Value, Error: err.Error()})
+				continue
 			}
-			if u.Error != "" {
+			var u UnfinishedCommand
+			_ = yaml.Unmarshal(data, &u)
+			if u.Program != "" && u.Error != "" {
+				u.File = it.Value
 				out = append(out, u)
 			}
 		}

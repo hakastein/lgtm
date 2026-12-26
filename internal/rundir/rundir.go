@@ -143,12 +143,22 @@ func Command(root, id, step string, round, n int) (string, error) {
 	return filepath.Join(root, "tasks", id, commandsDir, step, fmt.Sprintf("%d-%d.yaml", round, n)), nil
 }
 
-// WriteCommand writes the output of a command at path, creating its folders and replacing an earlier file.
-func WriteCommand(path string, data []byte) error {
+// CreateCommand writes the file for the output of a command, creating its folders and replacing an earlier file.
+func CreateCommand(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+// FillCommand replaces the file of CreateCommand. It refuses when the file is gone: its task was deleted meanwhile.
+func FillCommand(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 // Answer returns the path of a launch's answer under root.

@@ -465,7 +465,7 @@ func TestWalkRefusesWhatARunRefuses(t *testing.T) {
 	for want, inputs := range map[string][]string{
 		`outcome "DONE" takes no target workflow`: {"DONE:hotfix"},
 		"rerouted requires a target workflow":     {"rerouted"},
-		"reported CANNOT":                         {"CANNOT"},
+		"reported CANNOT: a walk has no agent":    {"CANNOT"},
 		`outcome "PASS" takes no target workflow`: {"DONE", "CLEAN", "PASS:hotfix"},
 		"a gate takes one outcome":                {"DONE", "CLEAN", "PASS,BACK"},
 	} {

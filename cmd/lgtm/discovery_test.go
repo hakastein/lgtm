@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/repo"
+	"github.com/hakastein/lgtm/internal/settings"
 )
 
 const minimalWorkflow = `
@@ -168,12 +170,17 @@ func TestPersonalSettingsAreReadFromTheHomeLgtmYaml(t *testing.T) {
 	out, err := w.run(w.repo, "config")
 	require.NoError(t, err, out)
 	var cfg struct {
-		Models  map[string][]string `yaml:"models"`
-		Sources map[string]string   `yaml:"sources"`
+		Models map[string][]string `yaml:"models"`
 	}
 	require.NoError(t, yaml.Unmarshal([]byte(out), &cfg), out)
 	assert.Equal(t, []string{"personal-model"}, cfg.Models["default"])
-	assert.Equal(t, filepath.Join(w.home, ".lgtm", "lgtm.yaml"), cfg.Sources["models.default"])
+
+	var raw map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(out), &raw), out)
+	assert.NotContains(t, raw, "sources")
+	assert.NotContains(t, raw, "layers")
+	wantHeader := "# Layers (in merge order):\n#   " + filepath.Join(w.home, ".lgtm", "lgtm.yaml") + "\n#   " + filepath.Join(w.repo, "lgtm.yaml") + "\n\n"
+	assert.True(t, strings.HasPrefix(out, wantHeader), "got:\n%s", out)
 }
 
 func TestSettingsLeftInThePreviousPersonalLocationAreNotRead(t *testing.T) {
@@ -246,4 +253,13 @@ func TestConfigPrintsAModelTheWayASettingsFileWritesIt(t *testing.T) {
 	}
 	require.NoError(t, yaml.Unmarshal([]byte(out), &cfg), out)
 	assert.Equal(t, []any{map[string]any{"model": "opus", "effort": "high"}, "neon"}, cfg.Models["reviewer"])
+
+	wantHeader := "# Layers (in merge order):\n#   " + filepath.Join(w.home, ".lgtm", "lgtm.yaml") + "\n#   " + filepath.Join(w.repo, "lgtm.yaml") + "\n#   run\n\n"
+	assert.True(t, strings.HasPrefix(out, wantHeader), "got:\n%s", out)
+
+	rtPersonal, rtRepo := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(rtPersonal, settings.FileName), []byte(out), 0o644))
+	loaded, err := settings.Load(rtPersonal, rtRepo)
+	require.NoError(t, err, out)
+	assert.Equal(t, []settings.Model{{Name: "opus", Effort: "high"}, {Name: "neon"}}, loaded.Models["reviewer"])
 }

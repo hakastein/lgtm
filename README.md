@@ -180,7 +180,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | `lgtm workflow show [<name> \| --task <id>]` | prints a workflow's built graph (and with `--task`, current step and counts) as YAML |
 | `lgtm workflow walk <name> [step-outcome]…` | walks a workflow in memory by given outcomes without launching agents; lists the commands of each brief and runs none |
 | `lgtm check [workflow]` | validates workflows and settings, warns on unlimited loops, probes briefs and checks each command's program against `allowed-programs` and `PATH` without running it, and verifies prices, hooks, and limits |
-| `lgtm config [--task <id>]` | prints merged settings and `sources` as YAML, or per-layer validation problems |
+| `lgtm config [--task <id>]` | prints merged settings as YAML with a header comment listing the loaded layers in merge order, or per-layer validation problems |
 | `lgtm config set [--task <id>] <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides lower layers |
 | `lgtm config unset [--task <id>] <key>… \| --all` | removes stored keys from run or task values so lower layers show again |
 | `lgtm limits [--task <id>]` | prints configured subscription windows against their limits (`ok`, `NEAR`, `STOP`) |

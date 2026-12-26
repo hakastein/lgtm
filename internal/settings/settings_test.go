@@ -26,7 +26,7 @@ func dirs(t *testing.T) (personalDir, repo string) {
 	return t.TempDir(), t.TempDir()
 }
 
-func TestLoadMergesPersonalRepoLocalRunAndTaskLayersAndTracksSources(t *testing.T) {
+func TestLoadMergesPersonalRepoLocalRunAndTaskLayersAndRecordsLayersInOrder(t *testing.T) {
 	personalDir, repo := dirs(t)
 	personalFile := filepath.Join(personalDir, settings.FileName)
 	repoFile := filepath.Join(repo, settings.FileName)
@@ -67,12 +67,7 @@ allowed-programs: [git, go]
 	assert.Equal(t, "codex", s.Harnesses["qa"])
 	assert.Equal(t, []string{"git", "go"}, s.AllowedPrograms)
 	assert.Equal(t, map[string]float64{"five_hour": 90, "seven_day": 80}, s.Limits["claude"])
-	assert.Equal(t, personalFile, s.Sources["models.default"])
-	assert.Equal(t, repoFile, s.Sources["soul"])
-	assert.Equal(t, localFile, s.Sources["models.reviewer"])
-	assert.Equal(t, localFile, s.Sources["allowed-programs"])
-	assert.Equal(t, "run", s.Sources["limits.claude.five_hour"])
-	assert.Equal(t, "task T-1", s.Sources["limits.claude.seven_day"])
+	assert.Equal(t, []string{personalFile, repoFile, localFile, "run", "task T-1"}, s.Layers)
 }
 
 func TestTheLocalFileRemovesRepositoryEntriesWithNull(t *testing.T) {
@@ -85,8 +80,6 @@ func TestTheLocalFileRemovesRepositoryEntriesWithNull(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, s.Soul)
 	assert.NotContains(t, s.Models, "reviewer")
-	assert.NotContains(t, s.Sources, "soul")
-	assert.NotContains(t, s.Sources, "models.reviewer")
 }
 
 func TestLoadWithoutFilesNamesThePaths(t *testing.T) {
@@ -122,16 +115,15 @@ func TestLoadRefusesRemovedOldKeysAsUnknownWithNoMigrationHint(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesDerivedSourcesKeyAsUnknown(t *testing.T) {
+func TestLoadRefusesDerivedLayersKeyAsUnknown(t *testing.T) {
 	personalDir, repo := dirs(t)
 	write(t, filepath.Join(personalDir, settings.FileName), minimalSettings)
 	repoFile := filepath.Join(repo, settings.FileName)
-	write(t, repoFile, "sources: {prices: elsewhere}\n")
+	write(t, repoFile, "layers: [elsewhere]\n")
 
 	_, err := settings.Load(personalDir, repo)
 
-	require.EqualError(t, err, repoFile+":\n  has invalid keys: sources")
-	assert.NotContains(t, err.Error(), "is derived")
+	require.EqualError(t, err, repoFile+":\n  has invalid keys: layers")
 }
 
 func TestAllowedProgramsIsAcceptedOnlyInPersonalAndLocalLayers(t *testing.T) {
@@ -591,5 +583,5 @@ func TestLoadReadsThePersonalSettingsFromTheLgtmFolderOfTheHome(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []settings.Model{{Name: "from-home"}}, s.Models["default"])
-	assert.Equal(t, personalFile, s.Sources["models.default"])
+	assert.Equal(t, []string{personalFile}, s.Layers)
 }

@@ -152,7 +152,7 @@ func TestLoadStopsBeforeMergeAndValidationWhenALayerFailsDecode(t *testing.T) {
 	assert.EqualError(t, err, localFile+":\n  has invalid keys: extra")
 }
 
-func TestLoadRemovesNulledMapAndPrunesSourcesEvenWhenLaterLayerSetsItAgain(t *testing.T) {
+func TestLoadRemovesNulledMapEvenWhenLaterLayerSetsItAgain(t *testing.T) {
 	personalDir, repo := writeBase(t)
 	write(t, filepath.Join(repo, settings.FileName), "limits:\n  claude: {five_hour: 90, seven_day: 95}\n")
 	write(t, filepath.Join(repo, settings.LocalFileName), "limits:\n  claude: null\n")
@@ -160,9 +160,6 @@ func TestLoadRemovesNulledMapAndPrunesSourcesEvenWhenLaterLayerSetsItAgain(t *te
 	removed, err := settings.Load(personalDir, repo)
 	require.NoError(t, err)
 	assert.NotContains(t, removed.Limits, "claude")
-	assert.NotContains(t, removed.Sources, "limits.claude")
-	assert.NotContains(t, removed.Sources, "limits.claude.five_hour")
-	assert.NotContains(t, removed.Sources, "limits.claude.seven_day")
 
 	restored, err := settings.Load(personalDir, repo, settings.Layer{
 		Source: "run",
@@ -170,8 +167,6 @@ func TestLoadRemovesNulledMapAndPrunesSourcesEvenWhenLaterLayerSetsItAgain(t *te
 	})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]float64{"five_hour": 80}, restored.Limits["claude"])
-	assert.Equal(t, "run", restored.Sources["limits.claude.five_hour"])
-	assert.NotContains(t, restored.Sources, "limits.claude.seven_day")
 }
 
 func TestValuesGathersAllBadFilesAndPairsWithoutApplyingAny(t *testing.T) {

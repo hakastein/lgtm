@@ -18,7 +18,7 @@ start ─▶ announce ─▶ explore ─▶ propose ─▶ write ─▶ hooks �
 
 ## 1. Start
 
-Run `lgtm config` and `lgtm workflow list`, and inspect the personal and repository settings and workflow paths in [SETTINGS.md](SETTINGS.md) on disk once — workflow discovery runs independently of `no settings`, and `sources` in `lgtm config` lists only layers with winning keys. When either command refuses with a problem, read the existing files and keep the refusal.
+Run `lgtm config` and `lgtm workflow list`, and inspect the personal and repository settings and workflow paths in [SETTINGS.md](SETTINGS.md) on disk once — workflow discovery runs independently of `no settings`. When either command refuses with a problem, read the existing files and keep the refusal.
 
 Classify the setup from that disk check:
 

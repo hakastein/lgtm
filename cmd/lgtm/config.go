@@ -15,8 +15,8 @@ func configCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
 		Use:   "config",
-		Short: "Print merged settings and their sources as YAML, or manage run/task overrides",
-		Long: "Print the merged settings as YAML, with sources naming which layer set each key (~/.lgtm/lgtm.yaml, lgtm.yaml, lgtm.local.yaml, run, or task <id>).\n" +
+		Short: "Print merged settings as YAML, or manage run/task overrides",
+		Long: "Print the merged settings as YAML, headed by a comment listing the loaded layers in merge order (~/.lgtm/lgtm.yaml, lgtm.yaml, lgtm.local.yaml, run, and task <id>).\n" +
 			"Use --task <id> to include a task's overrides. Exits 1 if settings do not load.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -35,7 +35,15 @@ func configCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			enc := yaml.NewEncoder(cmd.OutOrStdout())
+			out := cmd.OutOrStdout()
+			if len(r.settings.Layers) > 0 {
+				fmt.Fprintln(out, "# Layers (in merge order):")
+				for _, layer := range r.settings.Layers {
+					fmt.Fprintf(out, "#   %s\n", layer)
+				}
+				fmt.Fprintln(out)
+			}
+			enc := yaml.NewEncoder(out)
 			enc.SetIndent(2)
 			return enc.Encode(r.settings)
 		},

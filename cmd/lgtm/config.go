@@ -36,13 +36,11 @@ func configCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if len(r.settings.LayerSources) > 0 {
-				fmt.Fprintln(out, "# Layers (in merge order):")
-				for _, source := range r.settings.LayerSources {
-					fmt.Fprintf(out, "#   %s\n", source)
-				}
-				fmt.Fprintln(out)
+			fmt.Fprintln(out, "# Layers (in merge order):")
+			for _, source := range r.settings.LayerSources {
+				fmt.Fprintf(out, "#   %s\n", source)
 			}
+			fmt.Fprintln(out)
 			enc := yaml.NewEncoder(out)
 			enc.SetIndent(2)
 			return enc.Encode(r.settings)

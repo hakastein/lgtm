@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/drawing"
+	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
@@ -197,15 +197,15 @@ func workflowWalkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			inputs := make([]workflow.WalkInput, 0, len(args)-1)
+			inputs := make([]pipeline.WalkInput, 0, len(args)-1)
 			for _, raw := range args[1:] {
-				in, err := workflow.ParseWalkInput(raw)
+				in, err := pipeline.ParseWalkInput(raw)
 				if err != nil {
 					return err
 				}
 				inputs = append(inputs, in)
 			}
-			res, walkErr := workflow.Walk(cmd.Context(), snap, inputs)
+			res, walkErr := pipeline.Walk(cmd.Context(), snap, inputs)
 			if res != nil {
 				enc := yaml.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent(2)
@@ -229,12 +229,7 @@ func buildDiscoveredWorkflow(ctx context.Context, args []string) (*workflow.Snap
 	if err != nil {
 		return nil, err
 	}
-	snap, err := workflow.BuildDir(ctx, d.Dir, filepath.Base(d.File))
-	if err != nil {
-		return nil, err
-	}
-	snap.EntryFile = d.File
-	return snap, nil
+	return d.Build(ctx)
 }
 
 func findWorkflow(personalDir, main string, args []string) (workflow.Discovered, error) {

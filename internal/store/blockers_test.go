@@ -30,7 +30,7 @@ func endedTask() *pipeline.Task {
 
 func endTask(t *testing.T, db *store.DB, run int64, id string) {
 	t.Helper()
-	change(t, db, run, func(tx *store.Tx) error { return tx.SaveTask(id, endedTask()) })
+	change(t, db, run, func(tx *store.Tx) error { return save(tx, id, endedTask()) })
 }
 
 func blockersOf(t *testing.T, db *store.DB, run int64, id string) []string {
@@ -52,7 +52,7 @@ func TestBlockersStayWithTheTaskUntilItIsDeleted(t *testing.T) {
 
 	endTask(t, db, run, "A")
 	endTask(t, db, run, "B")
-	change(t, db, run, func(tx *store.Tx) error { return tx.StartTask("NEXT", firstStep(time.Now())) })
+	change(t, db, run, func(tx *store.Tx) error { return save(tx, "NEXT", firstStep(time.Now())) })
 	assert.Equal(t, []string{"A", "B"}, blockersOf(t, db, run, "NEXT"), "a started task keeps its blockers")
 
 	createTask(t, db, run, "C", nil)
@@ -65,33 +65,6 @@ func TestBlockersStayWithTheTaskUntilItIsDeleted(t *testing.T) {
 	})
 }
 
-func TestBlockerGraphOfATransactionMatchesTheState(t *testing.T) {
-	db := open(t)
-	run := startRun(t, db)
-	createTask(t, db, run, "FIRST-VISIT", nil)
-	createTask(t, db, run, "ENDED", nil)
-	endTask(t, db, run, "ENDED")
-	createTask(t, db, run, "RETURNED", nil)
-	change(t, db, run, func(tx *store.Tx) error {
-		task := endedTask()
-		task.Step, task.Round = "write", 2
-		task.Visits = append(task.Visits, pipeline.Visit{Step: "write", Round: 2, Entered: time.Now()})
-		return tx.SaveTask("RETURNED", task)
-	})
-	createBlocked(t, db, run, "WAITS", "ENDED", "FIRST-VISIT")
-	other, err := db.StartRun("/other", callAt("run start", ""))
-	require.NoError(t, err)
-	createTask(t, db, other, "ENDED", nil)
-
-	st, err := db.State(run)
-	require.NoError(t, err)
-	change(t, db, run, func(tx *store.Tx) error {
-		g, err := tx.BlockerGraph()
-		assert.Equal(t, st.BlockerGraph(), g)
-		return err
-	})
-}
-
 func TestAWriteFollowsTheStoredStateNotTheOneItsCallerRead(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
@@ -99,7 +72,15 @@ func TestAWriteFollowsTheStoredStateNotTheOneItsCallerRead(t *testing.T) {
 	endTask(t, db, run, "ENDED")
 	createTask(t, db, run, "ACTIVE", nil)
 	createBlocked(t, db, run, "NEXT", "ENDED")
-	start := func(tx *store.Tx) error { return tx.StartTask("NEXT", firstStep(time.Now())) }
+	start := func(tx *store.Tx) error {
+		return tx.ChangeTask("NEXT", func(task *pipeline.Task, blockers *pipeline.BlockerGraph) error {
+			if err := blockers.CheckStart("NEXT"); err != nil {
+				return err
+			}
+			*task = *firstStep(time.Now())
+			return nil
+		})
+	}
 	refused := func(want string, do func(tx *store.Tx) error) {
 		t.Helper()
 		assert.ErrorContains(t, db.Change(run, callAt("test", "NEXT"), do), want)

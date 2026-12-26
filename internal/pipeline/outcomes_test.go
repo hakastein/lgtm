@@ -96,8 +96,8 @@ func TestStepOutcomesOfAGateAreTheDecision(t *testing.T) {
 	for want, decision := range map[string]pipeline.Decision{
 		"requires an outcome: PASS (ship)":       {},
 		`"NOPE" is not declared for gate "gate"`: {Event: "NOPE"},
-		"rerouted requires --workflow":           {Event: workflow.ReroutedOutcome},
-		"only allowed with outcome rerouted":     {Event: "PASS", Reroute: "hotfix"},
+		"rerouted requires a target workflow":    {Event: workflow.ReroutedOutcome},
+		`"PASS" takes no target workflow`:        {Event: "PASS", Reroute: "hotfix"},
 	} {
 		_, err := at("gate").StepOutcomes(g, decision, nil)
 		assert.ErrorContains(t, err, want)
@@ -122,9 +122,8 @@ func TestStepOutcomesOfATaskOutsideItsSteps(t *testing.T) {
 func TestSlotIsSeatedAtTheAgentStepTheTaskStandsAt(t *testing.T) {
 	g := reviewGraph()
 
-	st, slot, err := working().Slot(g, "rev")
+	slot, err := working().Slot(g, "rev")
 	require.NoError(t, err)
-	assert.Equal(t, "work", st.Name)
 	assert.Equal(t, "reviewer", slot.Role)
 
 	for want, task := range map[string]*pipeline.Task{
@@ -132,10 +131,10 @@ func TestSlotIsSeatedAtTheAgentStepTheTaskStandsAt(t *testing.T) {
 		`ended at "done"`:                    ended("done"),
 		`at gate step "gate"`:                at("gate"),
 	} {
-		_, _, err := task.Slot(g, "dev")
+		_, err := task.Slot(g, "dev")
 		assert.ErrorContains(t, err, want)
 	}
-	_, _, err = working().Slot(g, "qa")
+	_, err = working().Slot(g, "qa")
 	assert.ErrorContains(t, err, `slot "qa" is not seated at step "work" (slots: dev, rev)`)
 }
 
@@ -150,9 +149,9 @@ func TestCheckReport(t *testing.T) {
 		{outcome: workflow.ReroutedOutcome, reroute: "hotfix"},
 		{outcome: "BOGUS", want: "declared outcomes: DONE (finished), rerouted (another workflow)"},
 		{outcome: "CANNOT", reason: " ", want: "requires --reason"},
-		{outcome: "CANNOT", reason: "no access", reroute: "hotfix", want: "only allowed with outcome rerouted"},
-		{outcome: workflow.ReroutedOutcome, want: "requires --workflow"},
-		{outcome: "DONE", reroute: "hotfix", want: "only allowed with outcome rerouted"},
+		{outcome: "CANNOT", reason: "no access", reroute: "hotfix", want: "takes no target workflow"},
+		{outcome: workflow.ReroutedOutcome, want: "requires a target workflow"},
+		{outcome: "DONE", reroute: "hotfix", want: "takes no target workflow"},
 	} {
 		err := pipeline.CheckReport(dev, tc.outcome, tc.reason, tc.reroute)
 		if tc.want == "" {

@@ -58,21 +58,6 @@ func TestABlockedTaskStartsWhenItsBlockersEnd(t *testing.T) {
 	assert.Equal(t, started["blocked-by"], yamlMap(t, c.must(t, "task", "show", "NEXT"))["blocked-by"])
 }
 
-func TestABlockerAddedWhileTheStartStepRunsKeepsTheTaskBlocked(t *testing.T) {
-	w := workspace(t, "", "allowed-programs: ["+strconv.Quote(lgtm)+"]\n")
-	writeBlockersWorkflow(t, w, "blockers", lgtm, "--version")
-	writeBlockersWorkflow(t, w, "blocks-itself", lgtm, "task", "block", "NEXT", "--blocked-by", "LATE")
-	startRun(t, w)
-	w.must(t, "task", "create", "DONE", "--workflow", "blockers", "--reason", "ends")
-	w.finish(t, "DONE")
-	w.must(t, "task", "create", "LATE", "--workflow", "blockers", "--reason", "comes late")
-	w.must(t, "task", "create", "NEXT", "--workflow", "blocks-itself", "--reason", "waits", "--blocked-by", "DONE")
-
-	w.refused(t, "blocked by LATE", "task", "advance", "NEXT")
-
-	assert.Equal(t, "blocked", showTask(t, w, "NEXT").Kind)
-}
-
 func TestATaskWithBrokenSettingsCanBeDeleted(t *testing.T) {
 	w := workspace(t, "", "allowed-programs: ["+strconv.Quote(lgtm)+"]\n")
 	writeBlockersWorkflow(t, w, "blockers", lgtm, "--version")

@@ -68,11 +68,10 @@ func (v *Visit) launchOutcomes(st workflow.StepSpec, models map[string][]string)
 	reroute := ""
 	for _, s := range st.Slots {
 		live[s.Slot] = map[int]bool{}
-		for _, m := range MatchLaunchReports(v.Reports, s.Slot, models[s.Slot]) {
-			r := m.Report
+		for i, r := range matchReports(v.Reports, s.Slot, models[s.Slot]) {
 			switch {
 			case r == nil || r.Outcome == "":
-				return nil, fmt.Errorf("%s (%s) at step %q has not reported yet", s.Slot, m.Model, v.Step)
+				return nil, fmt.Errorf("%s (%s) at step %q has not reported yet", s.Slot, models[s.Slot][i], v.Step)
 			case r.Outcome == Cannot:
 				return nil, fmt.Errorf("%s reported CANNOT: %s", s.Slot, r.Reason)
 			case r.RerouteWorkflow != "" && reroute != "" && r.RerouteWorkflow != reroute:
@@ -94,10 +93,10 @@ func (v *Visit) launchOutcomes(st workflow.StepSpec, models map[string][]string)
 	return out, nil
 }
 
-// Slot returns the agent step the task stands at and its slot named slot.
-func (t *Task) Slot(g *workflow.Graph, slot string) (workflow.StepSpec, workflow.SlotSpec, error) {
-	refuse := func(format string, args ...any) (workflow.StepSpec, workflow.SlotSpec, error) {
-		return workflow.StepSpec{}, workflow.SlotSpec{}, fmt.Errorf(format, args...)
+// Slot returns the slot named slot of the agent step the task stands at.
+func (t *Task) Slot(g *workflow.Graph, slot string) (workflow.SlotSpec, error) {
+	refuse := func(format string, args ...any) (workflow.SlotSpec, error) {
+		return workflow.SlotSpec{}, fmt.Errorf(format, args...)
 	}
 	if !t.Started() {
 		return refuse("it is blocked and has not entered a step yet")
@@ -113,7 +112,7 @@ func (t *Task) Slot(g *workflow.Graph, slot string) (workflow.StepSpec, workflow
 	names := make([]string, len(st.Slots))
 	for i, s := range st.Slots {
 		if s.Slot == slot {
-			return st, s, nil
+			return s, nil
 		}
 		names[i] = s.Slot
 	}
@@ -149,12 +148,12 @@ func checkDeclared(place string, declared []workflow.OutcomeSpec, outcome string
 func checkReroute(outcome, reroute string) error {
 	if outcome == workflow.ReroutedOutcome {
 		if strings.TrimSpace(reroute) == "" {
-			return errors.New("outcome rerouted requires --workflow <name>")
+			return errors.New("outcome rerouted requires a target workflow")
 		}
 		return nil
 	}
 	if reroute != "" {
-		return errors.New("--workflow is only allowed with outcome rerouted")
+		return fmt.Errorf("outcome %q takes no target workflow (got %q): only rerouted does", outcome, reroute)
 	}
 	return nil
 }

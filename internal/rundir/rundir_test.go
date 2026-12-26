@@ -139,13 +139,9 @@ func TestWriteStoresEachAttemptSeparatelyAndReplacesOnlyItsOwnAttachmentsFolder(
 	a2Answer := filepath.Join(root, "tasks", "T-1", "qa", "1.2-qa-opus high.md")
 	a2Attach := filepath.Join(root, "tasks", "T-1", "qa", "1.2-qa-opus high")
 
-	got, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "opus high", []byte("FAIL\nfirst\n"), []string{firstShot, logFile})
-	require.NoError(t, err)
-	assert.Equal(t, a1Answer, got)
+	require.NoError(t, rundir.Write(root, a1Answer, []byte("FAIL\nfirst\n"), []string{firstShot, logFile}))
 
-	got, err = rundir.Write(root, "T-1", "qa", 1, 2, "qa", "opus high", []byte("PASS\nsecond\n"), []string{secondShot})
-	require.NoError(t, err)
-	assert.Equal(t, a2Answer, got)
+	require.NoError(t, rundir.Write(root, a2Answer, []byte("PASS\nsecond\n"), []string{secondShot}))
 
 	body1, err := os.ReadFile(a1Answer)
 	require.NoError(t, err)
@@ -160,9 +156,7 @@ func TestWriteStoresEachAttemptSeparatelyAndReplacesOnlyItsOwnAttachmentsFolder(
 	require.NoError(t, err)
 	assert.Equal(t, "second-img", string(data))
 
-	got, err = rundir.Write(root, "T-1", "qa", 1, 2, "qa", "opus high", []byte("PASS\nthird\n"), nil)
-	require.NoError(t, err)
-	assert.Equal(t, a2Answer, got)
+	require.NoError(t, rundir.Write(root, a2Answer, []byte("PASS\nthird\n"), nil))
 	assert.NoDirExists(t, a2Attach)
 	assert.FileExists(t, filepath.Join(a1Attach, "first.png"))
 }
@@ -189,7 +183,7 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 			wantAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa.md")
 			attachDir := filepath.Join(root, "tasks", "T-1", "qa", "1-qa")
 
-			_, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("DONE\n"), attachments)
+			err := rundir.Write(root, wantAnswer, []byte("DONE\n"), attachments)
 
 			assert.Error(t, err)
 			assert.NoFileExists(t, wantAnswer)
@@ -198,10 +192,9 @@ func TestWriteRefusesInvalidAttachmentsBeforeWritingAnything(t *testing.T) {
 	}
 
 	root := runDir(t)
-	firstAnswer, err := rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("FAIL\nfirst\n"), []string{keep})
-	require.NoError(t, err)
-	_, err = rundir.Write(root, "T-1", "qa", 1, 1, "qa", "", []byte("PASS\nsecond\n"), []string{dupA, dupB})
-	require.Error(t, err)
+	firstAnswer := filepath.Join(root, "tasks", "T-1", "qa", "1-qa.md")
+	require.NoError(t, rundir.Write(root, firstAnswer, []byte("FAIL\nfirst\n"), []string{keep}))
+	require.Error(t, rundir.Write(root, firstAnswer, []byte("PASS\nsecond\n"), []string{dupA, dupB}))
 	body, err := os.ReadFile(firstAnswer)
 	require.NoError(t, err)
 	assert.Equal(t, "FAIL\nfirst\n", string(body))
@@ -538,4 +531,31 @@ func TestWriteCommandCreatesTheFoldersAndReplacesAnEarlierFile(t *testing.T) {
 	body, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "exit-code: 0\n", string(body))
+}
+
+func TestWriteStaysInTheRunDirectory(t *testing.T) {
+	root := runDir(t)
+	for _, path := range []string{"", filepath.Join(filepath.Dir(root), "answer.md"), filepath.Join(root, "answer.txt")} {
+		assert.Error(t, rundir.Write(root, path, []byte("DONE\n"), nil), path)
+	}
+}
+
+func TestFileModelReadsTheModelOutOfALaunchFileName(t *testing.T) {
+	for _, tc := range []struct {
+		path, model string
+		ok          bool
+	}{
+		{"/run/briefs/work/1-dev.md", "", true},
+		{`C:\run\briefs\work\1.2-dev-opus high.md`, "opus high", true},
+		{"/run/briefs/work/1-dev-x.md", "x", true},
+		{"/run/briefs/work/1-review.md", "", false},
+		{"/run/briefs/work/dev.md", "", false},
+		{"", "", false},
+	} {
+		model, ok := rundir.FileModel(tc.path, "dev")
+		assert.Equal(t, tc.ok, ok, tc.path)
+		if ok {
+			assert.Equal(t, tc.model, model, tc.path)
+		}
+	}
 }

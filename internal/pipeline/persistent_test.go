@@ -33,7 +33,7 @@ func nestedGraph() *workflow.Graph {
 	}
 }
 
-func resumingVisit(step string, round int, role, model, brief string, edges ...pipeline.VisitEdge) pipeline.Visit {
+func resumingVisit(step string, round int, role, model, brief string, edges ...workflow.Edge) pipeline.Visit {
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	return pipeline.Visit{
 		Step: step, Round: round, Entered: t0, Left: t0.Add(time.Minute), Outcome: "DONE",
@@ -110,7 +110,7 @@ func TestResumeInWorkflowContinuesInsideWorkflowAndStopsOnExitSelfTransitionOrAn
 			Step: "polish", Round: 1,
 			Visits: []pipeline.Visit{
 				resumingVisit("code", 1, "dev", "neon", "/b/code/1.md",
-					pipeline.VisitEdge{From: "code", TransitionIdx: 0, To: "polish"}),
+					workflow.Edge{From: "code", TransitionIdx: 0, To: "polish"}),
 				{Step: "polish", Round: 1, Entered: t0},
 			},
 		}
@@ -122,8 +122,8 @@ func TestResumeInWorkflowContinuesInsideWorkflowAndStopsOnExitSelfTransitionOrAn
 			Step: "code", Round: 2,
 			Visits: []pipeline.Visit{
 				resumingVisit("code", 1, "dev", "neon", "/b/code/1.md",
-					pipeline.VisitEdge{From: "code", TransitionIdx: 1, To: "inner/again"},
-					pipeline.VisitEdge{From: "inner", TransitionIdx: 1, To: "inner"}),
+					workflow.Edge{From: "code", TransitionIdx: 1, To: "inner/again"},
+					workflow.Edge{From: "inner", TransitionIdx: 1, To: "inner"}),
 				{Step: "code", Round: 2, Entered: t0},
 			},
 		}
@@ -135,12 +135,12 @@ func TestResumeInWorkflowContinuesInsideWorkflowAndStopsOnExitSelfTransitionOrAn
 			Step: "code", Round: 2,
 			Visits: []pipeline.Visit{
 				resumingVisit("code", 1, "dev", "neon", "/b/code/1.md",
-					pipeline.VisitEdge{From: "code", TransitionIdx: 0, To: "inner/ok"},
-					pipeline.VisitEdge{From: "inner", TransitionIdx: 0, To: "build/ok"},
-					pipeline.VisitEdge{From: "build", TransitionIdx: 0, To: "qa"}),
+					workflow.Edge{From: "code", TransitionIdx: 0, To: "inner/ok"},
+					workflow.Edge{From: "inner", TransitionIdx: 0, To: "build/ok"},
+					workflow.Edge{From: "build", TransitionIdx: 0, To: "qa"}),
 				{
 					Step: "qa", Round: 1, Entered: t0, Left: t0.Add(time.Minute), Outcome: "FAIL",
-					Edges: []pipeline.VisitEdge{{From: "qa", TransitionIdx: 0, To: "build"}},
+					Edges: []workflow.Edge{{From: "qa", TransitionIdx: 0, To: "build"}},
 				},
 				{Step: "code", Round: 2, Entered: t0.Add(time.Minute)},
 			},

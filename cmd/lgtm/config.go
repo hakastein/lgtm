@@ -9,6 +9,7 @@ import (
 
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
+	"github.com/hakastein/lgtm/internal/usage"
 )
 
 func configCmd() *cobra.Command {
@@ -153,13 +154,13 @@ func (w *change) valuesOf(values settings.StoredValues) []byte {
 // storeValues replaces the document of the task found, or the run's, with doc; nil removes it.
 func (w *change) storeValues(command string, values settings.StoredValues, doc []byte) error {
 	check := func(layers ...settings.Layer) error {
-		_, err := loadAt(w.main, layers...)
+		_, err := usage.Settings(w.main, layers...)
 		return err
 	}
 	if err := values.CheckChange(w.taskID, doc, check); err != nil {
 		return err
 	}
-	return w.apply(command, w.taskID, func(tx *store.Tx) error { return tx.SetValues(w.taskID, doc) })
+	return w.apply(command, func(tx *store.Tx) error { return tx.SetValues(w.taskID, doc) })
 }
 
 func valuesName(task string) string {

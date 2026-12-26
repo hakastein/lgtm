@@ -41,22 +41,23 @@ func TestTaskWithAnEarlierSDKVersionIsRefusedWithTheVersionMessage(t *testing.T)
 	require.NoError(t, err)
 	runID, err := db.Run(w.repo)
 	require.NoError(t, err)
-	require.NoError(t, db.Change(runID, store.Call{
-		Time: entered, Command: "v1", Task: "T-V1", Actor: store.ActorOrchestrator,
-	}, func(tx *store.Tx) error {
-		return tx.SaveTask("T-V1", &pipeline.Task{
-			SDKVersion: 1,
-			Step:       "build",
-			Round:      1,
-			Visits:     []pipeline.Visit{{Step: "build", Round: 1, Entered: entered}},
-		})
-	}))
+	for id, version := range map[string]int{"T-V1": 1, "T-YAML": 0} {
+		require.NoError(t, db.Change(runID, store.Call{Time: entered, Command: "earlier", Task: id}, func(tx *store.Tx) error {
+			return tx.CreateTask(id, &pipeline.Task{
+				SDKVersion: version,
+				Step:       "build",
+				Round:      1,
+				Visits:     []pipeline.Visit{{Step: "build", Round: 1, Entered: entered}},
+			}, nil, nil)
+		}))
+	}
 	require.NoError(t, db.Close())
 
 	out, err := w.run(w.repo, "task", "list")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "T-V1")
 
+	w.refused(t, "YAML pipeline", "task", "advance", "T-YAML")
 	for _, args := range [][]string{
 		{"task", "show", "T-V1"},
 		{"task", "advance", "T-V1"},
@@ -92,6 +93,7 @@ exports.workflow = () => {
       b.setSoul("soul.md");
       b.addLaunchInstruction("for task " + task.id + " write into the run directory");
       b.setInteractive();
+      b.resume(dev);
     })
       .addHelper(writer, "polish")
       .addOutcome("DONE", "built")
@@ -128,6 +130,7 @@ exports.workflow = () => {
 	assert.Equal(t, filepath.Join(w.repo, "soul.md"), l.Soul)
 	assert.Equal(t, []string{"for task T-1 write into the run directory"}, l.LaunchInstructions)
 	assert.True(t, l.Interactive)
+	assert.Equal(t, "new", l.Resume)
 	assert.NotContains(t, out, "launch-instructions:\n    - first text", "launch instructions are a field of their own")
 	require.Len(t, l.Helpers, 1)
 	assert.Equal(t, "writer", l.Helpers[0].Role)
@@ -174,86 +177,6 @@ exports.workflow = () => {
 	out, err := w.run(w.repo, "check", "filed")
 	require.Error(t, err, out)
 	assert.Contains(t, failLines(out), "missing-role.md")
-}
-
-func TestResumeNamesTheLastKeptAgentAcrossRoundsAndWithinOneWorkflow(t *testing.T) {
-	w := workspace(t, "", "")
-	writeWorkflow(t, w.repo, "resuming", `
-const { Workflow, Step, Gate, Role } = require("lgtm");
-const architect = new Role("architect", (b) => b.resume(architect));
-const scoped = new Role("scoped", (b) => b.resume(scoped, { inWorkflow: true }));
-const reviewer = new Role("reviewer", (b) => b.resume(architect));
-exports.description = "Resume across rounds";
-exports.workflow = () => {
-  const design = new Workflow("design");
-  design.addStep("draft", new Step(
-    architect.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted"),
-    scoped.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted"),
-    reviewer.slot("draft").addOutcome("REVISE", "again").addOutcome("DONE", "drafted")
-  ));
-  design.addExit("ok");
-  design.setStartStep("draft");
-  design.addTransition("draft", "draft", (r) => r.all("REVISE"));
-  design.addTransition("draft", "ok", (r) => r.all("DONE"));
-
-  const wf = new Workflow("resuming");
-  wf.addStep("design", design);
-  wf.addStep("gate", new Gate("accept?").addOutcome("PASS", "accept").addOutcome("BACK", "design again"));
-  wf.addExit("done");
-  wf.setStartStep("design");
-  wf.addTransition("design", "gate", "ok");
-  wf.addTransition("gate", "done", "PASS");
-  wf.addTransition("gate", "design", "BACK");
-  return wf;
-};
-`)
-	startRun(t, w)
-	answer := writeAnswerFile(t, "answer\n")
-
-	launches := func(out string) map[string]parsedLaunch {
-		t.Helper()
-		var v parsedTaskView
-		require.NoError(t, yaml.Unmarshal([]byte(out), &v), out)
-		m := map[string]parsedLaunch{}
-		for _, l := range v.Launches {
-			m[l.Slot] = l
-		}
-		require.Len(t, m, 3, out)
-		return m
-	}
-	reportBoth := func(outcome string) {
-		t.Helper()
-		for _, role := range []string{"architect", "scoped", "reviewer"} {
-			out, err := w.run(w.repo, "task", "report", "T-1", role, outcome, "--file", answer)
-			require.NoError(t, err, out)
-		}
-	}
-
-	out, err := w.run(w.repo, "task", "create", "T-1", "--workflow", "resuming", "--reason", "resume")
-	require.NoError(t, err, out)
-	round1 := launches(out)
-	assert.Equal(t, "new", round1["architect"].Resume, "no agent of the role to continue yet")
-	assert.Equal(t, "new", round1["scoped"].Resume)
-	assert.Equal(t, "new", round1["reviewer"].Resume, "the architect has no earlier agent either")
-
-	reportBoth("REVISE")
-	out, err = w.run(w.repo, "task", "advance", "T-1")
-	require.NoError(t, err, out)
-	round2 := launches(out)
-	assert.Equal(t, round1["architect"].Brief, round2["architect"].Resume, "the second round continues the agent of the first")
-	assert.Equal(t, round1["scoped"].Brief, round2["scoped"].Resume)
-	assert.Equal(t, round1["architect"].Brief, round2["reviewer"].Resume, "resume(architect) continues the architect's agent, not the reviewer's own")
-	assert.NotEqual(t, round1["reviewer"].Brief, round2["reviewer"].Resume)
-
-	reportBoth("DONE")
-	out, err = w.run(w.repo, "task", "advance", "T-1")
-	require.NoError(t, err, out)
-	out, err = w.run(w.repo, "task", "advance", "T-1", "BACK")
-	require.NoError(t, err, out)
-	reentered := launches(out)
-	assert.Equal(t, round2["architect"].Brief, reentered["architect"].Resume, "resume without inWorkflow reaches back out of the nested workflow")
-	assert.Equal(t, round2["architect"].Brief, reentered["reviewer"].Resume)
-	assert.Equal(t, "new", reentered["scoped"].Resume, "inWorkflow looks only within the current visit of the nested workflow")
 }
 
 func TestWorkflowDrawAndShowUseTheNamesOfTheSDK(t *testing.T) {

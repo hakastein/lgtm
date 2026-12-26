@@ -11,19 +11,6 @@ import (
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
-// VisitEdge is one concrete transition recorded when a visit ended.
-type VisitEdge struct {
-	From          string
-	TransitionIdx int
-	To            string
-}
-
-// BriefItem is one ordered entry of a VisitBrief; its kinds are those of workflow.BriefItem.
-type BriefItem struct {
-	Kind  string
-	Value string
-}
-
 // VisitBrief is a stored instruction block computed once upon entering a step.
 type VisitBrief struct {
 	Seq       int
@@ -36,7 +23,7 @@ type VisitBrief struct {
 	ResumeRole       string
 	ResumeInWorkflow bool
 	Interactive      bool
-	Items            []BriefItem
+	Items            []workflow.BriefItem
 }
 
 // LaunchReport records one launch attempt (open or reported) of a slot during a visit.
@@ -56,25 +43,24 @@ type LaunchReport struct {
 	ReportedAt      time.Time
 }
 
-// MatchedLaunch pairs a live model lane with its matched active LaunchReport (nil if not yet opened or reported).
-type MatchedLaunch struct {
-	Model  string
-	Report *LaunchReport
-}
-
 // Visit is one stay of a task at a step; Left is zero while the task stands there.
 type Visit struct {
-	Step     string
-	Round    int
-	Entered  time.Time
-	Left     time.Time
-	Outcome  string
-	Commit   string
-	Worktree string
-	Edges    []VisitEdge
-	Briefs   []VisitBrief
-	Reports  []LaunchReport
+	Step    string
+	Round   int
+	Entered time.Time
+	Left    time.Time
+	Outcome string
+	// MoveReason is why lgtm task move ended the visit; empty when the workflow did.
+	MoveReason string
+	Commit     string
+	Worktree   string
+	Edges      []workflow.Edge
+	Briefs     []VisitBrief
+	Reports    []LaunchReport
 }
+
+// Moved tells whether lgtm task move ended the visit.
+func (v Visit) Moved() bool { return v.MoveReason != "" }
 
 // Task is where one task stands and its snapshotted workflow metadata and history.
 type Task struct {
@@ -127,7 +113,7 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 			continue
 		}
 		if g != nil {
-			if st, ok := g.Step(v.Step); ok && st.Kind == workflow.KindGate && v.Outcome != "" {
+			if st, ok := g.Step(v.Step); ok && st.Kind == workflow.KindGate && v.Outcome != "" && !v.Moved() {
 				clear(taken)
 			}
 		}
@@ -138,69 +124,39 @@ func (t *Task) Taken(g *workflow.Graph) map[workflow.TransitionKey]int {
 	return taken
 }
 
-// MatchLaunchReports matches active (non-superseded) launch reports for slot against the live model list,
-// ordered by monotonic Seq.
-func MatchLaunchReports(reports []LaunchReport, slot string, liveModels []string) []MatchedLaunch {
-	var active []LaunchReport
-	for _, r := range reports {
-		if r.Slot == slot && !r.Superseded {
-			active = append(active, r)
-		}
-	}
-	slices.SortFunc(active, func(a, b LaunchReport) int {
-		return a.Seq - b.Seq
-	})
-
-	if len(liveModels) == 1 {
-		model := liveModels[0]
-		var openAny, openModel, doneAny, doneModel *LaunchReport
-		for i := range active {
-			r := &active[i]
-			if r.Outcome == "" {
-				openAny = r
-				if r.Model == model {
-					openModel = r
-				}
-			} else {
-				doneAny = r
-				if r.Model == model {
-					doneModel = r
-				}
-			}
-		}
-		var best *LaunchReport
-		switch {
-		case openModel != nil:
-			best = openModel
-		case doneModel != nil:
-			best = doneModel
-		case openAny != nil:
-			best = openAny
-		case doneAny != nil:
-			best = doneAny
-		}
-		return []MatchedLaunch{{Model: model, Report: best}}
-	}
-
-	out := make([]MatchedLaunch, 0, len(liveModels))
-	for _, m := range liveModels {
-		var openRow, doneRow *LaunchReport
-		for i := range active {
-			r := &active[i]
-			if r.Model != m {
+// matchReports lets a slot down to one model take over the report of a model it no longer runs: the owner who swaps the
+// model of a running launch does not lose it.
+func matchReports(reports []LaunchReport, slot string, models []string) []*LaunchReport {
+	out := make([]*LaunchReport, len(models))
+	for i, model := range models {
+		best := -1
+		for _, r := range slices.SortedFunc(slices.Values(reports), func(a, b LaunchReport) int { return a.Seq - b.Seq }) {
+			rank := 0
+			switch open := r.Outcome == ""; {
+			case r.Slot != slot || r.Superseded || (r.Model != model && len(models) > 1):
 				continue
+			case r.Model == model && open:
+				rank = 3
+			case r.Model == model:
+				rank = 2
+			case open:
+				rank = 1
 			}
-			if r.Outcome == "" {
-				openRow = r
-			} else {
-				doneRow = r
+			if rank >= best {
+				best, out[i] = rank, &r
 			}
 		}
-		best := doneRow
-		if openRow != nil {
-			best = openRow
+	}
+	return out
+}
+
+// AnswersByStep are the active answers of every step that has any.
+func (t *Task) AnswersByStep() map[string][]string {
+	out := map[string][]string{}
+	for _, v := range t.Visits {
+		if list := t.Answers(v.Step); len(list) > 0 {
+			out[v.Step] = list
 		}
-		out = append(out, MatchedLaunch{Model: m, Report: best})
 	}
 	return out
 }
@@ -314,7 +270,7 @@ func (t *Task) Resume(role, model string, inWorkflow bool, g *workflow.Graph) st
 	return ""
 }
 
-func leavesGroup(edges []VisitEdge, group string, g *workflow.Graph) bool {
+func leavesGroup(edges []workflow.Edge, group string, g *workflow.Graph) bool {
 	for _, e := range edges {
 		if e.From == group {
 			return true

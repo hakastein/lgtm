@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -27,53 +26,11 @@ func (r *Reader) State(run int64) (*pipeline.State, error) {
 
 // BlockerGraph is the tasks of the run and their blockers as the transaction sees them.
 func (tx *Tx) BlockerGraph() (*pipeline.BlockerGraph, error) {
-	return loadBlockerGraph(tx.tx, tx.run)
-}
-
-func loadBlockerGraph(q queryer, run int64) (*pipeline.BlockerGraph, error) {
-	rows, err := q.Query(`SELECT t.id, t.step,
-			COUNT(v.seq),
-			COALESCE((SELECT v2.outcome = '' FROM visits v2 WHERE v2.run = t.run AND v2.task = t.id ORDER BY v2.seq DESC LIMIT 1), 0)
-		FROM tasks t
-		LEFT JOIN visits v ON v.run = t.run AND v.task = t.id
-		WHERE t.run = ?
-		GROUP BY t.id, t.step`, run)
+	st, err := loadState(tx.tx, tx.run)
 	if err != nil {
 		return nil, err
 	}
-	tasks := map[string]*pipeline.TaskStatus{}
-	for rows.Next() {
-		var id string
-		var hasOpen int
-		s := &pipeline.TaskStatus{}
-		if err := rows.Scan(&id, &s.Step, &s.VisitCount, &hasOpen); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		s.HasOpen = hasOpen != 0
-		tasks[id] = s
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = q.Query("SELECT task, blocker FROM task_blockers WHERE run = ? ORDER BY task, blocker", run)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var taskID, blocker string
-		if err := rows.Scan(&taskID, &blocker); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if s := tasks[taskID]; s != nil {
-			s.Blockers = append(s.Blockers, blocker)
-		}
-	}
-	rows.Close()
-	return &pipeline.BlockerGraph{Tasks: tasks}, rows.Err()
+	return st.BlockerGraph(), nil
 }
 
 func loadState(q queryer, run int64) (*pipeline.State, error) {
@@ -102,7 +59,7 @@ func loadState(q queryer, run int64) (*pipeline.State, error) {
 		seq  int
 	}
 	visitIndex := map[visitKey]int{}
-	rows, err = q.Query("SELECT task, seq, step, round, entered, left_at, outcome, commit_sha, worktree FROM visits WHERE run = ? ORDER BY task, seq", run)
+	rows, err = q.Query("SELECT task, seq, step, round, entered, left_at, outcome, move_reason, commit_sha, worktree FROM visits WHERE run = ? ORDER BY task, seq", run)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +67,7 @@ func loadState(q queryer, run int64) (*pipeline.State, error) {
 		var taskID, entered, left string
 		var seq int
 		var v pipeline.Visit
-		if err := rows.Scan(&taskID, &seq, &v.Step, &v.Round, &entered, &left, &v.Outcome, &v.Commit, &v.Worktree); err != nil {
+		if err := rows.Scan(&taskID, &seq, &v.Step, &v.Round, &entered, &left, &v.Outcome, &v.MoveReason, &v.Commit, &v.Worktree); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -132,7 +89,7 @@ func loadState(q queryer, run int64) (*pipeline.State, error) {
 	for rows.Next() {
 		var taskID string
 		var visitSeq int
-		var e pipeline.VisitEdge
+		var e workflow.Edge
 		if err := rows.Scan(&taskID, &visitSeq, &e.From, &e.TransitionIdx, &e.To); err != nil {
 			rows.Close()
 			return nil, err
@@ -201,7 +158,7 @@ func loadState(q queryer, run int64) (*pipeline.State, error) {
 	for rows.Next() {
 		var taskID string
 		var visitSeq, briefSeq int
-		var it pipeline.BriefItem
+		var it workflow.BriefItem
 		if err := rows.Scan(&taskID, &visitSeq, &briefSeq, &it.Kind, &it.Value); err != nil {
 			rows.Close()
 			return nil, err
@@ -438,15 +395,21 @@ func (r *Reader) RunTaskStates(run int64) (map[string][]workflow.StepSpec, error
 	return out, rows.Err()
 }
 
-// SaveTask upserts the task and its visits/edges/briefs/reports without deleting historical visits.
-func (tx *Tx) SaveTask(id string, t *pipeline.Task) error {
-	if _, err := tx.tx.Exec(`INSERT INTO tasks (run, id, step, round, workflow, workflow_file, workflow_digest, start_state, reason, sdk_version, reroute_workflow)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (run, id) DO UPDATE SET
-			step = excluded.step,
-			round = excluded.round,
-			reroute_workflow = excluded.reroute_workflow`,
-		tx.run, id, t.Step, t.Round, t.Workflow, t.WorkflowFile, t.WorkflowDigest, t.StartStep, t.Reason, t.SDKVersion, t.RerouteWorkflow); err != nil {
+// ChangeTask stores what do makes of the task as the transaction reads it. do gets the blockers of the run too.
+func (tx *Tx) ChangeTask(id string, do func(*pipeline.Task, *pipeline.BlockerGraph) error) error {
+	st, err := loadState(tx.tx, tx.run)
+	if err != nil {
+		return err
+	}
+	t, err := st.Find(id)
+	if err != nil {
+		return err
+	}
+	if err := do(t, st.BlockerGraph()); err != nil {
+		return err
+	}
+	if _, err := tx.tx.Exec("UPDATE tasks SET step = ?, round = ?, reroute_workflow = ? WHERE run = ? AND id = ?",
+		t.Step, t.Round, t.RerouteWorkflow, tx.run, id); err != nil {
 		return err
 	}
 	return tx.upsertVisits(id, t.Visits)
@@ -454,14 +417,15 @@ func (tx *Tx) SaveTask(id string, t *pipeline.Task) error {
 
 func (tx *Tx) upsertVisits(id string, visits []pipeline.Visit) error {
 	for seq, v := range visits {
-		if _, err := tx.tx.Exec(`INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, commit_sha, worktree)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.tx.Exec(`INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, move_reason, commit_sha, worktree)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (run, task, seq) DO UPDATE SET
 				left_at = excluded.left_at,
 				outcome = excluded.outcome,
+				move_reason = excluded.move_reason,
 				commit_sha = excluded.commit_sha,
 				worktree = excluded.worktree`,
-			tx.run, id, seq, v.Step, v.Round, FormatTime(v.Entered), FormatTime(v.Left), v.Outcome, v.Commit, v.Worktree); err != nil {
+			tx.run, id, seq, v.Step, v.Round, FormatTime(v.Entered), FormatTime(v.Left), v.Outcome, v.MoveReason, v.Commit, v.Worktree); err != nil {
 			return err
 		}
 		for edgeSeq, e := range v.Edges {
@@ -501,7 +465,7 @@ func (tx *Tx) upsertVisits(id string, visits []pipeline.Visit) error {
 			}
 		}
 		for _, lr := range v.Reports {
-			if err := tx.UpsertLaunchReport(id, seq, lr); err != nil {
+			if err := tx.upsertLaunchReport(id, seq, lr); err != nil {
 				return err
 			}
 		}
@@ -509,106 +473,7 @@ func (tx *Tx) upsertVisits(id string, visits []pipeline.Visit) error {
 	return nil
 }
 
-// CurrentVisit loads the task's currently open (last) visit, including its briefs and launch reports,
-// inside the active transaction. Returns (0, nil, nil) when the task has no open visit.
-func (tx *Tx) CurrentVisit(id string) (int, *pipeline.Visit, error) {
-	var seq int
-	var entered, left string
-	var v pipeline.Visit
-	err := tx.tx.QueryRow(`SELECT seq, step, round, entered, left_at, outcome, commit_sha, worktree
-		FROM visits WHERE run = ? AND task = ? ORDER BY seq DESC LIMIT 1`, tx.run, id).Scan(
-		&seq, &v.Step, &v.Round, &entered, &left, &v.Outcome, &v.Commit, &v.Worktree)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil, nil
-	}
-	if err != nil {
-		return 0, nil, err
-	}
-	if v.Outcome != "" {
-		return 0, nil, nil
-	}
-	v.Entered, v.Left = ParseTime(entered), ParseTime(left)
-
-	briefIdx := map[int]int{}
-	rows, err := tx.tx.Query(`SELECT seq, kind, parent_seq, slot, role, soul, resume_role, resume_in_workflow, interactive
-		FROM visit_briefs WHERE run = ? AND task = ? AND visit_seq = ? ORDER BY seq`, tx.run, id, seq)
-	if err != nil {
-		return 0, nil, err
-	}
-	for rows.Next() {
-		var parentSeq sql.NullInt64
-		var slot, role sql.NullString
-		var resumeInWorkflow, interactive int
-		var b pipeline.VisitBrief
-		if err := rows.Scan(&b.Seq, &b.Kind, &parentSeq, &slot, &role, &b.Soul, &b.ResumeRole, &resumeInWorkflow, &interactive); err != nil {
-			rows.Close()
-			return 0, nil, err
-		}
-		if parentSeq.Valid {
-			p := int(parentSeq.Int64)
-			b.ParentSeq = &p
-		}
-		if slot.Valid {
-			b.Slot = slot.String
-		}
-		if role.Valid {
-			b.Role = role.String
-		}
-		b.ResumeInWorkflow = resumeInWorkflow != 0
-		b.Interactive = interactive != 0
-		briefIdx[b.Seq] = len(v.Briefs)
-		v.Briefs = append(v.Briefs, b)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, nil, err
-	}
-
-	rows, err = tx.tx.Query("SELECT brief_seq, kind, value FROM visit_brief_items WHERE run = ? AND task = ? AND visit_seq = ? ORDER BY brief_seq, seq", tx.run, id, seq)
-	if err != nil {
-		return 0, nil, err
-	}
-	for rows.Next() {
-		var briefSeq int
-		var it pipeline.BriefItem
-		if err := rows.Scan(&briefSeq, &it.Kind, &it.Value); err != nil {
-			rows.Close()
-			return 0, nil, err
-		}
-		if idx, ok := briefIdx[briefSeq]; ok {
-			v.Briefs[idx].Items = append(v.Briefs[idx].Items, it)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, nil, err
-	}
-
-	rows, err = tx.tx.Query(`SELECT slot, seq, attempt, role, model, brief_path, answer_path, outcome, reason, reroute_workflow, superseded, reported_at
-		FROM launch_reports WHERE run = ? AND task = ? AND visit_seq = ? ORDER BY seq, slot`, tx.run, id, seq)
-	if err != nil {
-		return 0, nil, err
-	}
-	for rows.Next() {
-		var reportedAt string
-		var superseded int
-		var lr pipeline.LaunchReport
-		if err := rows.Scan(&lr.Slot, &lr.Seq, &lr.Attempt, &lr.Role, &lr.Model, &lr.BriefPath, &lr.AnswerPath, &lr.Outcome, &lr.Reason, &lr.RerouteWorkflow, &superseded, &reportedAt); err != nil {
-			rows.Close()
-			return 0, nil, err
-		}
-		lr.Superseded = superseded != 0
-		lr.ReportedAt = ParseTime(reportedAt)
-		v.Reports = append(v.Reports, lr)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, nil, err
-	}
-	return seq, &v, nil
-}
-
-func (tx *Tx) UpsertLaunchReport(id string, visitSeq int, lr pipeline.LaunchReport) error {
+func (tx *Tx) upsertLaunchReport(id string, visitSeq int, lr pipeline.LaunchReport) error {
 	_, err := tx.tx.Exec(`INSERT INTO launch_reports (run, task, visit_seq, slot, seq, attempt, role, model, brief_path, answer_path, outcome, reason, reroute_workflow, superseded, reported_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run, task, visit_seq, slot, seq) DO UPDATE SET
@@ -624,23 +489,6 @@ func (tx *Tx) UpsertLaunchReport(id string, visitSeq int, lr pipeline.LaunchRepo
 			reported_at = excluded.reported_at`,
 		tx.run, id, visitSeq, lr.Slot, lr.Seq, lr.Attempt, lr.Role, lr.Model, lr.BriefPath, lr.AnswerPath, lr.Outcome, lr.Reason, lr.RerouteWorkflow, boolInt(lr.Superseded), FormatTime(lr.ReportedAt))
 	return err
-}
-
-// RecordLaunchReport stores lr on (id, visitSeq) inside the active transaction.
-// When lr.Seq <= 0, it allocates the next monotonic seq for (visitSeq, lr.Slot)
-// from launch_reports before upserting and returns the stored seq.
-func (tx *Tx) RecordLaunchReport(id string, visitSeq int, lr pipeline.LaunchReport) (int, error) {
-	if lr.Seq <= 0 {
-		if err := tx.tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1
-			FROM launch_reports WHERE run = ? AND task = ? AND visit_seq = ? AND slot = ?`,
-			tx.run, id, visitSeq, lr.Slot).Scan(&lr.Seq); err != nil {
-			return 0, err
-		}
-	}
-	if err := tx.UpsertLaunchReport(id, visitSeq, lr); err != nil {
-		return 0, err
-	}
-	return lr.Seq, nil
 }
 
 // addBlockers does not validate: blockers must already have passed the pipeline.BlockerGraph checks.
@@ -665,18 +513,6 @@ func (tx *Tx) BlockTask(id string, blockers []string) error {
 		return err
 	}
 	return tx.addBlockers(id, clean)
-}
-
-// StartTask stores t, which entered its start step, when the task has not started and all its blockers have ended.
-func (tx *Tx) StartTask(id string, t *pipeline.Task) error {
-	g, err := tx.BlockerGraph()
-	if err != nil {
-		return err
-	}
-	if err := g.CheckStart(id); err != nil {
-		return err
-	}
-	return tx.SaveTask(id, t)
 }
 
 // CreateTask stores a new task with its visits and blockers, plus any non-nil snapshot and values.

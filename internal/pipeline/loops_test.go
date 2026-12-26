@@ -17,8 +17,8 @@ func TestLoopsAndRanOut(t *testing.T) {
 			{From: "work", Idx: 2, To: "stuck", Outcome: "RETRY"},
 		},
 	}}
-	retry := pipeline.Visit{Step: "work", Outcome: "RETRY", Edges: []pipeline.VisitEdge{{From: "work", TransitionIdx: 0, To: "work"}}}
-	stuck := pipeline.Visit{Step: "work", Outcome: "RETRY", Edges: []pipeline.VisitEdge{{From: "work", TransitionIdx: 2, To: "stuck"}}}
+	retry := pipeline.Visit{Step: "work", Outcome: "RETRY", Edges: []workflow.Edge{{From: "work", TransitionIdx: 0, To: "work"}}}
+	stuck := pipeline.Visit{Step: "work", Outcome: "RETRY", Edges: []workflow.Edge{{From: "work", TransitionIdx: 2, To: "stuck"}}}
 
 	once := &pipeline.Task{Visits: []pipeline.Visit{retry, {Step: "work"}}}
 	assert.Equal(t, []string{"work --RETRY--> work: 1 of 2"}, once.Loops(g))

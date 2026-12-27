@@ -88,6 +88,19 @@ func (r *Reader) Sessions(run int64) ([]Session, error) {
 	return out, rows.Err()
 }
 
+// RemindAt reports whether the context of the session's last request has crossed a multiple of step tokens, up or down,
+// since RemindAt last reported so. A compaction crosses it down.
+func (c *Cache) RemindAt(journal string, step int64) (bool, error) {
+	res, err := c.db.Exec(`UPDATE sessions SET reminded = last.context
+		FROM (SELECT journal, input + cache_read + cache_write AS context FROM requests WHERE journal = ? ORDER BY time DESC LIMIT 1) AS last
+		WHERE sessions.journal = last.journal AND last.context / ? != sessions.reminded / ?`, journal, step, step)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (c *Cache) Failed(journal string, err error) error {
 	_, e := c.db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
 	return e

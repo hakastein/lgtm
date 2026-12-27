@@ -41,6 +41,11 @@ func (s *Settings) SkillExists(repo, entry string) bool {
 	return ok
 }
 
+// OrchestratorSkill finds the skill the orchestrator of a run works by.
+func (s *Settings) OrchestratorSkill(repo string) (string, bool) {
+	return s.inSkillDirs(repo, filepath.Join(pipelineSkill, "SKILL.md"))
+}
+
 // File finds a file the settings name: an absolute or ~ path, a path in the repository, or a file of the pipeline
 // skill in a skill directory. It returns the path found, or file itself and false.
 func (s *Settings) File(repo, file string) (string, bool) {

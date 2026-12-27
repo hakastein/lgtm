@@ -40,7 +40,7 @@ Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. Th
 - **Dry-run and preflight before spending tokens.** `lgtm workflow walk` simulates any path through a workflow in memory without launching agents and lists the commands each brief asks for without running them, and `lgtm check` validates graphs, files, skills, models, command programs, prices, hooks, and subscription windows before a run begins.
 - **One concern per agent.** Narrow parallel slots (`task` and `tests` on every ticket, `qa`, `architect-check` and `security-check` on the whole) catch more defects than one general review pass.
 - **State lives outside the context.** `lgtm` stores every task's step, briefs, reports, and history in SQLite, so context compaction loses nothing.
-- **A run stops before your subscriptions run out.** `lgtm` reads harness subscription windows, warns the orchestrator near a limit, and holds the launches that spend a used-up window until it resets.
+- **A run stops before your subscriptions run out.** `lgtm` reads harness subscription windows, warns the orchestrator near a limit, and holds launches on that harness until reset.
 - **You see what a run cost.** Harness hooks record sessions; `lgtm report` aggregates time, tokens with cache, API-equivalent cost, and owner wait time by task (with workflow and reason), role, model, harness, and session.
 
 Every decision and its basis: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).
@@ -184,7 +184,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | `lgtm config [--task <id>]` | prints merged settings as YAML with a header comment listing the loaded layers in merge order, or per-layer validation problems |
 | `lgtm config set [--task <id>] <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides lower layers |
 | `lgtm config unset [--task <id>] <key>… \| --all` | removes stored keys from run or task values so lower layers show again |
-| `lgtm limits [--task <id>]` | prints configured subscription windows against their limits (`ok`, `NEAR`, `STOP`) |
+| `lgtm limits [--task <id>]` | prints every subscription window of the harnesses in `limits` against its limit (`ok`, `NEAR`, `STOP`, or `--` with no limit set) |
 | `lgtm task create <id> --workflow <name> --reason <text> [--blocked-by <id>]… [--set key=value]… [-f file]…` | snapshots `<name>`, enters its start step (or creates it unstarted when `--blocked-by` is given), and prints the task as YAML |
 | `lgtm task block <id> --blocked-by <id>…` | adds blockers to a task that has not started yet and prints it as YAML |
 | `lgtm task show <id>` | prints a task's current step, stored briefs, live models/limits, and launch statuses as YAML |

@@ -19,8 +19,8 @@ import (
 // Margin is how many percentage points below its limit a window counts as near it.
 const Margin = 10
 
-// Refresh asks each of the harnesses for the windows of every quota of its subscription, unless the last reading of the
-// quota is younger than maxAge, and records the readings in db, failed ones included.
+// Refresh asks each of the harnesses for its subscription windows, unless its last reading is younger than maxAge,
+// and records the readings in db, failed ones included.
 //
 // Readings are serialized across processes. With wait, Refresh waits for one already running; without it, Refresh
 // returns at once and leaves the harnesses to the one running. The error is a database or lock failure, or a harness
@@ -43,29 +43,25 @@ func Refresh(db *store.Cache, harnesses []string, now time.Time, maxAge time.Dur
 		if err != nil {
 			return err
 		}
-		for _, q := range d.quotas {
-			sub, err := db.Subscription(name, q.name)
-			if err != nil {
-				return err
-			}
-			if !sub.Checked.IsZero() && now.Sub(sub.Checked) < maxAge {
-				continue
-			}
-			limits, failure := d.limits(context.Background(), drivers.Get(name).Defaults, nil, q.prefix)
-			if err := db.SaveSubscription(name, q.name, now, limits, failure); err != nil {
-				return err
-			}
+		sub, err := db.Subscription(name)
+		if err != nil {
+			return err
+		}
+		if !sub.Checked.IsZero() && now.Sub(sub.Checked) < maxAge {
+			continue
+		}
+		limits, failure := d.limits(context.Background(), drivers.Get(name).Defaults, nil, "")
+		if err := db.SaveSubscription(name, now, limits, failure); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// Reading is one window of a harness's subscription against the limit the settings give it.
+// Reading is one window of a harness's subscription.
 type Reading struct {
 	Harness, Window string
-	// Quota names the quota the window belongs to; empty when all models of the harness share one.
-	Quota string
-	// Used and Limit are percents of the window.
+	// Used and Limit are percents of the window; Limit is zero when the settings give the window none.
 	Used, Limit float64
 	// ResetsAt is when the window resets; zero when the harness does not say.
 	ResetsAt time.Time
@@ -74,82 +70,66 @@ type Reading struct {
 }
 
 // Near reports whether the window is read and within Margin of its limit or past it.
-func (r Reading) Near() bool { return r.Unread == "" && r.Used >= r.Limit-Margin }
+func (r Reading) Near() bool { return r.Unread == "" && r.Limit > 0 && r.Used >= r.Limit-Margin }
 
 // Reached reports whether the window is read and at its limit or past it.
-func (r Reading) Reached() bool { return r.Unread == "" && r.Used >= r.Limit }
+func (r Reading) Reached() bool { return r.Unread == "" && r.Limit > 0 && r.Used >= r.Limit }
 
-// String formats the reading for the orchestrator and the owner: "claude seven_day 87% of 95%, resets …", with the
-// quota after the harness when it has several.
+// String formats the reading for the orchestrator and the owner: "claude seven_day 87% of 95%, resets …".
 func (r Reading) String() string {
-	name := r.Harness + " " + r.Window
-	if r.Quota != "" {
-		name = r.Harness + " " + r.Quota + " " + r.Window
-	}
 	if r.Unread != "" {
-		return name + ": " + r.Unread
+		return fmt.Sprintf("%s %s: %s", r.Harness, r.Window, r.Unread)
 	}
-	line := fmt.Sprintf("%s %.0f%% of %.0f%%", name, r.Used, r.Limit)
+	line := fmt.Sprintf("%s %s %.0f%%", r.Harness, r.Window, r.Used)
+	if r.Limit > 0 {
+		line += fmt.Sprintf(" of %.0f%%", r.Limit)
+	}
 	if !r.ResetsAt.IsZero() {
 		line += ", resets " + r.ResetsAt.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	return line
 }
 
-// Readings returns a Reading for every window s.Limits names in every quota of its harness, sorted by harness, quota
-// and window, from the last readings in db. It reads no harness itself; Refresh does.
+// Readings returns a Reading for every window that s.Limits names or a harness in s.Limits reports, sorted by harness and
+// window, from the last reading of each harness in db. It reads no harness itself; Refresh does.
 func Readings(db *store.Reader, s *settings.Settings) ([]Reading, error) {
 	var out []Reading
 	for _, harness := range slices.Sorted(maps.Keys(s.Limits)) {
-		d, err := get(harness)
+		sub, err := db.Subscription(harness)
 		if err != nil {
 			return nil, err
 		}
-		for _, q := range d.quotas {
-			sub, err := db.Subscription(harness, q.name)
-			if err != nil {
-				return nil, err
-			}
-			for _, window := range slices.Sorted(maps.Keys(s.Limits[harness])) {
-				out = append(out, reading(sub, window, s.Limits[harness][window]))
-			}
+		windows := map[string]bool{}
+		for window := range s.Limits[harness] {
+			windows[window] = true
 		}
-	}
-	return out, nil
-}
-
-func reading(sub store.Subscription, window string, limit float64) Reading {
-	r := Reading{Harness: sub.Driver, Quota: sub.Quota, Window: window, Limit: limit}
-	w, ok := windowOf(sub, window)
-	switch {
-	case ok:
-		r.Used = w.UsedPercent
-		if w.ResetsAt != nil {
-			r.ResetsAt = time.Unix(*w.ResetsAt, 0)
+		var reported []string
+		if sub.Limits != nil {
+			reported = slices.Sorted(maps.Keys(sub.Limits.Windows))
 		}
-	case sub.Error != "":
-		r.Unread = "not read: " + sub.Error
-	case sub.Limits != nil:
-		r.Unread = "the harness reports no such window"
-	default:
-		r.Unread = "not read yet"
-	}
-	return r
-}
-
-// Spent returns the readings of the quotas that the models of s spend. A harness that s gives no model keeps all of its
-// readings.
-func Spent(readings []Reading, s *settings.Settings) []Reading {
-	var out []Reading
-	for _, r := range readings {
-		models := s.ModelsOn(r.Harness)
-		if len(models) == 0 || slices.ContainsFunc(models, func(m settings.Model) bool {
-			return byName[r.Harness].quotaOf(m.Name) == r.Quota
-		}) {
+		for _, window := range reported {
+			windows[window] = true
+		}
+		for _, window := range slices.Sorted(maps.Keys(windows)) {
+			r := Reading{Harness: harness, Window: window, Limit: s.Limits[harness][window]}
+			w, ok := windowOf(sub, window)
+			switch {
+			case ok:
+				r.Used = w.UsedPercent
+				if w.ResetsAt != nil {
+					r.ResetsAt = time.Unix(*w.ResetsAt, 0)
+				}
+			case sub.Error != "":
+				r.Unread = "not read: " + sub.Error
+			case sub.Limits != nil:
+				r.Unread = "the harness reports no such window, only " + strings.Join(reported, ", ")
+			default:
+				r.Unread = "not read yet"
+			}
 			out = append(out, r)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func windowOf(sub store.Subscription, name string) (agent.Window, bool) {
@@ -160,13 +140,12 @@ func windowOf(sub store.Subscription, name string) (agent.Window, bool) {
 	return w, ok
 }
 
-// Held returns why a launch of the model on the harness waits: the windows of the quota it spends at their limits,
-// joined by "; ". It returns an empty string when none is.
-func Held(readings []Reading, harness, model string) string {
-	quota := byName[harness].quotaOf(model)
+// Held returns why roles on the harness wait: its windows at their limits, joined by "; ". It returns an empty
+// string when none is.
+func Held(readings []Reading, harness string) string {
 	var reached []string
 	for _, r := range readings {
-		if r.Harness == harness && r.Quota == quota && r.Reached() {
+		if r.Harness == harness && r.Reached() {
 			reached = append(reached, r.String())
 		}
 	}
@@ -186,5 +165,5 @@ func Warning(readings []Reading) string {
 		return ""
 	}
 	return "lgtm: subscription windows near their limits:\n" + strings.Join(lines, "\n") +
-		"\nAt a limit, lgtm task create, show and advance hold the launches that spend that window until the window resets: bring the work in progress to a point where it can wait."
+		"\nAt a limit, lgtm task create, show and advance hold the roles on that harness until the window resets: bring the work in progress to a point where it can wait."
 }

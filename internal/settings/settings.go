@@ -386,29 +386,6 @@ func (s *Settings) ResolveHarness(workflow, step, slot, role string) string {
 	return ""
 }
 
-// ModelsOn returns the models that the selectors of s put on the harness. A model whose selector matches no harness runs
-// in the orchestrator's, so it counts for every harness.
-func (s *Settings) ModelsOn(harness string) []Model {
-	var out []Model
-	selectors := slices.AppendSeq(slices.Collect(maps.Keys(s.Models)), maps.Keys(s.Harnesses))
-	slices.Sort(selectors)
-	for _, sel := range slices.Compact(selectors) {
-		var workflow, step, performer string
-		switch parts := strings.Split(sel, "/"); len(parts) {
-		case 3:
-			workflow, step, performer = parts[0], parts[1], parts[2]
-		case 2:
-			step, performer = parts[0], parts[1]
-		default:
-			performer = sel
-		}
-		if h := s.ResolveHarness(workflow, step, performer, performer); h == "" || h == harness {
-			out = append(out, s.ResolveModels(workflow, step, performer, performer)...)
-		}
-	}
-	return out
-}
-
 func selectorCandidates(workflow, step, slot, role string, withDefault bool) []string {
 	var keys []string
 	if workflow != "" && step != "" && slot != "" {

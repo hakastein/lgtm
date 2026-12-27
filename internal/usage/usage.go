@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -28,27 +27,12 @@ type driver struct {
 	session    func(path string, from int64, catalog prices.Catalog) ([]*agent.Event, int64, error)
 	unrecorded []string
 	limits     func(ctx context.Context, s drivers.Settings, env []string, model string) (*agent.Limits, error)
-	quotas     []quota
-}
-
-type quota struct{ name, prefix string }
-
-var shared = []quota{{}}
-
-func (d driver) quotaOf(model string) string {
-	for _, q := range d.quotas {
-		if strings.HasPrefix(model, q.prefix) {
-			return q.name
-		}
-	}
-	return ""
 }
 
 var byName = map[string]driver{
-	"antigravity": {antigravity.SessionEnv, antigravity.Session, antigravity.Unrecorded, antigravity.Limits,
-		[]quota{{"gemini", "gemini-"}, {"claude/gpt", ""}}},
-	"claude": {claude.SessionEnv, claude.Session, nil, claude.Limits, shared},
-	"codex":  {codex.SessionEnv, codex.Session, nil, codex.Limits, shared},
+	"antigravity": {antigravity.SessionEnv, antigravity.Session, antigravity.Unrecorded, antigravity.Limits},
+	"claude":      {claude.SessionEnv, claude.Session, nil, claude.Limits},
+	"codex":       {codex.SessionEnv, codex.Session, nil, codex.Limits},
 }
 
 func Drivers() []string { return slices.Sorted(maps.Keys(byName)) }

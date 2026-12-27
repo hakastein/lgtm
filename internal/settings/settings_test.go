@@ -597,26 +597,3 @@ func TestAModelIsPrintedTheWayASettingsFileWritesIt(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(out, &printed))
 	assert.Equal(t, []any{map[string]any{"model": "opus", "effort": "high"}, "neon"}, printed)
 }
-
-func TestAHarnessHasTheModelsOfTheSelectorsPutOnIt(t *testing.T) {
-	model := func(name string) []settings.Model { return []settings.Model{{Name: name}} }
-	s := &settings.Settings{
-		Models:    map[string][]settings.Model{"default": model("base"), "qa": model("qa-model"), "review/qa": model("review-model")},
-		Harnesses: map[string]string{"qa": "codex", "task/build/writer": "antigravity"},
-	}
-
-	assert.ElementsMatch(t, []string{"base", "base"}, names(s.ModelsOn("antigravity")), "its own selector and the default, which runs in any harness")
-	assert.Subset(t, names(s.ModelsOn("codex")), []string{"qa-model", "review-model"}, "a step selector falls back to the harness of its role")
-
-	s.Harnesses["default"] = "claude"
-	assert.Equal(t, []string{"base"}, names(s.ModelsOn("claude")))
-	assert.Equal(t, []string{"base"}, names(s.ModelsOn("antigravity")), "the writer runs the default model")
-}
-
-func names(models []settings.Model) []string {
-	var out []string
-	for _, m := range models {
-		out = append(out, m.Name)
-	}
-	return out
-}

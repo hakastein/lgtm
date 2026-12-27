@@ -68,7 +68,11 @@ func workspaceWithPersonal(t *testing.T, repoYAML, localYAML, personalOverride s
 	baseRepo := "prices: " + strconv.Quote(prices) + "\n" + repoYAML
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "lgtm.yaml"), []byte(baseRepo), 0o644))
 
-	home, data, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	home, cache := t.TempDir(), t.TempDir()
+	// Background processes of lgtm hook may still write here when the test ends: t.TempDir would fail the test on that.
+	data, err := os.MkdirTemp("", "lgtm-data-")
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(data) })
 	// The old personal location: nothing in it is read.
 	config := t.TempDir()
 	personal := personalOverride

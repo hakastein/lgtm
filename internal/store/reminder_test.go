@@ -45,17 +45,25 @@ func TestAReminderIsDueEachTimeTheContextHasGrownByAStepOrWasCompacted(t *testin
 		{"nothing new", nil, false},
 		{"grown by less than a step since the reminder", []agent.Usage{{InputTokens: 99}}, false},
 		{"grown by a step since the reminder", []agent.Usage{{InputTokens: 110}}, true},
-		{"a little smaller", []agent.Usage{{InputTokens: 105}}, false},
-		{"compacted within a turn to more than at the reminder", []agent.Usage{{InputTokens: 159}, {InputTokens: 115}}, true},
+		{"dropped by a fifth twice", []agent.Usage{{InputTokens: 150}, {InputTokens: 120}, {InputTokens: 96}}, false},
+		{"dropped by more than a fifth", []agent.Usage{{InputTokens: 76}}, true},
+		{"compacted and grown again within a turn", []agent.Usage{{InputTokens: 140}, {InputTokens: 60}, {InputTokens: 120}}, true},
 		{"compacted to less than at the reminder", []agent.Usage{{InputTokens: 30}}, true},
 		{"grown by less than a step since the compaction", []agent.Usage{{InputTokens: 79}}, false},
 	} {
 		for _, usage := range turn.contexts {
 			request("j1", usage)
 		}
-		request("other", agent.Usage{InputTokens: 10})
 
 		assert.Equal(t, turn.due, due("j1"), turn.name)
-		assert.False(t, due("other"), turn.name)
 	}
+
+	request("other", agent.Usage{InputTokens: 60})
+	assert.True(t, due("other"))
+	request("j1", agent.Usage{InputTokens: 85})
+	assert.True(t, due("j1"))
+	assert.False(t, due("other"), "a reminder of another session leaves this one as it was")
+	request("other", agent.Usage{InputTokens: 30})
+	assert.False(t, due("j1"), "a compaction of another session")
+	assert.True(t, due("other"))
 }

@@ -36,6 +36,8 @@ func TestHookRemindsTheOrchestratorOfItsRoleOnceItsContextHasGrown(t *testing.T)
 	}
 	const orchestrator, role = "lgtm-test-session", "role-session"
 
+	// Time for the background processes of the last hook to finish before the data directory is removed.
+	t.Cleanup(func() { time.Sleep(300 * time.Millisecond) })
 	hook("Stop", role)
 	hook("Stop", orchestrator)
 	db, err := store.Open(filepath.Join(w.data, "lgtm", "lgtm.db"))

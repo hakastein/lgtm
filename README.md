@@ -40,7 +40,7 @@ Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. Th
 - **Dry-run and preflight before spending tokens.** `lgtm workflow walk` simulates any path through a workflow in memory without launching agents and lists the commands each brief asks for without running them, and `lgtm check` validates graphs, files, skills, models, command programs, prices, hooks, and subscription windows before a run begins.
 - **One concern per agent.** Narrow parallel slots (`task` and `tests` on every ticket, `qa`, `architect-check` and `security-check` on the whole) catch more defects than one general review pass.
 - **State lives outside the context.** `lgtm` stores every task's step, briefs, reports, and history in SQLite, so context compaction loses nothing.
-- **A run stops before your subscriptions run out.** `lgtm` reads harness subscription windows, warns the orchestrator near a limit, and holds launches on that harness until reset.
+- **A run stops before your subscriptions run out.** `lgtm` reads harness subscription windows, warns the orchestrator near a limit, and holds the launches that spend a used-up window until it resets.
 - **You see what a run cost.** Harness hooks record sessions; `lgtm report` aggregates time, tokens with cache, API-equivalent cost, and owner wait time by task (with workflow and reason), role, model, harness, and session.
 
 Every decision and its basis: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).

@@ -301,7 +301,7 @@ func hook(driver string, stdin io.Reader) ([]string, error) {
 	if err != nil {
 		return notes, err
 	}
-	if warning := usage.Warning(readings); warning != "" {
+	if warning := usage.Warning(usage.Spent(readings, s)); warning != "" {
 		notes = append(notes, warning)
 	}
 	return notes, nil
@@ -388,7 +388,7 @@ func limitsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, reading := range readings {
+			for _, reading := range usage.Spent(readings, r.settings) {
 				mark := "ok   "
 				switch {
 				case reading.Unread != "", reading.Reached():
@@ -561,7 +561,7 @@ func checkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, reading := range readings {
+			for _, reading := range usage.Spent(readings, s) {
 				if reading.Unread != "" {
 					failures = append(failures, reading.String())
 					fmt.Fprintf(out, "FAIL  limits: %s\n", reading)

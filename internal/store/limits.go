@@ -46,10 +46,12 @@ func (tx *Tx) SetValues(task string, doc []byte) error {
 	return err
 }
 
-// Subscription is the last reading of a harness's subscription windows.
+// Subscription is the last reading of the windows of one quota of a harness's subscription.
 type Subscription struct {
 	// Driver names the harness.
 	Driver string
+	// Quota names the quota; empty for a harness whose models all share one.
+	Quota string
 	// Checked is when the windows were last asked for, whether or not the harness answered.
 	Checked time.Time
 	// Limits are the windows of the last reading that succeeded; nil before the first one.
@@ -58,11 +60,11 @@ type Subscription struct {
 	Error string
 }
 
-// Subscription returns the last reading of the harness; its zero Checked means the harness was never read.
-func (r *Reader) Subscription(driver string) (Subscription, error) {
-	sub := Subscription{Driver: driver}
+// Subscription returns the last reading of the harness's quota; its zero Checked means the quota was never read.
+func (r *Reader) Subscription(driver, quota string) (Subscription, error) {
+	sub := Subscription{Driver: driver, Quota: quota}
 	var checked, limits string
-	err := r.db.QueryRow("SELECT checked, limits, error FROM subscriptions WHERE driver = ?", driver).Scan(&checked, &limits, &sub.Error)
+	err := r.db.QueryRow("SELECT checked, limits, error FROM subscriptions WHERE driver = ? AND quota = ?", driver, quota).Scan(&checked, &limits, &sub.Error)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sub, nil
 	}
@@ -79,22 +81,22 @@ func (r *Reader) Subscription(driver string) (Subscription, error) {
 	return sub, nil
 }
 
-// SaveSubscription records a reading of the harness made at checked: the windows it got, or the failure. A failed
-// reading keeps the windows of the last one that succeeded.
-func (c *Cache) SaveSubscription(driver string, checked time.Time, limits *agent.Limits, failure error) error {
+// SaveSubscription records a reading of the harness's quota made at checked: the windows it got, or the failure. A
+// failed reading keeps the windows of the last one that succeeded.
+func (c *Cache) SaveSubscription(driver, quota string, checked time.Time, limits *agent.Limits, failure error) error {
 	if failure != nil {
-		_, err := c.db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, '', ?)
-			ON CONFLICT (driver) DO UPDATE SET checked = excluded.checked, error = excluded.error`,
-			driver, FormatTime(checked), failure.Error())
+		_, err := c.db.Exec(`INSERT INTO subscriptions (driver, quota, checked, limits, error) VALUES (?, ?, ?, '', ?)
+			ON CONFLICT (driver, quota) DO UPDATE SET checked = excluded.checked, error = excluded.error`,
+			driver, quota, FormatTime(checked), failure.Error())
 		return err
 	}
 	data, err := json.Marshal(limits)
 	if err != nil {
 		return err
 	}
-	_, err = c.db.Exec(`INSERT INTO subscriptions (driver, checked, limits, error) VALUES (?, ?, ?, '')
-		ON CONFLICT (driver) DO UPDATE SET checked = excluded.checked, limits = excluded.limits, error = ''`,
-		driver, FormatTime(checked), string(data))
+	_, err = c.db.Exec(`INSERT INTO subscriptions (driver, quota, checked, limits, error) VALUES (?, ?, ?, ?, '')
+		ON CONFLICT (driver, quota) DO UPDATE SET checked = excluded.checked, limits = excluded.limits, error = ''`,
+		driver, quota, FormatTime(checked), string(data))
 	return err
 }
 

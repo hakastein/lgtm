@@ -497,10 +497,10 @@ func TestAFailedReadingKeepsTheWindowsReadBefore(t *testing.T) {
 	db := open(t)
 	t0 := time.Now()
 	read := &agent.Limits{Windows: map[string]agent.Window{"seven_day": {UsedPercent: 87}}}
-	require.NoError(t, db.SaveSubscription("claude", t0, read, nil))
-	require.NoError(t, db.SaveSubscription("claude", t0.Add(time.Minute), nil, errors.New("offline")))
+	require.NoError(t, db.SaveSubscription("claude", "", t0, read, nil))
+	require.NoError(t, db.SaveSubscription("claude", "", t0.Add(time.Minute), nil, errors.New("offline")))
 
-	sub, err := db.Subscription("claude")
+	sub, err := db.Subscription("claude", "")
 
 	require.NoError(t, err)
 	assert.Equal(t, "offline", sub.Error)

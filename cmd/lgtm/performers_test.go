@@ -57,7 +57,7 @@ func saveCodexUsage(t *testing.T, w env, usedPercent float64) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(w.data, "lgtm", "lgtm.db"))
 	require.NoError(t, err)
-	require.NoError(t, db.SaveSubscription("codex", time.Now(), &agent.Limits{
+	require.NoError(t, db.SaveSubscription("codex", "", time.Now(), &agent.Limits{
 		Windows: map[string]agent.Window{"seven_day": {UsedPercent: usedPercent}},
 	}, nil))
 	require.NoError(t, db.Close())

@@ -160,7 +160,7 @@ func (r *run) view(task *pipeline.Task, blockers *pipeline.BlockerGraph) (taskVi
 	if r.settings.Soul != "" {
 		view.Soul, _ = r.settings.File(r.main, r.settings.Soul)
 	}
-	for _, reading := range readings {
+	for _, reading := range usage.Spent(readings, r.settings) {
 		view.Limits = append(view.Limits, reading.String())
 	}
 	if !task.Started() {
@@ -255,7 +255,7 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 		Report:             report,
 		Attempt:            l.Attempt,
 		Status:             "pending",
-		Held:               usage.Held(readings, harness),
+		Held:               usage.Held(readings, harness, l.Model.Name),
 	}
 	if l.Reported() {
 		view.Status, view.Outcome, view.Reason = "reported", l.Report.Outcome, l.Report.Reason
@@ -275,7 +275,7 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 			Commands:           items.commands,
 			LaunchInstructions: items.launchInstructions,
 			Brief:              h.BriefPath,
-			Held:               usage.Held(readings, harness),
+			Held:               usage.Held(readings, harness, h.Model.Name),
 		})
 	}
 	return view, nil

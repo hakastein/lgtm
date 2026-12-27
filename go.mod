@@ -6,8 +6,8 @@ require (
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/gofrs/flock v0.13.2
-	github.com/hakastein/cliche v0.3.1-0.20261218112505-1fa32f6d6afa
-	github.com/hakastein/smith v0.8.0
+	github.com/hakastein/cliche v0.4.0
+	github.com/hakastein/smith v0.10.0
 	github.com/knadh/koanf/parsers/yaml v1.1.1
 	github.com/knadh/koanf/providers/confmap v1.0.1
 	github.com/knadh/koanf/providers/rawbytes v1.0.1

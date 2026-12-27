@@ -361,9 +361,9 @@ func limitsCmd() *cobra.Command {
 	var task string
 	c := &cobra.Command{
 		Use:   "limits",
-		Short: "Print configured subscription windows against their limits",
-		Long: "Print configured subscription windows against their limits (refreshed at most once a minute).\n" +
-			"Each line is prefixed with ok, NEAR (within 10% of limit), or STOP (limit reached or unread). Use --task to include task overrides.",
+		Short: "Print the subscription windows of the harnesses with limits",
+		Long: "Print every subscription window of the harnesses in the limits setting (refreshed at most once a minute).\n" +
+			"Each line is prefixed with ok, NEAR (within 10% of limit), STOP (limit reached or unread), or -- (no limit set). Use --task to include task overrides.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			db, err := openCache()
@@ -393,6 +393,8 @@ func limitsCmd() *cobra.Command {
 				switch {
 				case reading.Unread != "", reading.Reached():
 					mark = "STOP "
+				case reading.Limit == 0:
+					mark = "--   "
 				case reading.Near():
 					mark = "NEAR "
 				}
@@ -567,7 +569,11 @@ func checkCmd() *cobra.Command {
 					fmt.Fprintf(out, "FAIL  limits: %s\n", reading)
 					continue
 				}
-				fmt.Fprintf(out, "ok    limits: %s\n", reading)
+				mark := "ok"
+				if reading.Limit == 0 {
+					mark = "--"
+				}
+				fmt.Fprintf(out, "%-4s  limits: %s\n", mark, reading)
 			}
 			if s.Soul != "" {
 				if soul, ok := s.File(root, s.Soul); ok {

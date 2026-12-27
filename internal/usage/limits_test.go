@@ -45,3 +45,24 @@ func TestTheOrchestratorHearsOfWindowsNearTheirLimitsAndRolesAtALimitAreHeld(t *
 	assert.NotEmpty(t, usage.Held(readings, "codex"))
 	assert.Equal(t, "not read yet", readings[0].Unread, "antigravity comes first and has no reading")
 }
+
+func TestAWindowWithoutALimitIsShownAndHoldsNothing(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	require.NoError(t, db.SaveSubscription("antigravity", time.Now(), &agent.Limits{Windows: map[string]agent.Window{
+		"claude_gpt_five_hour": {UsedPercent: 100},
+		"gemini_five_hour":     {UsedPercent: 30},
+	}}, nil))
+	s := &settings.Settings{Limits: map[string]map[string]float64{"antigravity": {"gemini_five_hour": 90}}}
+
+	readings, err := usage.Readings(db.Reader, s)
+
+	require.NoError(t, err)
+	assert.Equal(t, []usage.Reading{
+		{Harness: "antigravity", Window: "claude_gpt_five_hour", Used: 100},
+		{Harness: "antigravity", Window: "gemini_five_hour", Used: 30, Limit: 90},
+	}, readings)
+	assert.Empty(t, usage.Held(readings, "antigravity"))
+	assert.Empty(t, usage.Warning(readings))
+}

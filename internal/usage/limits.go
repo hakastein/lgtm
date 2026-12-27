@@ -58,10 +58,10 @@ func Refresh(db *store.Cache, harnesses []string, now time.Time, maxAge time.Dur
 	return nil
 }
 
-// Reading is one window of a harness's subscription against the limit the settings give it.
+// Reading is one window of a harness's subscription.
 type Reading struct {
 	Harness, Window string
-	// Used and Limit are percents of the window.
+	// Used and Limit are percents of the window; Limit is zero when the settings give the window none.
 	Used, Limit float64
 	// ResetsAt is when the window resets; zero when the harness does not say.
 	ResetsAt time.Time
@@ -70,25 +70,28 @@ type Reading struct {
 }
 
 // Near reports whether the window is read and within Margin of its limit or past it.
-func (r Reading) Near() bool { return r.Unread == "" && r.Used >= r.Limit-Margin }
+func (r Reading) Near() bool { return r.Unread == "" && r.Limit > 0 && r.Used >= r.Limit-Margin }
 
 // Reached reports whether the window is read and at its limit or past it.
-func (r Reading) Reached() bool { return r.Unread == "" && r.Used >= r.Limit }
+func (r Reading) Reached() bool { return r.Unread == "" && r.Limit > 0 && r.Used >= r.Limit }
 
 // String formats the reading for the orchestrator and the owner: "claude seven_day 87% of 95%, resets …".
 func (r Reading) String() string {
 	if r.Unread != "" {
 		return fmt.Sprintf("%s %s: %s", r.Harness, r.Window, r.Unread)
 	}
-	line := fmt.Sprintf("%s %s %.0f%% of %.0f%%", r.Harness, r.Window, r.Used, r.Limit)
+	line := fmt.Sprintf("%s %s %.0f%%", r.Harness, r.Window, r.Used)
+	if r.Limit > 0 {
+		line += fmt.Sprintf(" of %.0f%%", r.Limit)
+	}
 	if !r.ResetsAt.IsZero() {
 		line += ", resets " + r.ResetsAt.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	return line
 }
 
-// Readings returns a Reading for every window s.Limits names, sorted by harness and window, from the last reading
-// of each harness in db. It reads no harness itself; Refresh does.
+// Readings returns a Reading for every window that s.Limits names or a harness in s.Limits reports, sorted by harness and
+// window, from the last reading of each harness in db. It reads no harness itself; Refresh does.
 func Readings(db *store.Reader, s *settings.Settings) ([]Reading, error) {
 	var out []Reading
 	for _, harness := range slices.Sorted(maps.Keys(s.Limits)) {
@@ -96,7 +99,18 @@ func Readings(db *store.Reader, s *settings.Settings) ([]Reading, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, window := range slices.Sorted(maps.Keys(s.Limits[harness])) {
+		windows := map[string]bool{}
+		for window := range s.Limits[harness] {
+			windows[window] = true
+		}
+		var reported []string
+		if sub.Limits != nil {
+			reported = slices.Sorted(maps.Keys(sub.Limits.Windows))
+		}
+		for _, window := range reported {
+			windows[window] = true
+		}
+		for _, window := range slices.Sorted(maps.Keys(windows)) {
 			r := Reading{Harness: harness, Window: window, Limit: s.Limits[harness][window]}
 			w, ok := windowOf(sub, window)
 			switch {
@@ -108,7 +122,7 @@ func Readings(db *store.Reader, s *settings.Settings) ([]Reading, error) {
 			case sub.Error != "":
 				r.Unread = "not read: " + sub.Error
 			case sub.Limits != nil:
-				r.Unread = "the harness reports no such window"
+				r.Unread = "the harness reports no such window, only " + strings.Join(reported, ", ")
 			default:
 				r.Unread = "not read yet"
 			}

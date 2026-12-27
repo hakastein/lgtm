@@ -184,7 +184,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | `lgtm config [--task <id>]` | prints merged settings as YAML with a header comment listing the loaded layers in merge order, or per-layer validation problems |
 | `lgtm config set [--task <id>] <key>=<value>… [-f file]…` | stores run values, or task values with `--task <id>`; `<key>=null` hides lower layers |
 | `lgtm config unset [--task <id>] <key>… \| --all` | removes stored keys from run or task values so lower layers show again |
-| `lgtm limits [--task <id>]` | prints configured subscription windows against their limits (`ok`, `NEAR`, `STOP`) |
+| `lgtm limits [--task <id>]` | prints every subscription window of the harnesses in `limits` against its limit (`ok`, `NEAR`, `STOP`, or `--` with no limit set) |
 | `lgtm task create <id> --workflow <name> --reason <text> [--blocked-by <id>]… [--set key=value]… [-f file]…` | snapshots `<name>`, enters its start step (or creates it unstarted when `--blocked-by` is given), and prints the task as YAML |
 | `lgtm task block <id> --blocked-by <id>…` | adds blockers to a task that has not started yet and prints it as YAML |
 | `lgtm task show <id>` | prints a task's current step, stored briefs, live models/limits, and launch statuses as YAML |

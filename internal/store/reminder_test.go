@@ -11,7 +11,7 @@ import (
 	"github.com/hakastein/lgtm/internal/store"
 )
 
-func TestAReminderIsDueEachTimeTheContextCrossesAStep(t *testing.T) {
+func TestAReminderIsDueEachTimeTheContextHasGrownByAStepOrWasCompacted(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
 	t0 := time.Now()
@@ -27,11 +27,11 @@ func TestAReminderIsDueEachTimeTheContextCrossesAStep(t *testing.T) {
 		due   bool
 	}{
 		{"below the first step", agent.Usage{InputTokens: 40}, false},
-		{"past the first step, cached tokens included", agent.Usage{InputTokens: 10, CacheReadInputTokens: 40, CacheCreationInputTokens: 10}, true},
-		{"grown within the step", agent.Usage{InputTokens: 95}, false},
-		{"past the second step", agent.Usage{InputTokens: 101}, true},
-		{"compacted", agent.Usage{InputTokens: 20}, true},
-		{"grown after the compaction", agent.Usage{InputTokens: 45}, false},
+		{"grown by a step, cached tokens included", agent.Usage{InputTokens: 10, CacheReadInputTokens: 40, CacheCreationInputTokens: 10}, true},
+		{"grown by less than a step since the reminder", agent.Usage{InputTokens: 109}, false},
+		{"grown by a step since the reminder", agent.Usage{InputTokens: 110}, true},
+		{"compacted", agent.Usage{InputTokens: 70}, true},
+		{"grown by less than a step since the compaction", agent.Usage{InputTokens: 119}, false},
 	} {
 		at := t0.Add(time.Duration(i+1) * time.Minute)
 		_, err := db.Read(store.Session{Journal: "j1", Run: run, Next: int64(i)},

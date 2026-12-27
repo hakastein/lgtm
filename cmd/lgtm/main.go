@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,7 +20,6 @@ import (
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
 	"github.com/hakastein/lgtm/internal/report"
-	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
@@ -51,7 +48,7 @@ Workflows are read from <repo>/.lgtm/workflows/*.js and ~/.lgtm/workflows/*.js; 
 Settings are read from ~/.lgtm/lgtm.yaml, <repo>/lgtm.yaml and <repo>/lgtm.local.yaml; a later file overrides an earlier one.
 
 Read commands (check, config, limits, report, workflow list/draw/show/walk, task list, task show) never change run state.
-State-changing commands (run start, task create/block/report/relaunch/advance/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
+State-changing commands (run start, task create/block/report/relaunch/advance/move/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
 Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -73,6 +70,7 @@ type run struct {
 	state    *pipeline.State
 	taskID   string
 	task     *pipeline.Task
+	snap     *workflow.Snapshot
 	settings *settings.Settings
 }
 
@@ -114,6 +112,39 @@ func writeRun(db *store.DB) (*change, error) {
 	return &change{run: r, database: db}, nil
 }
 
+// readTask opens task id of the run with the workflow it was created on, without settings.
+func readTask(db *store.Reader, id string) (*run, error) {
+	r, err := readRun(db)
+	if err != nil {
+		return nil, err
+	}
+	return r, r.open(id)
+}
+
+// changeTask opens task id of the run with its workflow and settings.
+func changeTask(db *store.DB, id string) (*change, error) {
+	w, err := writeRun(db)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.open(id); err != nil {
+		return nil, err
+	}
+	return w, w.load()
+}
+
+func (r *run) open(id string) error {
+	if err := r.find(id); err != nil {
+		return err
+	}
+	if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
+		return err
+	}
+	var err error
+	r.snap, err = r.db.TaskSnapshot(r.id, id)
+	return err
+}
+
 func (r *run) find(id string) error {
 	task, err := r.state.Find(id)
 	if err != nil {
@@ -140,13 +171,15 @@ func (r *run) load() error {
 
 func (r *run) loadOver(values settings.StoredValues) error {
 	var err error
-	r.settings, err = loadAt(r.main, values.Layers(r.taskID)...)
+	r.settings, err = usage.Settings(r.main, values.Layers(r.taskID)...)
 	return err
 }
 
-func (w *change) apply(command, task string, do func(*store.Tx) error) error {
-	return w.database.Change(w.id, callOf(command, task), do)
+func (w *change) apply(command string, do func(*store.Tx) error) error {
+	return w.database.Change(w.id, w.call(command), do)
 }
+
+func (w *change) call(command string) store.Call { return callOf(command, w.taskID) }
 
 func callOf(command, task string) store.Call {
 	driver, session := usage.Caller()
@@ -184,7 +217,7 @@ func hookCmd() *cobra.Command {
 		Long: "Record a harness hook event from stdin; invoked by the harness, always exits 0.\n" +
 			"Drivers: claude, codex, antigravity. Events outside a directory with a started run are ignored.\n" +
 			"On UserPromptSubmit in the orchestrator session, emits near-limit warnings as additionalContext,\n" +
-			"and a reminder of its role each time its context has grown by about 50k tokens or was compacted.",
+			"and a reminder of its role each time its context has grown by 50k tokens or was compacted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			note, err := hook(args[0], cmd.InOrStdin())
@@ -202,8 +235,8 @@ func hookCmd() *cobra.Command {
 
 const promptEvent = "UserPromptSubmit"
 
-// In a long session the orchestrator loses sight of the skill it loaded at the start. Each time its context has crossed
-// a multiple of reminderStep tokens, or was compacted across one, the next prompt repeats its role.
+// In a long session the orchestrator loses sight of the skill it loaded at the start. Each time its context has
+// grown by reminderStep tokens or was compacted, the next prompt repeats its role.
 const (
 	reminderStep = 50_000
 	roleReminder = "You are the LGTM orchestrator. Work and solutions come from roles and subagents: brief one, quoting the owner."
@@ -255,7 +288,7 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	if err != nil {
 		return strings.Join(notes, "\n"), err
 	}
-	s, err := loadAt(repoDir, values.Layers("")...)
+	s, err := usage.Settings(repoDir, values.Layers("")...)
 	if err != nil {
 		return strings.Join(notes, "\n"), err
 	}
@@ -284,7 +317,7 @@ func runValues(db *store.Reader, runID int64) (string, settings.StoredValues, er
 func harnesses(repoDir string, values settings.StoredValues) []string {
 	seen := map[string]bool{}
 	for _, task := range append([]string{""}, slices.Sorted(maps.Keys(values.Tasks))...) {
-		s, err := loadAt(repoDir, values.Layers(task)...)
+		s, err := usage.Settings(repoDir, values.Layers(task)...)
 		if err != nil {
 			continue
 		}
@@ -478,22 +511,20 @@ func checkCmd() *cobra.Command {
 					fmt.Fprintln(out, "--    workflows: none found")
 				}
 				for _, d := range target {
-					snap, err := workflow.BuildDir(cmd.Context(), d.Dir, filepath.Base(d.File))
+					snap, err := d.Build(cmd.Context())
 					if err != nil {
 						failures = append(failures, err.Error())
 						fmt.Fprintf(out, "FAIL  workflow.%s: %v\n", d.Name, err)
 						continue
 					}
-					snap.Name = d.Name
-					snap.EntryFile = d.File
 					fmt.Fprintf(out, "ok    workflow.%s (%s)\n", d.Name, d.Source)
-
-					for _, cyc := range snap.Graph.Unlimited() {
-						fmt.Fprintf(out, "WARN  workflow.%s: loop %s has no limit and no gate (may not end)\n", d.Name, strings.Join(cyc, " → "))
+					e := pipeline.Env{ID: "CHECK", Repo: root, Snap: snap, Settings: s}
+					for _, f := range e.Check(cmd.Context()) {
+						fmt.Fprintf(out, "%-4s  %s\n", f.Level, f.Text)
+						if f.Level == pipeline.Fail {
+							failures = append(failures, f.Text)
+						}
 					}
-
-					wfFailures := probeWorkflow(cmd.Context(), out, root, snap, s)
-					failures = append(failures, wfFailures...)
 				}
 			}
 
@@ -547,158 +578,6 @@ func checkCmd() *cobra.Command {
 			return nil
 		},
 	}
-}
-
-func probeWorkflow(ctx context.Context, out io.Writer, root string, snap *workflow.Snapshot, s *settings.Settings) []string {
-	var failures []string
-	addFail := func(format string, args ...any) {
-		msg := fmt.Sprintf(format, args...)
-		failures = append(failures, msg)
-		fmt.Fprintf(out, "FAIL  %s\n", msg)
-	}
-
-	taskFile, _ := rundir.TaskFile(rundir.Root(root), "CHECK")
-	probeTC := workflow.TaskContext{
-		ID:       "CHECK",
-		Workflow: snap.Name,
-		Reason:   "check",
-		Round:    1,
-		Repo:     root,
-		RunDir:   rundir.Root(root),
-		Worktree: root,
-		TaskFile: taskFile,
-		Answers:  map[string][]string{},
-	}
-	// Commands run in the workflow's worktree when it exists, so a relative program is checked there.
-	worktree, _ := snap.Worktree(ctx, root, probeTC)
-	cmdDir := commandDir(root, worktree)
-
-	checkBrief := func(step string, b workflow.Brief) []rundir.LaunchKey {
-		var keys []rundir.LaunchKey
-		where := fmt.Sprintf("%s.%s.%s", snap.Name, step, b.Slot)
-		if b.Kind == "gate" {
-			where = fmt.Sprintf("%s.%s", snap.Name, step)
-		}
-		if b.Soul != "" {
-			if _, ok := s.File(root, b.Soul); !ok {
-				addFail("%s: soul %s is not found", where, b.Soul)
-			}
-		}
-		for _, it := range b.Items {
-			switch it.Kind {
-			case "file":
-				if _, ok := s.File(root, it.Value); !ok {
-					addFail("%s: file %s is not found", where, it.Value)
-				}
-			case "skill":
-				if !s.SkillExists(root, it.Value) {
-					addFail("%s: skill %s is in no skill directory", where, it.Value)
-				}
-			}
-		}
-		for _, c := range workflow.DistinctCommands(b.Commands) {
-			if err := workflow.CheckProgram(c.Program, cmdDir, s.AllowedPrograms); err != nil {
-				addFail("%s: %v", where, err)
-			}
-		}
-		if b.Kind == "slot" || b.Kind == "helper" {
-			models := s.ResolveModels(snap.Name, step, b.Slot, b.Role)
-			if len(models) == 0 {
-				if !b.DynamicSkipped {
-					addFail("%s: no models configured for role %s (set models.%s or models.default)", where, b.Role, b.Role)
-				}
-			} else if len(models) == 1 {
-				keys = append(keys, rundir.LaunchKey{Slot: b.Slot})
-			} else {
-				for _, m := range models {
-					keys = append(keys, rundir.LaunchKey{Slot: b.Slot, Model: m.String()})
-				}
-			}
-		}
-		return keys
-	}
-
-	for _, name := range snap.Graph.Order {
-		st, ok := snap.Graph.Step(name)
-		if !ok || (st.Kind != workflow.KindAgent && st.Kind != workflow.KindGate) {
-			continue
-		}
-		tc := probeTC
-		tc.Step = name
-		briefs, _, err := snap.ProbeEnter(ctx, name, tc)
-		if err != nil {
-			addFail("%s.%s: %v", snap.Name, name, err)
-			continue
-		}
-		var keys []rundir.LaunchKey
-		for _, b := range briefs {
-			if b.DynamicSkipped {
-				where := fmt.Sprintf("%s.%s", snap.Name, name)
-				if b.Slot != "" {
-					where += "." + b.Slot
-				}
-				if b.DynamicError != "" {
-					fmt.Fprintf(out, "--    %s: dynamic brief skipped: %s\n", where, b.DynamicError)
-				} else {
-					fmt.Fprintf(out, "--    %s: dynamic brief skipped\n", where)
-				}
-			}
-			keys = append(keys, checkBrief(name, b)...)
-			for _, hb := range b.Helpers {
-				if hb.DynamicSkipped {
-					if hb.DynamicError != "" {
-						fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped: %s\n", snap.Name, name, hb.Slot, hb.DynamicError)
-					} else {
-						fmt.Fprintf(out, "--    %s.%s.%s: dynamic brief skipped\n", snap.Name, name, hb.Slot)
-					}
-				}
-				keys = append(keys, checkBrief(name, hb)...)
-			}
-		}
-		if len(keys) > 0 {
-			if err := rundir.CheckStepLaunches(keys); err != nil {
-				addFail("%s.%s: %v", snap.Name, name, err)
-			}
-		}
-	}
-	return failures
-}
-
-func loadAt(root string, layers ...settings.Layer) (*settings.Settings, error) {
-	personalDir, err := settings.PersonalDir()
-	if err != nil {
-		return nil, err
-	}
-	_, inGit := repo.Root(root)
-	trustLocal := true
-	if inGit {
-		tracked, err := repo.Tracked(root, settings.LocalFileName)
-		trustLocal = err == nil && !tracked
-	}
-	s, err := settings.LoadWithLocalTrust(personalDir, root, trustLocal, layers...)
-	if err != nil {
-		return nil, err
-	}
-	var problems []string
-	harness := func(where, name string) {
-		if !slices.Contains(usage.Drivers(), name) {
-			problems = append(problems, fmt.Sprintf("%s: %s is not one of %v", where, name, usage.Drivers()))
-		}
-	}
-	for _, driver := range s.Hooks {
-		harness("hooks", driver)
-	}
-	for name := range s.Limits {
-		harness("limits", name)
-	}
-	for sel, name := range s.Harnesses {
-		harness("harnesses."+sel, name)
-	}
-	if len(problems) > 0 {
-		slices.Sort(problems)
-		return nil, errors.New("settings:\n  " + strings.Join(problems, "\n  "))
-	}
-	return s, nil
 }
 
 func inGit() (bool, error) {

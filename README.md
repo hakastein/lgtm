@@ -151,6 +151,7 @@ Every key, path, and command contract: [SETTINGS.md](skills/setup-lgtm/SETTINGS.
 | [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: universal workflow principles, interview, briefs, owner gates |
 | [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | writes JavaScript workflows and lean YAML settings, installs hooks, runs `lgtm check` |
 | [`domain-naming`](skills/domain-naming/SKILL.md) | role skill: established open-source engineering terminology over conversational phrasing |
+| [`test-design`](skills/test-design/SKILL.md) | role skill: rules as functions, and each behaviour tested once, at the level that owns it |
 
 **Roles of the reference workflows**
 
@@ -190,7 +191,8 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | `lgtm task list` | prints every task of the run as YAML |
 | `lgtm task report <id> <slot> <outcome> --file <path> [--model <model>] [--attach <file>]… [--reason <text>] [--workflow <name>]` | validates and records a launch's outcome and answer file (plus optional attachments) |
 | `lgtm task relaunch <id> <slot> [--model <model>]` | supersedes a launch's report and opens the next attempt with new brief and answer paths |
-| `lgtm task advance <id> [event] [--workflow <name>]` | starts a blocked task once every blocker has reached an exit (no event), or advances an agent step (no event) or a gate (the owner's decision as `<event>`), runs the commands of the entered step (a refused program leaves the task unchanged), and prints the task as YAML |
+| `lgtm task advance <id> [event] [--workflow <name>]` | starts a blocked task once every blocker has reached an exit (no event), or advances an agent step (no event) or a gate (the owner's decision as `<event>`), switches the step and then runs its commands (a refused program or a missing model leaves the task unchanged; a command that could not run is listed under `unfinished-commands`), and prints the task as YAML |
+| `lgtm task move <id> <step> --reason <text> [--confirm <code>]` | puts a task that stands on the wrong step on another step of its workflow, forward or back, past its transitions and gates; the first call changes nothing and prints the code that confirms the move. The ordinary way on is `lgtm task advance` |
 | `lgtm task delete <id>` | deletes an untouched task (unstarted, or still at its start step) that blocks no other task, its task values, and `.lgtm/tasks/<id>/` |
 | `lgtm hook <driver>` | records a harness hook event from stdin (`claude`, `codex`, `antigravity`); invoked by harnesses |
 | `lgtm report [--open]` | ingests session journals and serves the HTML report of time, tokens, cache, cost, and owner waiting |

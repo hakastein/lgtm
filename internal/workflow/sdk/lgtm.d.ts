@@ -60,6 +60,7 @@ declare module "lgtm" {
   export interface HistoryEntry {
     readonly step: string;
     readonly round: number;
+    /** The outcome the step ended with; "moved" when the orchestrator moved the task by hand. */
     readonly outcome: string;
     readonly entered: string;
     readonly left: string;

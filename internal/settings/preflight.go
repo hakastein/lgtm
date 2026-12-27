@@ -41,7 +41,6 @@ func (s *Settings) SkillExists(repo, entry string) bool {
 	return ok
 }
 
-// OrchestratorSkill finds the skill the orchestrator of a run works by.
 func (s *Settings) OrchestratorSkill(repo string) (string, bool) {
 	return s.inSkillDirs(repo, filepath.Join(pipelineSkill, "SKILL.md"))
 }

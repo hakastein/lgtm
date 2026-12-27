@@ -156,10 +156,10 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 
 	// Record a legacy sdk_version == 0 task too to ensure report.Build tolerates it without crashing.
 	require.NoError(t, db.Change(run, store.Call{Time: t0, Command: "legacy", Task: "LEGACY-1", Driver: "claude", Session: "orch", Actor: store.ActorOrchestrator}, func(tx *store.Tx) error {
-		return tx.SaveTask("LEGACY-1", &pipeline.Task{
+		return tx.CreateTask("LEGACY-1", &pipeline.Task{
 			SDKVersion: 0, Step: "old-step", Round: 1,
 			Visits: []pipeline.Visit{{Step: "old-step", Round: 1, Entered: t0}},
-		})
+		}, nil, nil)
 	}))
 
 	// Role session runs task report (ActorAgent): must NOT be classified as orchestrator even without brief!

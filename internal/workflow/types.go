@@ -243,7 +243,8 @@ type EvalResult struct {
 	Edges   []Edge `json:"edges"`
 }
 
-// CommandLog is the output of one command a step ran: what the agents of the step receive as a file.
+// CommandLog is the output of one command a step ran: what the agents of the step receive as a file. Error is why
+// there is no result yet, with an exit code of -1.
 type CommandLog struct {
 	Program  string   `json:"program" yaml:"program"`
 	Args     []string `json:"args,omitempty" yaml:"args,omitempty"`
@@ -251,4 +252,5 @@ type CommandLog struct {
 	ExitCode int      `json:"exitCode" yaml:"exit-code"`
 	Stdout   string   `json:"stdout" yaml:"stdout"`
 	Stderr   string   `json:"stderr" yaml:"stderr"`
+	Error    string   `json:"error,omitempty" yaml:"error,omitempty"`
 }

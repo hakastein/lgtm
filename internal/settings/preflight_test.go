@@ -69,6 +69,8 @@ func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 	write(t, filepath.Join(home, "roles", "personal.md"), "role")
 	write(t, filepath.Join(repo, "docs", "team.md"), "role")
 	write(t, filepath.Join(skills, "lgtm", "qa.md"), "role")
+	write(t, filepath.Join(skills, "lgtm", "both.md"), "role")
+	write(t, filepath.Join(repo, "both.md"), "role")
 	write(t, filepath.Join(repo, settings.FileName), minimalSettings+
 		"skill-dirs: ["+strconv.Quote(skills)+"]\n")
 	s, err := settings.Load(personalDir, repo)
@@ -79,6 +81,7 @@ func TestFileFindsPersonalRepositoryAndPipelineFiles(t *testing.T) {
 		filepath.Join(home, "roles", "personal.md"): filepath.Join(home, "roles", "personal.md"),
 		"docs/team.md":                              filepath.Join(repo, "docs", "team.md"),
 		"qa.md":                                     filepath.Join(skills, "lgtm", "qa.md"),
+		"both.md":                                   filepath.Join(repo, "both.md"),
 	} {
 		path, ok := s.File(repo, file)
 		assert.True(t, ok, file)

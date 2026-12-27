@@ -143,12 +143,22 @@ func Command(root, id, step string, round, n int) (string, error) {
 	return filepath.Join(root, "tasks", id, commandsDir, step, fmt.Sprintf("%d-%d.yaml", round, n)), nil
 }
 
-// WriteCommand writes the output of a command at path, creating its folders and replacing an earlier file.
-func WriteCommand(path string, data []byte) error {
+// CreateCommand writes the file for the output of a command, creating its folders and replacing an earlier file.
+func CreateCommand(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+// FillCommand replaces the file of CreateCommand. It refuses when the file is gone: its task was deleted meanwhile.
+func FillCommand(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 // Answer returns the path of a launch's answer under root.
@@ -191,6 +201,21 @@ func launchStem(id, step string, round, attempt int, slot, model string) (string
 	return fmt.Sprintf("%s-%s-%s", prefix, slot, model), nil
 }
 
+// FileModel reads the model out of the name of a launch file of slot: empty when the name carries none, and false when
+// path is no launch file of slot.
+func FileModel(path, slot string) (string, bool) {
+	name := path[strings.LastIndexAny(path, `/\`)+1:]
+	stem, isMarkdown := strings.CutSuffix(name, ".md")
+	_, rest, hasRound := strings.Cut(stem, "-")
+	if !isMarkdown || !hasRound {
+		return "", false
+	}
+	if rest == slot {
+		return "", true
+	}
+	return strings.CutPrefix(rest, slot+"-")
+}
+
 // TaskFile returns the path of the task file under root.
 func TaskFile(root, id string) (string, error) {
 	if err := Segment(id); err != nil {
@@ -199,36 +224,25 @@ func TaskFile(root, id string) (string, error) {
 	return filepath.Join(root, "tasks", id, taskFileName), nil
 }
 
-// Write stores a launch's answer and replaces its attachments folder with attachments, returning the answer's path.
-// All paths and attachments are validated and read before anything is written.
-func Write(root, id, step string, round, attempt int, slot, model string, answer []byte, attachments []string) (string, error) {
-	stem, err := launchStem(id, step, round, attempt, slot, model)
-	if err != nil {
-		return "", err
-	}
-	stepDir := filepath.Join(root, "tasks", id, step)
-	return writeAnswerFiles(filepath.Join(stepDir, stem+".md"), filepath.Join(stepDir, stem), answer, attachments)
-}
-
-// WriteAt stores a launch's answer at answerPath (which must reside under root and end in .md)
-// and replaces its sibling attachments folder with attachments.
-func WriteAt(root, answerPath string, answer []byte, attachments []string) (string, error) {
+// Write stores a launch's answer at answerPath, which must be a .md file under root, and replaces the attachments
+// folder beside it with attachments. All attachments are validated and read before anything is written.
+func Write(root, answerPath string, answer []byte, attachments []string) error {
 	if root == "" || answerPath == "" {
-		return "", errors.New("answer path is empty")
+		return errors.New("answer path is empty")
 	}
 	cleanRoot := filepath.Clean(root)
 	cleanAns := filepath.Clean(answerPath)
 	rel, err := filepath.Rel(cleanRoot, cleanAns)
 	if err != nil || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("answer path %q is outside run directory %q", answerPath, root)
+		return fmt.Errorf("answer path %q is outside run directory %q", answerPath, root)
 	}
 	if !strings.HasSuffix(cleanAns, ".md") {
-		return "", fmt.Errorf("answer path %q must end in .md", answerPath)
+		return fmt.Errorf("answer path %q must end in .md", answerPath)
 	}
 	return writeAnswerFiles(cleanAns, strings.TrimSuffix(cleanAns, ".md"), answer, attachments)
 }
 
-func writeAnswerFiles(answerPath, attachDir string, answer []byte, attachments []string) (string, error) {
+func writeAnswerFiles(answerPath, attachDir string, answer []byte, attachments []string) error {
 	type fileData struct {
 		name string
 		data []byte
@@ -237,42 +251,42 @@ func writeAnswerFiles(answerPath, attachDir string, answer []byte, attachments [
 	files := make([]fileData, 0, len(attachments))
 	for _, src := range attachments {
 		if src == "" {
-			return "", errors.New("attachment path is empty")
+			return errors.New("attachment path is empty")
 		}
 		base := filepath.Base(src)
 		if err := Segment(base); err != nil {
-			return "", fmt.Errorf("attachment %s: %w", src, err)
+			return fmt.Errorf("attachment %s: %w", src, err)
 		}
 		if seen[base] {
-			return "", fmt.Errorf("duplicate attachment name %q", base)
+			return fmt.Errorf("duplicate attachment name %q", base)
 		}
 		seen[base] = true
 		data, err := os.ReadFile(src)
 		if err != nil {
-			return "", fmt.Errorf("attachment %s: %w", src, err)
+			return fmt.Errorf("attachment %s: %w", src, err)
 		}
 		files = append(files, fileData{name: base, data: data})
 	}
 	if err := os.MkdirAll(filepath.Dir(answerPath), 0o755); err != nil {
-		return "", err
+		return err
 	}
 	if err := os.WriteFile(answerPath, answer, 0o644); err != nil {
-		return "", err
+		return err
 	}
 	if err := os.RemoveAll(attachDir); err != nil {
-		return "", err
+		return err
 	}
 	if len(files) > 0 {
 		if err := os.MkdirAll(attachDir, 0o755); err != nil {
-			return "", err
+			return err
 		}
 		for _, f := range files {
 			if err := os.WriteFile(filepath.Join(attachDir, f.name), f.data, 0o644); err != nil {
-				return "", err
+				return err
 			}
 		}
 	}
-	return answerPath, nil
+	return nil
 }
 
 // Remove deletes tasks/<id>/ under root. It refuses an ID Segment refuses, and succeeds when the folder does not exist.

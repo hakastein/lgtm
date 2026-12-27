@@ -232,6 +232,16 @@ func BuildDir(ctx context.Context, dir, entry string) (*Snapshot, error) {
 	return Build(ctx, root.FS(), entry)
 }
 
+// Build builds the workflow found at d under the name and the path it was found by.
+func (d Discovered) Build(ctx context.Context) (*Snapshot, error) {
+	snap, err := BuildDir(ctx, d.Dir, filepath.Base(d.File))
+	if err != nil {
+		return nil, err
+	}
+	snap.Name, snap.EntryFile = d.Name, d.File
+	return snap, nil
+}
+
 func computeDigest(modules map[string]string) string {
 	h := sha256.New()
 	for _, k := range slices.Sorted(maps.Keys(modules)) {
@@ -537,25 +547,14 @@ func (s *Snapshot) Evaluate(ctx context.Context, step string, tc TaskContext, ou
 	return &res, nil
 }
 
-// RunCommands runs the distinct commands of cmds once each, in the order they first appear, in cwd and without a
-// shell. Every program is checked before any runs: one outside allowed or not found refuses the whole list.
-// A non-zero exit code is part of a command's log, not an error.
-func RunCommands(ctx context.Context, cmds []Command, cwd string, allowed []string) ([]CommandLog, error) {
-	distinct := DistinctCommands(cmds)
-	for _, c := range distinct {
-		if err := CheckProgram(c.Program, cwd, allowed); err != nil {
-			return nil, err
-		}
+// RunCommand runs c in cwd without a shell. A non-zero exit code is a result; Error of the log names what kept the
+// command from giving one.
+func RunCommand(ctx context.Context, c Command, cwd string) CommandLog {
+	log, err := execProgram(ctx, c.Program, programPath(c.Program, cwd), c.Args, cwd)
+	if err != nil {
+		log.Error = err.Error()
 	}
-	logs := make([]CommandLog, 0, len(distinct))
-	for _, c := range distinct {
-		log, err := execProgram(ctx, c.Program, programPath(c.Program, cwd), c.Args, cwd)
-		if err != nil {
-			return nil, fmt.Errorf("program %q: %w", c.Program, err)
-		}
-		logs = append(logs, log)
-	}
-	return logs, nil
+	return log
 }
 
 // DistinctCommands returns cmds without repeats of the same program and arguments, in first-appearance order.

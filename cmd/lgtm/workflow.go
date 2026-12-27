@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hakastein/lgtm/internal/drawing"
+	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
@@ -114,21 +114,11 @@ func drawnWorkflow(cmd *cobra.Command, args []string, taskID string) (*workflow.
 		return nil, nil, err
 	}
 	defer db.Close()
-	r, err := readRun(db.Reader)
+	r, err := readTask(db.Reader, taskID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := r.find(taskID); err != nil {
-		return nil, nil, err
-	}
-	if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
-		return nil, nil, err
-	}
-	snap, err := r.db.TaskSnapshot(r.id, r.taskID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return snap, &drawing.Task{Step: r.task.Step, Taken: r.task.Taken(&snap.Graph)}, nil
+	return r.snap, &drawing.Task{Step: r.task.Step, Taken: r.task.Taken(&r.snap.Graph)}, nil
 }
 
 func workflowShowCmd() *cobra.Command {
@@ -156,31 +146,21 @@ func workflowShowCmd() *cobra.Command {
 					return err
 				}
 				defer db.Close()
-				r, err := readRun(db.Reader)
-				if err != nil {
-					return err
-				}
-				if err := r.find(taskID); err != nil {
-					return err
-				}
-				if err := workflow.CheckSDKVersion(r.task.SDKVersion); err != nil {
-					return err
-				}
-				snap, err := r.db.TaskSnapshot(r.id, r.taskID)
+				r, err := readTask(db.Reader, taskID)
 				if err != nil {
 					return err
 				}
 				takenMap := map[string]int{}
-				for k, n := range r.task.Taken(&snap.Graph) {
+				for k, n := range r.task.Taken(&r.snap.Graph) {
 					takenMap[fmt.Sprintf("%s[%d]", k.From, k.Idx)] = n
 				}
 				v := view{
-					Workflow:  snap.Name,
+					Workflow:  r.snap.Name,
 					Step:      r.task.Step,
 					Round:     r.task.Round,
-					Graph:     snap.Graph,
+					Graph:     r.snap.Graph,
 					Taken:     takenMap,
-					Unlimited: snap.Graph.Unlimited(),
+					Unlimited: r.snap.Graph.Unlimited(),
 				}
 				enc := yaml.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent(2)
@@ -217,15 +197,15 @@ func workflowWalkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			inputs := make([]workflow.WalkInput, 0, len(args)-1)
+			inputs := make([]pipeline.WalkInput, 0, len(args)-1)
 			for _, raw := range args[1:] {
-				in, err := workflow.ParseWalkInput(raw)
+				in, err := pipeline.ParseWalkInput(raw)
 				if err != nil {
 					return err
 				}
 				inputs = append(inputs, in)
 			}
-			res, walkErr := workflow.Walk(cmd.Context(), snap, inputs)
+			res, walkErr := pipeline.Walk(cmd.Context(), snap, inputs)
 			if res != nil {
 				enc := yaml.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent(2)
@@ -249,12 +229,7 @@ func buildDiscoveredWorkflow(ctx context.Context, args []string) (*workflow.Snap
 	if err != nil {
 		return nil, err
 	}
-	snap, err := workflow.BuildDir(ctx, d.Dir, filepath.Base(d.File))
-	if err != nil {
-		return nil, err
-	}
-	snap.EntryFile = d.File
-	return snap, nil
+	return d.Build(ctx)
 }
 
 func findWorkflow(personalDir, main string, args []string) (workflow.Discovered, error) {

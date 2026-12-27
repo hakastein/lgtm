@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,11 +137,11 @@ func firstStep(now time.Time) *pipeline.Task {
 					{
 						Seq: 0, Kind: "slot", Slot: "dev", Role: "developer", Soul: "SOUL.md",
 						ResumeRole: "developer", ResumeInWorkflow: true,
-						Items: []pipeline.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}},
+						Items: []workflow.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}},
 					},
 					{
 						Seq: 1, Kind: "helper", ParentSeq: &parent, Slot: "writer", Role: "writer",
-						Items: []pipeline.BriefItem{{Kind: "file", Value: "writer.md"}},
+						Items: []workflow.BriefItem{{Kind: "file", Value: "writer.md"}},
 					},
 				},
 			},
@@ -209,7 +207,7 @@ func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *test
 		{Seq: 2, Slot: "dev", Attempt: 1, Role: "developer", Model: "neon", BriefPath: "/b/1-dev-neon.md", AnswerPath: "/a/1-dev-neon.md", Outcome: "DONE", ReportedAt: now},
 	}
 	require.NoError(t, db.Change(run, store.Call{Time: now, Command: "task report", Task: "T-1", Driver: "claude", Session: "role-1", Actor: store.ActorAgent}, func(tx *store.Tx) error {
-		return tx.SaveTask("T-1", task)
+		return save(tx, "T-1", task)
 	}))
 
 	// Relaunch opus: seq 1 superseded, seq 3 open with attempt 2 and persisted paths.
@@ -218,24 +216,24 @@ func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *test
 		Seq: 3, Slot: "dev", Attempt: 2, Role: "developer", Model: "opus", BriefPath: "/b/1.2-dev-opus.md", AnswerPath: "/a/1.2-dev-opus.md", Outcome: "",
 	})
 	require.NoError(t, db.Change(run, callAt("task relaunch", "T-1"), func(tx *store.Tx) error {
-		return tx.SaveTask("T-1", task)
+		return save(tx, "T-1", task)
 	}))
 
-	// Report on seq 3 (including a live model update) and advance to gate; SaveTask must preserve visit 0's edges, briefs, and all launch_reports.
 	reportedAt := now.Add(time.Minute)
 	task.Visits[0].Reports[2].Model = "neon"
 	task.Visits[0].Reports[2].Outcome = "DONE"
 	task.Visits[0].Reports[2].ReportedAt = reportedAt
 	task.Visits[0].Left = reportedAt
 	task.Visits[0].Outcome = "DONE"
-	task.Visits[0].Edges = []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}
-	task.Step, task.Round = "gate", 1
+	task.Visits[0].MoveReason = "by hand"
+	task.Visits[0].Edges = []workflow.Edge{{From: "write", TransitionIdx: 0, To: "gate"}}
+	task.Step, task.Round = "gate", 2
 	task.Visits = append(task.Visits, pipeline.Visit{
-		Step: "gate", Round: 1, Entered: reportedAt,
-		Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "owner", Items: []pipeline.BriefItem{{Kind: "text", Value: "approve?"}}}},
+		Step: "gate", Round: 2, Entered: reportedAt,
+		Briefs: []pipeline.VisitBrief{{Seq: 0, Kind: "owner", Items: []workflow.BriefItem{{Kind: "text", Value: "approve?"}}}},
 	})
 	require.NoError(t, db.Change(run, callAt("task advance", "T-1"), func(tx *store.Tx) error {
-		return tx.SaveTask("T-1", task)
+		return save(tx, "T-1", task)
 	}))
 
 	reloaded, err := db.State(run)
@@ -249,19 +247,21 @@ func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *test
 	assert.Equal(t, "implement #59", got.Reason)
 	assert.Equal(t, workflow.SDKVersion, got.SDKVersion)
 	assert.Equal(t, "gate", got.Step)
+	assert.Equal(t, 2, got.Round)
 	require.Len(t, got.Visits, 2)
 	assert.Equal(t, "/repo/.wt/T-1", got.Visits[0].Worktree)
-	assert.Equal(t, []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}, got.Visits[0].Edges)
+	assert.Equal(t, "by hand", got.Visits[0].MoveReason)
+	assert.Equal(t, []workflow.Edge{{From: "write", TransitionIdx: 0, To: "gate"}}, got.Visits[0].Edges)
 	require.Len(t, got.Visits[0].Briefs, 2)
 	assert.Equal(t, "SOUL.md", got.Visits[0].Briefs[0].Soul)
 	assert.Equal(t, "developer", got.Visits[0].Briefs[0].ResumeRole)
 	assert.True(t, got.Visits[0].Briefs[0].ResumeInWorkflow)
-	assert.Equal(t, []pipeline.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}}, got.Visits[0].Briefs[0].Items,
+	assert.Equal(t, []workflow.BriefItem{{Kind: "file", Value: "developer.md"}, {Kind: "text", Value: "build it"}}, got.Visits[0].Briefs[0].Items,
 		"brief items keep their kinds and order")
 	assert.Empty(t, got.Visits[0].Briefs[1].ResumeRole)
 	require.NotNil(t, got.Visits[0].Briefs[1].ParentSeq)
 	assert.Equal(t, 0, *got.Visits[0].Briefs[1].ParentSeq)
-	require.Len(t, got.Visits[0].Reports, 3, "all three launch attempts on visit 0 survive SaveTask upsert")
+	require.Len(t, got.Visits[0].Reports, 3, "all three launch attempts on visit 0 survive the change")
 	assert.True(t, got.Visits[0].Reports[0].Superseded)
 	assert.Equal(t, "opus", got.Visits[0].Reports[0].Model)
 	assert.Equal(t, "DONE", got.Visits[0].Reports[0].Outcome)
@@ -299,191 +299,67 @@ func TestWorkflowTaskSnapshotBriefsEdgesAndReportsSurviveReloadAndUpsert(t *test
 		"TaskSnapshot must preserve task_transitions order, targets, outcomes, labels, predicates, and limits")
 }
 
-func TestRelaunchUpsertKeepsSupersededAttempt1AlongsideAttempt2InHistory(t *testing.T) {
-	db := open(t)
-	run := startRun(t, db)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	createTask(t, db, run, "T-1", nil)
-
-	require.NoError(t, db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
-		visitSeq, v, err := tx.CurrentVisit("T-1")
-		if err != nil {
-			return err
-		}
-		require.NotNil(t, v)
-		return tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
-			Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus",
-			BriefPath: "/b/1-dev.md", AnswerPath: "/a/1-dev.md", Outcome: "DONE", ReportedAt: now,
-		})
-	}))
-
-	require.NoError(t, db.Change(run, callAt("task relaunch", "T-1"), func(tx *store.Tx) error {
-		visitSeq, v, err := tx.CurrentVisit("T-1")
-		if err != nil {
-			return err
-		}
-		require.Len(t, v.Reports, 1)
-		sup := v.Reports[0]
-		sup.Superseded = true
-		if err := tx.UpsertLaunchReport("T-1", visitSeq, sup); err != nil {
-			return err
-		}
-		return tx.UpsertLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
-			Seq: 2, Slot: "dev", Attempt: 2, Role: "developer", Model: "opus",
-			BriefPath: "/b/1.2-dev.md", AnswerPath: "/a/1.2-dev.md", Outcome: "",
-		})
-	}))
-
-	reloaded, err := db.State(run)
-	require.NoError(t, err)
-	reports := reloaded.Tasks["T-1"].Visits[0].Reports
-	require.Len(t, reports, 2)
-	assert.Equal(t, 1, reports[0].Attempt)
-	assert.True(t, reports[0].Superseded)
-	assert.Equal(t, "DONE", reports[0].Outcome)
-	assert.Equal(t, "/a/1-dev.md", reports[0].AnswerPath)
-	assert.Equal(t, 2, reports[1].Attempt)
-	assert.False(t, reports[1].Superseded)
-	assert.Empty(t, reports[1].Outcome)
-	assert.Equal(t, "/a/1.2-dev.md", reports[1].AnswerPath)
+func save(tx *store.Tx, id string, task *pipeline.Task) error {
+	return tx.ChangeTask(id, func(stored *pipeline.Task, _ *pipeline.BlockerGraph) error {
+		*stored = *task
+		return nil
+	})
 }
 
-func TestConcurrentTwoModelReportsForSameSlotPersistWithDistinctSeqs(t *testing.T) {
+func TestEveryChangeOfATaskStartsFromTheOneBeforeIt(t *testing.T) {
 	db := open(t)
 	run := startRun(t, db)
-	now := time.Now().UTC().Truncate(time.Millisecond)
+	createTask(t, db, run, "T-1", nil)
+	const changes = 8
+	errs := make(chan error, changes)
+	for i := range changes {
+		go func() {
+			own, err := store.Open(db.Path)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer own.Close()
+			errs <- own.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
+				return tx.ChangeTask("T-1", func(task *pipeline.Task, _ *pipeline.BlockerGraph) error {
+					v := &task.Visits[0]
+					v.Reports = append(v.Reports, pipeline.LaunchReport{
+						Seq: len(v.Reports) + 1, Slot: "dev", Attempt: 1, Model: fmt.Sprint(i), Outcome: "DONE",
+					})
+					return nil
+				})
+			})
+		}()
+	}
+	for range changes {
+		require.NoError(t, <-errs)
+	}
+
+	st, err := db.State(run)
+	require.NoError(t, err)
+	reported := map[string]bool{}
+	for _, r := range st.Tasks["T-1"].Visits[0].Reports {
+		reported[r.Model] = true
+	}
+	assert.Len(t, reported, changes)
+}
+
+func TestARefusedChangeOfATaskStoresNothing(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
 	createTask(t, db, run, "T-1", nil)
 
-	g1InTx := make(chan struct{})
-	var g1InTxOnce sync.Once
-	signalG1InTx := func() { g1InTxOnce.Do(func() { close(g1InTx) }) }
-
-	releaseG1 := make(chan struct{})
-	var releaseG1Once sync.Once
-	releaseG1Fn := func() { releaseG1Once.Do(func() { close(releaseG1) }) }
-
-	g2InTx := make(chan struct{})
-	var g2InTxOnce sync.Once
-	signalG2InTx := func() { g2InTxOnce.Do(func() { close(g2InTx) }) }
-
-	var g1Acquired atomic.Bool
-	var g1Wrote atomic.Bool
-	var g1AllocatedSeq int
-	var g2PreTxCount int
-	var g2SawCount int
-	var g2AllocatedSeq int
-	var g2EnteredBeforeG1Commit atomic.Bool
-
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer releaseG1Fn()
-
-	errs := make([]error, 2)
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer signalG1InTx()
-		errs[0] = db.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
-			visitSeq, _, err := tx.CurrentVisit("T-1")
-			if err != nil {
-				return err
-			}
-			g1Acquired.Store(true)
-			signalG1InTx()
-			<-releaseG1
-			seq, err := tx.RecordLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
-				Slot: "dev", Attempt: 1, Role: "developer", Model: "opus",
-				BriefPath: "/b/1-dev-opus.md", AnswerPath: "/a/1-dev-opus.md", Outcome: "DONE", ReportedAt: now,
-			})
-			if err != nil {
-				return err
-			}
-			g1AllocatedSeq = seq
-			g1Wrote.Store(true)
-			return nil
+	err := db.Change(run, callAt("task advance", "T-1"), func(tx *store.Tx) error {
+		return tx.ChangeTask("T-1", func(task *pipeline.Task, _ *pipeline.BlockerGraph) error {
+			task.Step = "gate"
+			return errors.New("refused")
 		})
-	}()
+	})
 
-	<-g1InTx
-	if !g1Acquired.Load() {
-		wg.Wait()
-		require.NoError(t, errs[0])
-		require.Fail(t, "first db.Change exited without entering transaction callback")
-	}
-
-	probe, err := sql.Open("sqlite", "file:"+db.Path+"?_pragma=busy_timeout(0)&_txlock=immediate")
+	require.ErrorContains(t, err, "refused")
+	st, err := db.State(run)
 	require.NoError(t, err)
-	defer probe.Close()
-	probeTx, probeErr := probe.Begin()
-	if probeTx != nil {
-		_ = probeTx.Rollback()
-	}
-	require.Error(t, probeErr, "db.Change must hold SQLite BEGIN IMMEDIATE write lock before writing")
-
-	db2, err := store.Open(db.Path)
-	require.NoError(t, err)
-	defer db2.Close()
-
-	g2Started := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		preState, err := db2.State(run)
-		if err != nil {
-			errs[1] = err
-			close(g2Started)
-			return
-		}
-		g2PreTxCount = len(preState.Tasks["T-1"].Visits[0].Reports)
-		close(g2Started)
-		errs[1] = db2.Change(run, callAt("task report", "T-1"), func(tx *store.Tx) error {
-			if !g1Wrote.Load() {
-				g2EnteredBeforeG1Commit.Store(true)
-			}
-			signalG2InTx()
-			visitSeq, v, err := tx.CurrentVisit("T-1")
-			if err != nil {
-				return err
-			}
-			g2SawCount = len(v.Reports)
-			seq, err := tx.RecordLaunchReport("T-1", visitSeq, pipeline.LaunchReport{
-				Slot: "dev", Attempt: 1, Role: "developer", Model: "neon",
-				BriefPath: "/b/1-dev-neon.md", AnswerPath: "/a/1-dev-neon.md", Outcome: "DONE", ReportedAt: now,
-			})
-			if err != nil {
-				return err
-			}
-			g2AllocatedSeq = seq
-			return nil
-		})
-	}()
-
-	<-g2Started
-	select {
-	case <-g2InTx:
-		require.Fail(t, "second db.Change entered callback while first transaction still held write lock")
-	case <-time.After(50 * time.Millisecond):
-	}
-	releaseG1Fn()
-	wg.Wait()
-
-	require.NoError(t, errs[0])
-	require.NoError(t, errs[1])
-	assert.Equal(t, 0, g2PreTxCount, "concurrent WAL reader sees 0 reports before first transaction commits")
-	assert.False(t, g2EnteredBeforeG1Commit.Load(), "second transaction must serialize after first commits")
-	assert.Equal(t, 1, g1AllocatedSeq)
-	assert.Equal(t, 1, g2SawCount, "second CurrentVisit inside db.Change must see first transaction's committed report")
-	assert.Equal(t, 2, g2AllocatedSeq)
-
-	reloaded, err := db.State(run)
-	require.NoError(t, err)
-	reports := reloaded.Tasks["T-1"].Visits[0].Reports
-	require.Len(t, reports, 2)
-	assert.Equal(t, []int{1, 2}, []int{reports[0].Seq, reports[1].Seq})
-	assert.ElementsMatch(t, []string{"opus", "neon"}, []string{reports[0].Model, reports[1].Model})
-	assert.Equal(t, "DONE", reports[0].Outcome)
-	assert.Equal(t, "DONE", reports[1].Outcome)
+	assert.Equal(t, "write", st.Tasks["T-1"].Step)
 }
 
 func TestActorFiltersAgentCallsOutOfCallerAndCallerSessions(t *testing.T) {
@@ -515,7 +391,7 @@ func TestDeleteTaskCascadesHelpersOutcomesModulesAndReportsUnderForeignKeys(t *t
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	setValues(t, db, run, "", []byte(`{"models": {"default": ["run"]}}`))
 	t1 := firstStep(now)
-	t1.Visits[0].Edges = []pipeline.VisitEdge{{From: "write", TransitionIdx: 0, To: "gate"}}
+	t1.Visits[0].Edges = []workflow.Edge{{From: "write", TransitionIdx: 0, To: "gate"}}
 	t1.Visits[0].Reports = []pipeline.LaunchReport{
 		{Seq: 1, Slot: "dev", Attempt: 1, Role: "developer", Model: "opus", BriefPath: "/b/1-dev.md", AnswerPath: "/a/1-dev.md", Outcome: "DONE", ReportedAt: now},
 	}
@@ -572,6 +448,29 @@ func TestARunBelongsToOneRepository(t *testing.T) {
 	assert.Zero(t, other)
 }
 
+func TestTasksOfOneNameInTwoRunsAreApart(t *testing.T) {
+	db := open(t)
+	run := startRun(t, db)
+	createTask(t, db, run, "A", nil)
+	createBlocked(t, db, run, "NEXT", "A")
+	before, err := db.State(run)
+	require.NoError(t, err)
+
+	other, err := db.StartRun("/other", callAt("run start", ""))
+	require.NoError(t, err)
+	createTask(t, db, other, "A", nil)
+	createTask(t, db, other, "B", nil)
+	createBlocked(t, db, other, "NEXT", "B")
+	ended := endedTask()
+	ended.Visits[0].Edges = []workflow.Edge{{From: "write", TransitionIdx: 0, To: "gate"}}
+	ended.Visits[0].Reports = []pipeline.LaunchReport{{Seq: 1, Slot: "dev", Attempt: 1, Outcome: "DONE"}}
+	change(t, db, other, func(tx *store.Tx) error { return save(tx, "A", ended) })
+
+	after, err := db.State(run)
+	require.NoError(t, err)
+	assert.Equal(t, before.Tasks, after.Tasks)
+}
+
 func TestStartingARunTwiceKeepsOneRunItsStartAndRecordsBothCalls(t *testing.T) {
 	db := open(t)
 	t0 := time.Now().Add(-time.Hour)
@@ -608,36 +507,29 @@ func TestAFailedReadingKeepsTheWindowsReadBefore(t *testing.T) {
 	assert.Equal(t, 87.0, sub.Limits.Windows["seven_day"].UsedPercent)
 }
 
-func TestOpeningADatabaseAtMigration6MigratesCleanlyAndPreservesLegacyTasksAndOrchestratorCalls(t *testing.T) {
-	known := t.TempDir()
-	files, err := filepath.Glob("migrations/0000[1-6]_*.sql")
-	require.NoError(t, err)
-	require.Len(t, files, 6)
-	for _, f := range files {
-		body, err := os.ReadFile(f)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
-	}
+func openMigratedFrom(t *testing.T, version int) *store.DB {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "lgtm.db")
 	conn, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS(known))
+	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS("migrations"))
 	require.NoError(t, err)
-	_, err = p.Up(context.Background())
+	_, err = p.UpTo(context.Background(), int64(version))
 	require.NoError(t, err)
-	_, err = conn.Exec(`
-INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
-INSERT INTO calls (run, time, command, task, driver, session) VALUES (1, '2026-12-01T00:00:00.000Z', 'run start', '', 'claude', 'old-orch');
-INSERT INTO tasks (run, id, step, round) VALUES (1, 'OLD-1', 'review', 2);
-INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, commit_sha) VALUES
-  (1, 'OLD-1', 0, 'write', 1, '2026-12-01T00:01:00.000Z', '2026-12-01T00:02:00.000Z', 'DONE', 'abc'),
-  (1, 'OLD-1', 1, 'review', 2, '2026-12-01T00:02:00.000Z', '', '', '');`)
+	rows, err := os.ReadFile(filepath.Join("testdata", fmt.Sprintf("migration%d.sql", version)))
+	require.NoError(t, err)
+	_, err = conn.Exec(string(rows))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
 	db, err := store.Open(path)
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func TestOpeningADatabaseAtMigration6MigratesCleanlyAndPreservesLegacyTasksAndOrchestratorCalls(t *testing.T) {
+	db := openMigratedFrom(t, 6)
 
 	st, err := db.State(1)
 	require.NoError(t, err)
@@ -660,43 +552,7 @@ INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, comm
 }
 
 func TestOpeningADatabaseAtMigration7KeepsAV1TaskReadableAndDropsTaskDataAndChecks(t *testing.T) {
-	known := t.TempDir()
-	files, err := filepath.Glob("migrations/0000[1-7]_*.sql")
-	require.NoError(t, err)
-	require.Len(t, files, 7)
-	for _, f := range files {
-		body, err := os.ReadFile(f)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(known, filepath.Base(f)), body, 0o644))
-	}
-	path := filepath.Join(t.TempDir(), "lgtm.db")
-	conn, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	p, err := goose.NewProvider(goose.DialectSQLite3, conn, os.DirFS(known))
-	require.NoError(t, err)
-	_, err = p.Up(context.Background())
-	require.NoError(t, err)
-	_, err = conn.Exec(`
-INSERT INTO runs (id, repo, started) VALUES (1, '/repo', '2026-12-01T00:00:00.000Z');
-INSERT INTO tasks (run, id, step, round, workflow, start_state, sdk_version) VALUES (1, 'V1-1', 'review', 1, 'feature', 'write', 1);
-INSERT INTO visits (run, task, seq, step, round, entered, left_at, outcome, commit_sha) VALUES
-  (1, 'V1-1', 0, 'write', 1, '2026-12-01T00:01:00.000Z', '2026-12-01T00:02:00.000Z', 'DONE', ''),
-  (1, 'V1-1', 1, 'review', 1, '2026-12-01T00:02:00.000Z', '', '', '');
-INSERT INTO visit_briefs (run, task, visit_seq, seq, kind, slot, role, command, keep, continue_role, continue_in_group, continues_path) VALUES
-  (1, 'V1-1', 0, 0, 'assignment', 'dev', 'developer', 'codex exec {brief}', 1, 'developer', 1, '/old/brief.md');
-INSERT INTO visit_brief_items (run, task, visit_seq, brief_seq, seq, kind, value) VALUES
-  (1, 'V1-1', 0, 0, 0, 'say', 'build it');
-INSERT INTO launch_reports (run, task, visit_seq, slot, seq, attempt, role, model, brief_path, outcome) VALUES
-  (1, 'V1-1', 0, 'dev', 1, 1, 'developer', 'm', '/b/1-dev.md', 'DONE');
-INSERT INTO task_data (run, task, key, value) VALUES (1, 'V1-1', 'branch', 'feat');
-INSERT INTO task_checks (run, task, seq, name, program) VALUES (1, 'V1-1', 0, 'git', 'git');
-INSERT INTO task_check_args (run, task, check_seq, arg_seq, arg) VALUES (1, 'V1-1', 0, 0, '--version');`)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-
-	db, err := store.Open(path)
-	require.NoError(t, err, "a database at migration 7 holding a v1 task must open")
-	defer db.Close()
+	db := openMigratedFrom(t, 7)
 
 	st, err := db.State(1)
 	require.NoError(t, err)
@@ -710,7 +566,7 @@ INSERT INTO task_check_args (run, task, check_seq, arg_seq, arg) VALUES (1, 'V1-
 	assert.Equal(t, "slot", brief.Kind, "the brief kind assignment is renamed to slot")
 	assert.Equal(t, "developer", brief.ResumeRole, "continue_role is carried over as the resume role")
 	assert.True(t, brief.ResumeInWorkflow, "continue_in_group is carried over as resume_in_workflow")
-	assert.Equal(t, []pipeline.BriefItem{{Kind: "say", Value: "build it"}}, brief.Items)
+	assert.Equal(t, []workflow.BriefItem{{Kind: "say", Value: "build it"}}, brief.Items)
 	require.Len(t, old.Visits[0].Reports, 1)
 	assert.Equal(t, "/b/1-dev.md", old.Visits[0].Reports[0].BriefPath)
 

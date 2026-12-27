@@ -15,7 +15,6 @@ exports.workflow = () => {
     new Step(
       developer
         .slot((b, task) => {
-          b.resume(developer);
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("tests"));
           b.addAttachment(task.lastAnswer("root-cause"));
@@ -201,7 +200,6 @@ exports.workflow = () => {
     new Step(
       architect
         .slot((b, task) => {
-          b.resume(architect);
           b.addInstruction(
             "The decisions of the parent item and of the owner are the architecture this task fits into. Read them first and design within them. Work that belongs to a neighbouring ticket stays there. The target branch works after this ticket alone: a behaviour that is not complete stays out of the users' reach, and a change that breaks callers puts the new form beside the old one until a later ticket removes it."
           );

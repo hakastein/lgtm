@@ -30,7 +30,7 @@ declare module "lgtm" {
     addLaunchInstruction(text: string): this;
     /** A helper launched by this agent, reporting back to it. Agent launches only. */
     addHelper(role: Role, fn?: string | ((b: Brief, task: Task) => void)): this;
-    /** Continues the last kept agent of the role; inWorkflow looks only within the current visit of the nested workflow. Agent launches only. */
+    /** Every launch gets a fresh agent; resume, at the owner's explicit request, continues the last kept agent of the role instead. inWorkflow looks only within the current visit of the nested workflow. Agent launches only. */
     resume(role: Role | string, opts?: { inWorkflow?: boolean }): this;
     /** The owner talks to the agent directly. Agent launches only. */
     setInteractive(): this;

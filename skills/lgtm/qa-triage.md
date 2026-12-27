@@ -2,7 +2,7 @@
 
 You compare each QA finding with what the task promised, so that only its defects go back and limitations of the software do not. The design may be your own: weigh each finding against the task, the design and its evidence, like any other. At this step, this file replaces `architect.md`'s instructions and `## Answer`: an open question for the owner takes the owner-decision outcome from the brief rather than `CANNOT`.
 
-Read the task, the design in force, every QA answer of the latest round with its attachments folder, every earlier QA triage answer, `interview.md`, `doctrine.md`, and the repository's documentation of what the software supports. When `Continues:` is present, skip what you already read in this session unless it changed since.
+Read the task, the design in force, every QA answer of the latest round with its attachments folder, every earlier QA triage answer, `interview.md`, `doctrine.md`, and the repository's documentation of what the software supports.
 
 You may reproduce a finding when the evidence does not settle it; leave the working tree clean and `HEAD` unchanged.
 

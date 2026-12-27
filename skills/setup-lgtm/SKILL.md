@@ -39,7 +39,7 @@ The owner answers in their own words. What they tell you counts as found; look o
 Find what the setup needs and the starting point lacks:
 
 - the host you run in: a harness itself, or an application that runs several harnesses and launches agents in them;
-- every agent harness installed: whether it is logged in, the models it offers with their reasoning efforts, how the orchestrator launches an agent in it, how such an agent is continued, and how it gets the longest prompt cache;
+- every agent harness installed: whether it is logged in, the models it offers with their reasoning efforts, and how the orchestrator launches an agent in it;
 - the directories each harness reads skills from, and every skill in them;
 - the owner's agent memory and instructions: rules, model preferences, existing workflows and roles;
 - every tool the owner's skills, memory and instructions call, set up for this repository or not;
@@ -60,13 +60,14 @@ Keep the shape of the reference: a ticket is built on `task`, which asks nothing
 - every `addCommand` of the workflows, naming each program so the owner explicitly approves adding it to `allowed-programs`;
 - proposed roles or skills that neither the owner nor LGTM has yet, for rules and recurring issues recorded in memory or instructions;
 - preparation and cleanup: ask what the owner does before a task starts and after it ends (branch, working tree, test stands, boards or tracker, releases), and propose `git-ops` agent steps (`prepare.md`, `cleanup.md`, or custom instructions), with `addCommand` where a program's result helps the agents;
-- for workflows using `resume`, how continuing a kept agent and preserving prompt cache works in each harness;
 - `models`: the model of each role, with its `effort` where the owner wants another than the harness's default;
 - `harnesses`: for every model in `models`, a harness that runs it at its `effort` and that the orchestrator can launch; a model without one never starts;
 - `limits`: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles pause;
 - `hooks`, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator reminded of its role in a long session and hearing of subscription windows near their limits. Hooks go to every harness the orchestrator and the roles run in.
 
 A workflow holds only the process: a role's model comes from `models` and its harness from `harnesses` in YAML, never from workflow code, and `limits` hold a role's launches by its harness. Leave the rationale of the reference workflows to [PRINCIPLES.md](PRINCIPLES.md).
+
+Every launch gets a fresh agent: it costs less than a continued one even with a warm prompt cache. Write `resume` only for a role whose agent the owner asked, unprompted, to keep between launches; then find out how each harness of that role continues an agent and keeps its prompt cache longest, and tell the owner what it costs. In a **Change**, name each `resume` the existing workflows hold and recommend removing it.
 
 The message holds what the owner decides or did not know; a downside goes in where it hits this repository's work. Ask in prose for adjustments, each open question as the choice itself in one line with your recommendation. The step ends when the owner accepts the proposal.
 

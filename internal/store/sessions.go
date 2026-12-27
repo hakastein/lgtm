@@ -88,12 +88,15 @@ func (r *Reader) Sessions(run int64) ([]Session, error) {
 	return out, rows.Err()
 }
 
-// RemindAt reports whether the context of the session's last request has grown by step tokens, or shrunk in a compaction,
-// since RemindAt last reported so.
-func (c *Cache) RemindAt(journal string, step int64) (bool, error) {
-	res, err := c.db.Exec(`UPDATE sessions SET reminded = last.context
-		FROM (SELECT journal, input + cache_read + cache_write AS context FROM requests WHERE journal = ? ORDER BY time DESC LIMIT 1) AS last
-		WHERE sessions.journal = last.journal AND (last.context >= sessions.reminded + ? OR last.context < sessions.reminded)`, journal, step)
+// ClaimReminder reports whether the session is due a reminder, and counts it as given: since the last one its context
+// has grown by step tokens, or has lost a fifth of its peak, as in a compaction. It knows the requests already ingested.
+func (c *Cache) ClaimReminder(journal string, step int64) (bool, error) {
+	res, err := c.db.Exec(`WITH
+		contexts AS (SELECT rowid AS n, time, input + cache_read + cache_write AS tokens FROM requests WHERE journal = ?1),
+		last AS (SELECT time, tokens FROM contexts ORDER BY time DESC, n DESC LIMIT 1)
+		UPDATE sessions SET reminded_at = last.time FROM last WHERE journal = ?1 AND (
+			last.tokens >= ?2 + coalesce((SELECT tokens FROM contexts WHERE time = sessions.reminded_at ORDER BY n DESC LIMIT 1), 0)
+			OR last.tokens * 5 < 4 * (SELECT max(tokens) FROM contexts WHERE time >= sessions.reminded_at))`, journal, step)
 	if err != nil {
 		return false, err
 	}

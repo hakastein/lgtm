@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/hakastein/lgtm/internal/store"
 )
 
 func TestHookRemindsTheOrchestratorOfItsRoleOnceItsContextHasGrown(t *testing.T) {
@@ -34,21 +36,28 @@ func TestHookRemindsTheOrchestratorOfItsRoleOnceItsContextHasGrown(t *testing.T)
 	}
 	const orchestrator, role = "lgtm-test-session", "role-session"
 
-	assert.Empty(t, hook("Stop", role))
-	assert.Empty(t, hook("Stop", orchestrator))
-	var reminder string
-	// The hook reads journals in the background.
+	hook("Stop", role)
+	hook("Stop", orchestrator)
+	db, err := store.Open(filepath.Join(w.data, "lgtm", "lgtm.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	run, err := db.Run(w.repo)
+	require.NoError(t, err)
 	require.Eventually(t, func() bool {
-		reminder = hook("UserPromptSubmit", orchestrator)
-		return reminder != ""
-	}, 10*time.Second, 50*time.Millisecond)
+		requests, err := db.Requests(run)
+		return err == nil && len(requests) == 2
+	}, 10*time.Second, 50*time.Millisecond, "the hook reads the journals in the background")
+
+	assert.Empty(t, hook("Stop", orchestrator))
+	assert.Empty(t, hook("UserPromptSubmit", role))
+	reminder := hook("UserPromptSubmit", orchestrator)
+	assert.Empty(t, hook("UserPromptSubmit", orchestrator), "the context has not grown since the reminder")
 
 	var reply struct {
 		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
 	}
 	require.NoError(t, json.Unmarshal([]byte(reminder), &reply))
 	assert.Equal(t, "UserPromptSubmit", reply.HookSpecificOutput.HookEventName)
+	assert.Contains(t, reply.HookSpecificOutput.AdditionalContext, "You are the LGTM orchestrator")
 	assert.Contains(t, reply.HookSpecificOutput.AdditionalContext, filepath.Join(w.skills, "lgtm", "SKILL.md"))
-	assert.Empty(t, hook("UserPromptSubmit", orchestrator), "the context has not grown since the reminder")
-	assert.Empty(t, hook("UserPromptSubmit", role), "the session of a role")
 }

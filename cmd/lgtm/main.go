@@ -220,15 +220,15 @@ func hookCmd() *cobra.Command {
 			"and a reminder of its role each time its context has grown by 50k tokens or was compacted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			note, err := hook(args[0], cmd.InOrStdin())
+			notes, err := hook(args[0], cmd.InOrStdin())
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "lgtm hook:", err)
 			}
-			if note == "" {
+			if len(notes) == 0 {
 				return nil
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-				"hookEventName": promptEvent, "additionalContext": note}})
+				"hookEventName": promptEvent, "additionalContext": strings.Join(notes, "\n")}})
 		},
 	}
 }
@@ -236,49 +236,49 @@ func hookCmd() *cobra.Command {
 const promptEvent = "UserPromptSubmit"
 
 // In a long session the orchestrator loses sight of the skill it loaded at the start. Each time its context has
-// grown by reminderStep tokens or was compacted, the next prompt repeats its role.
+// grown by reminderStep tokens or was compacted, a prompt repeats its role.
 const (
 	reminderStep = 50_000
 	roleReminder = "You are the LGTM orchestrator. Work and solutions come from roles and subagents: brief one, quoting the owner."
 )
 
-func hook(driver string, stdin io.Reader) (string, error) {
+func hook(driver string, stdin io.Reader) ([]string, error) {
 	payload, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	db, err := openCache()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer db.Close()
 	e, err := usage.Hook(db, driver, payload, time.Now())
 	if err != nil || e == nil {
-		return "", err
+		return nil, err
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, args := range [][]string{{"ingest"}, {"refresh", strconv.FormatInt(e.Run, 10)}} {
 		background := exec.Command(self, args...)
 		detach(background)
 		if err := background.Start(); err != nil {
-			return "", err
+			return nil, err
 		}
 		if err := background.Process.Release(); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	if e.Name != promptEvent {
-		return "", nil
+		return nil, nil
 	}
 	if orchestrator, err := db.Caller(e.Run, e.Driver, e.Session); err != nil || !orchestrator {
-		return "", err
+		return nil, err
 	}
-	remind, err := db.RemindAt(e.Journal, reminderStep)
+	remind, err := db.ClaimReminder(e.Journal, reminderStep)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var notes []string
 	if remind {
@@ -286,23 +286,25 @@ func hook(driver string, stdin io.Reader) (string, error) {
 	}
 	repoDir, values, err := runValues(db.Reader, e.Run)
 	if err != nil {
-		return strings.Join(notes, "\n"), err
+		return notes, err
 	}
 	s, err := usage.Settings(repoDir, values.Layers("")...)
 	if err != nil {
-		return strings.Join(notes, "\n"), err
+		return notes, err
 	}
-	if skill, ok := s.OrchestratorSkill(repoDir); ok && remind {
-		notes = append(notes, "Your skill is "+skill+": read it again if you no longer hold its text.")
+	if remind {
+		if skill, ok := s.OrchestratorSkill(repoDir); ok {
+			notes = append(notes, "Your skill is "+skill+": read it again if you no longer hold its text.")
+		}
 	}
 	readings, err := usage.Readings(db.Reader, s)
 	if err != nil {
-		return strings.Join(notes, "\n"), err
+		return notes, err
 	}
 	if warning := usage.Warning(readings); warning != "" {
 		notes = append(notes, warning)
 	}
-	return strings.Join(notes, "\n"), nil
+	return notes, nil
 }
 
 func runValues(db *store.Reader, runID int64) (string, settings.StoredValues, error) {

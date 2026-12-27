@@ -1,3 +1,3 @@
--- The context size of a session, in tokens, when its orchestrator was last reminded of its role.
+-- The time of the session's request at which its orchestrator was last reminded of its role; empty before the first.
 -- +goose Up
-ALTER TABLE sessions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN reminded_at TEXT NOT NULL DEFAULT '';

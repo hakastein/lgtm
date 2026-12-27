@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -215,75 +216,95 @@ func hookCmd() *cobra.Command {
 		Short: "Record a harness hook event from stdin; invoked by harnesses, always exits 0",
 		Long: "Record a harness hook event from stdin; invoked by the harness, always exits 0.\n" +
 			"Drivers: claude, codex, antigravity. Events outside a directory with a started run are ignored.\n" +
-			"On UserPromptSubmit in the orchestrator session, emits near-limit warnings as additionalContext.",
+			"On UserPromptSubmit in the orchestrator session, emits near-limit warnings as additionalContext,\n" +
+			"and a reminder of its role each time its context has grown by 50k tokens or was compacted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			warning, err := hook(args[0], cmd.InOrStdin())
+			notes, err := hook(args[0], cmd.InOrStdin())
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "lgtm hook:", err)
 			}
-			if warning == "" {
+			if len(notes) == 0 {
 				return nil
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-				"hookEventName": promptEvent, "additionalContext": warning}})
+				"hookEventName": promptEvent, "additionalContext": strings.Join(notes, "\n")}})
 		},
 	}
 }
 
 const promptEvent = "UserPromptSubmit"
 
-func hook(driver string, stdin io.Reader) (string, error) {
+// In a long session the orchestrator loses sight of the skill it loaded at the start. Each time its context has
+// grown by reminderStep tokens or was compacted, a prompt repeats its role.
+const (
+	reminderStep = 50_000
+	roleReminder = "You are the LGTM orchestrator. Work and solutions come from roles and subagents: brief one, quoting the owner."
+)
+
+func hook(driver string, stdin io.Reader) ([]string, error) {
 	payload, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	db, err := openCache()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer db.Close()
 	e, err := usage.Hook(db, driver, payload, time.Now())
 	if err != nil || e == nil {
-		return "", err
+		return nil, err
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, args := range [][]string{{"ingest"}, {"refresh", strconv.FormatInt(e.Run, 10)}} {
 		background := exec.Command(self, args...)
 		detach(background)
 		if err := background.Start(); err != nil {
-			return "", err
+			return nil, err
 		}
 		if err := background.Process.Release(); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	if e.Name != promptEvent {
-		return "", nil
+		return nil, nil
 	}
 	if orchestrator, err := db.Caller(e.Run, e.Driver, e.Session); err != nil || !orchestrator {
-		return "", err
+		return nil, err
 	}
-	s, err := runSettings(db.Reader, e.Run)
-	if err != nil {
-		return "", err
-	}
-	readings, err := usage.Readings(db.Reader, s)
-	if err != nil {
-		return "", err
-	}
-	return usage.Warning(readings), nil
-}
-
-func runSettings(db *store.Reader, runID int64) (*settings.Settings, error) {
-	repoDir, values, err := runValues(db, runID)
+	remind, err := db.ClaimReminder(e.Journal, reminderStep)
 	if err != nil {
 		return nil, err
 	}
-	return usage.Settings(repoDir, values.Layers("")...)
+	var notes []string
+	if remind {
+		notes = append(notes, roleReminder)
+	}
+	repoDir, values, err := runValues(db.Reader, e.Run)
+	if err != nil {
+		return notes, err
+	}
+	s, err := usage.Settings(repoDir, values.Layers("")...)
+	if err != nil {
+		return notes, err
+	}
+	if remind {
+		if skill, ok := s.OrchestratorSkill(repoDir); ok {
+			notes = append(notes, "Your skill is "+skill+": read it again if you no longer hold its text.")
+		}
+	}
+	readings, err := usage.Readings(db.Reader, s)
+	if err != nil {
+		return notes, err
+	}
+	if warning := usage.Warning(readings); warning != "" {
+		notes = append(notes, warning)
+	}
+	return notes, nil
 }
 
 func runValues(db *store.Reader, runID int64) (string, settings.StoredValues, error) {

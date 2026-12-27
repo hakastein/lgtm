@@ -88,6 +88,24 @@ func (r *Reader) Sessions(run int64) ([]Session, error) {
 	return out, rows.Err()
 }
 
+// ClaimReminder reports whether the session is due a reminder, and counts it as given: since the last one its context
+// has grown by step tokens, or was compacted: a request carried less than the one before it. It knows the requests
+// already ingested.
+func (c *Cache) ClaimReminder(journal string, step int64) (bool, error) {
+	res, err := c.db.Exec(`WITH
+		contexts AS (SELECT rowid AS n, time, input + cache_read + cache_write AS tokens FROM requests WHERE journal = ?1),
+		changes AS (SELECT time, tokens, lag(tokens) OVER (ORDER BY time, n) AS tokens_before FROM contexts),
+		last AS (SELECT time, tokens FROM contexts ORDER BY time DESC, n DESC LIMIT 1)
+		UPDATE sessions SET reminded_at = last.time FROM last WHERE journal = ?1 AND (
+			last.tokens >= ?2 + coalesce((SELECT tokens FROM contexts WHERE time = sessions.reminded_at ORDER BY n DESC LIMIT 1), 0)
+			OR EXISTS (SELECT 1 FROM changes WHERE time > sessions.reminded_at AND tokens < tokens_before))`, journal, step)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (c *Cache) Failed(journal string, err error) error {
 	_, e := c.db.Exec("UPDATE sessions SET error = ? WHERE journal = ?", err.Error(), journal)
 	return e

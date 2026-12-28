@@ -55,7 +55,8 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line. Write a severity next to each finding you keep: LLaMer's own; for one of QA, `major` or `critical` when a criterion fails, a result is wrong or lost, or something that worked breaks, otherwise `minor`.");
+          b.addInstruction(file("root-cause.md"));
+          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line. LLaMer's `major` and `critical` are `BLOCKING`, its `minor` is `MINOR`.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -74,15 +75,13 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction(
-            "Assignment: open findings. The rounds of fixes ran out, and what the latest `root-cause` answer keeps is still in the code. Its verdicts and severities stand: read the code only for a finding that has no severity yet. Your answer is the list of these findings, the most severe first, each with its severity and `file:line`."
-          );
-          b.addAttachment(task.lastAnswer("root-cause"));
+          b.addInstruction(file("open-findings.md"));
+          b.addAttachment(task.answers("root-cause"));
           b.addAttachment(task.answers("review"));
-          b.addAttachment(task.lastAnswer("qa"));
+          b.addAttachment(task.answers("qa"));
         })
-        .addOutcome("MINOR_ONLY", "every finding left is minor; the task goes on")
-        .addOutcome("NEEDS_DECISION", "a major or critical finding is left; the owner decides")
+        .addOutcome("MINOR_ONLY", "every finding left is MINOR; the task goes on")
+        .addOutcome("NEEDS_DECISION", "a BLOCKING finding is left; the owner decides")
     )
   );
   build.addExit("verified");

@@ -51,7 +51,7 @@ exports.workflow = () => {
           b.addAttachment(task.answers("design-review"));
         })
         .as("security-check")
-        .addOutcome("PASS", "every measure of the assessment is in place")
+        .addOutcome("PASS", "every measure of the assessment is in place and the diff opens no threat")
         .addOutcome("NEEDS_FIX", "a measure is missing or the diff opens a threat")
     )
   );
@@ -72,6 +72,7 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
+          b.addInstruction(file("root-cause.md"));
           b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
@@ -91,12 +92,10 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction(
-            "Assignment: open findings. The rounds of fixes ran out, and what the latest `root-cause` answer keeps is still in the code. Its verdicts and severities stand: read the code only for a finding that has no severity yet. Your answer is the list of these findings, the most severe first, each with its severity and `file:line`."
-          );
-          b.addAttachment(task.lastAnswer("root-cause"));
+          b.addInstruction(file("open-findings.md"));
+          b.addAttachment(task.answers("root-cause"));
           b.addAttachment(task.answers("review"));
-          b.addAttachment(task.lastAnswer("qa"));
+          b.addAttachment(task.answers("qa"));
         })
         .addOutcome("MINOR_ONLY", "every finding left is MINOR; the task goes on")
         .addOutcome("NEEDS_DECISION", "a BLOCKING finding is left; the owner decides")

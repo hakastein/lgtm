@@ -29,7 +29,7 @@ Pick the outcome from the brief's `Outcomes` list by the first source present: `
 
 ```markdown
 1. CODE | TESTS | STRUCTURE | OWNER — <the source, at `file:line`>
-   Findings: <round, number and severity of each it explains>
+   Findings: <round, number, severity and `file:line` of each it explains>
    Breaks: <the line of the task, the design or the rule>
    Removes it: <the fix that ends the class: the mistake to correct, the responsibility to move, the dependency to pass in, the rule to keep in one place; for OWNER, the options with their costs and your recommendation>
 Dropped: <finding numbers> — <the reason they share>; <a follow-up to propose, when there is one>

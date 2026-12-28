@@ -15,6 +15,7 @@ import (
 
 func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 	const defect = "task=NEEDS_FIX,tests=PASS"
+	const testDefect = "task=PASS,tests=NEEDS_FIX"
 	toDevelopment := []string{"DONE", "NO_TESTS", "DONE"}
 	developmentSteps := []string{"prepare", "design", "development"}
 	fourRounds := slices.Repeat([]string{defect, "FIX", "DONE"}, 4)
@@ -65,7 +66,7 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 		},
 		{
 			"minor findings left after four corrections of the tests go on to QA", "task.js",
-			slices.Concat(toDevelopment, slices.Repeat([]string{defect, "FIX_TESTS", "DONE", "DONE"}, 4), []string{defect, "FIX_TESTS", "MINOR_ONLY"}),
+			slices.Concat(toDevelopment, slices.Repeat([]string{testDefect, "FIX_TESTS", "DONE", "DONE"}, 4), []string{testDefect, "FIX_TESTS", "MINOR_ONLY"}),
 			slices.Concat(developmentSteps, slices.Repeat([]string{"review", "root-cause", "tests", "development"}, 4), []string{"review", "root-cause", "open-findings", "qa"}),
 		},
 		{
@@ -77,6 +78,11 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			"a supervised task with a blocking finding left goes to the owner", "supervised-task.js",
 			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{supervisedDefect, "FIX", "NEEDS_DECISION"}),
 			slices.Concat(supervisedDevelopmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "stuck"}),
+		},
+		{
+			"a supervised task with minor review findings left goes on to QA", "supervised-task.js",
+			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{supervisedDefect, "FIX", "MINOR_ONLY"}),
+			slices.Concat(supervisedDevelopmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "qa"}),
 		},
 		{
 			"a supervised task with minor QA findings left goes on to CI", "supervised-task.js",

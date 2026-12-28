@@ -56,7 +56,7 @@ exports.workflow = () => {
       rootCauseAnalyst
         .slot((b, task) => {
           b.addInstruction(file("root-cause.md"));
-          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line. LLaMer's `major` and `critical` are `BLOCKING`, its `minor` is `MINOR`.");
+          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));

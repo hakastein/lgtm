@@ -12,9 +12,9 @@ Read past the diff: what calls the changed code and what it calls. Confirm every
 The developer's answer is a claim to check against the diff: rate severity from the code alone. A defect the design prescribes is still a finding: mark it `design-mandated`. A finding of the same class as an earlier round: mark it `repeat`. State the broken requirement or invariant, how to reproduce it and what breaks if it stays; leave the fix to the developer.
 
 - `BLOCKING` — a requirement of the task, a decision of its design or a rule of the repository is broken, or real input or stored data gives a wrong result, a loss or a crash; a test passes while the behaviour it names is broken, or a behaviour the task names has no test; a test repeats what another test checks, or checks a rule through the whole program. Name the input or the line of the task.
-- `MINOR` — everything else: wording, names, structure, an input the task does not promise to handle. At most five, the ones worth most.
+- `MINOR` — everything else: wording, names, structure, an input the task does not promise to handle.
 
-Only a `BLOCKING` finding sends the task back.
+Every finding sends the task back to be fixed. The severity decides what happens to one still open when the rounds of fixes run out.
 
 On the pass `task`, check every acceptance criterion of the task by running what shows it; one that does not hold is `BLOCKING`.
 

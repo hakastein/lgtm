@@ -3,6 +3,7 @@ package pipeline_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,10 @@ import (
 
 func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 	const defect = "task=NEEDS_FIX,tests=PASS"
+	toDevelopment := []string{"DONE", "NO_TESTS", "DONE"}
+	developmentSteps := []string{"prepare", "design", "development"}
+	fourRounds := slices.Repeat([]string{defect, "FIX", "DONE"}, 4)
+	fourRoundsSteps := slices.Repeat([]string{"review", "root-cause", "development"}, 4)
 	for _, tc := range []struct {
 		name, file string
 		inputs     []string
@@ -40,9 +45,19 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			[]string{"prepare", "design", "development", "review", "root-cause", "qa", "root-cause", "ci"},
 		},
 		{
-			"the owner gets the task after four rounds of fixes", "task.js",
-			[]string{"DONE", "NO_TESTS", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX"},
-			[]string{"prepare", "design", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "stuck"},
+			"a blocking finding left after four rounds of fixes goes to the owner", "task.js",
+			slices.Concat(toDevelopment, fourRounds, []string{defect, "FIX", "NEEDS_DECISION"}),
+			slices.Concat(developmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "stuck"}),
+		},
+		{
+			"minor review findings left after four rounds of fixes go on to QA", "task.js",
+			slices.Concat(toDevelopment, fourRounds, []string{defect, "FIX", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "qa"}),
+		},
+		{
+			"minor QA findings left after four rounds of fixes go on to CI", "task.js",
+			slices.Concat(toDevelopment, fourRounds, []string{"PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, fourRoundsSteps, []string{"review", "qa", "root-cause", "open-findings", "ci"}),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

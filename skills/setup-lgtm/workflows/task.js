@@ -34,8 +34,8 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("root-cause"));
         })
         .as("task")
-        .addOutcome("PASS", "no BLOCKING finding; MINOR findings stay in the answer")
-        .addOutcome("NEEDS_FIX", "at least one BLOCKING finding"),
+        .addOutcome("PASS", "no findings")
+        .addOutcome("NEEDS_FIX", "at least one finding, BLOCKING or MINOR"),
       reviewer
         .slot((b, task) => {
           b.addInstruction("Assignment: pass: tests");
@@ -43,8 +43,8 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("tests"));
         })
         .as("tests")
-        .addOutcome("PASS", "no BLOCKING finding; MINOR findings stay in the answer")
-        .addOutcome("NEEDS_FIX", "at least one BLOCKING finding")
+        .addOutcome("PASS", "no findings")
+        .addOutcome("NEEDS_FIX", "at least one finding, BLOCKING or MINOR")
     )
   );
   build.addStep(
@@ -64,7 +64,7 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, only the `BLOCKING` ones count; its `MINOR` ones stay in the answer.");
+          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -76,6 +76,22 @@ exports.workflow = () => {
         .addOutcome("FIX_TESTS", "mistakes in a sound structure, some of them in tests; fix the tests first")
         .addOutcome("REDESIGN", "the structure is the source; the architect designs again within the given architecture")
         .addOutcome("NEEDS_DECISION", "the source is outside what the agents may change, or a finding is not settled; the owner decides")
+    )
+  );
+  build.addStep(
+    "open-findings",
+    new Step(
+      rootCauseAnalyst
+        .slot((b, task) => {
+          b.addInstruction(
+            "Assignment: open findings. The rounds of fixes ran out, and what the latest `root-cause` answer keeps is still in the code. Its verdicts and severities stand: read the code only for a finding that has no severity yet. Your answer is the list of these findings, the most severe first, each with its severity and `file:line`."
+          );
+          b.addAttachment(task.lastAnswer("root-cause"));
+          b.addAttachment(task.answers("review"));
+          b.addAttachment(task.lastAnswer("qa"));
+        })
+        .addOutcome("MINOR_ONLY", "every finding left is MINOR; the task goes on")
+        .addOutcome("NEEDS_DECISION", "a BLOCKING finding is left; the owner decides")
     )
   );
   build.addExit("verified");
@@ -96,12 +112,16 @@ exports.workflow = () => {
   build.addTransition("root-cause", "qa", "PASS", limit(4));
   build.addTransition("root-cause", "stuck", "PASS");
   build.addTransition("root-cause", "development", "FIX", limit(4));
-  build.addTransition("root-cause", "stuck", "FIX");
+  build.addTransition("root-cause", "open-findings", "FIX");
   build.addTransition("root-cause", "retest", "FIX_TESTS", limit(4));
-  build.addTransition("root-cause", "stuck", "FIX_TESTS");
+  build.addTransition("root-cause", "open-findings", "FIX_TESTS");
   build.addTransition("root-cause", "redesign", "REDESIGN", limit(4));
-  build.addTransition("root-cause", "stuck", "REDESIGN");
+  build.addTransition("root-cause", "open-findings", "REDESIGN");
   build.addTransition("root-cause", "stuck", "NEEDS_DECISION");
+  build.addTransition("open-findings", "verified", "MINOR_ONLY", sentByQa);
+  build.addTransition("open-findings", "qa", "MINOR_ONLY", limit(4));
+  build.addTransition("open-findings", "stuck", "MINOR_ONLY");
+  build.addTransition("open-findings", "stuck", "NEEDS_DECISION");
 
   const release = new Workflow("release");
   release.addStep(
@@ -158,6 +178,7 @@ exports.workflow = () => {
       b.addAttachment(task.answers("review"));
       b.addAttachment(task.lastAnswer("qa"));
       b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("open-findings"));
     })
       .addOutcome("LANDED", "pull request merged")
       .addOutcome("MINOR_FIX", "apply a minor fix and re-run CI")
@@ -245,6 +266,7 @@ exports.workflow = () => {
       b.addAttachment(task.lastAnswer("design"));
       b.addAttachment(task.answers("development"));
       b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("open-findings"));
       b.addAttachment(task.lastAnswer("ci"));
       b.addAttachment(task.lastAnswer("merge"));
     })

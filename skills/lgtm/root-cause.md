@@ -6,7 +6,9 @@ Read the task and its parent item, the owner's decisions in `Material`, `doctrin
 
 ## Which are real
 
-Confirm a finding by reading the code at the place it names. What worked on the target branch and no longer works is always real. Drop a finding when the code does not show what it says; when it asks for a test of a breakage that a test already catches; when the target branch behaves the same and the task does not ask to change it; when its input or environment is outside what the task, the design and the documentation promise; when it makes code or a comment read better without breaking a rule; or when the owner or an earlier round dropped it and nothing changed since. A dropped finding that is a real problem outside the task gets a follow-up to propose.
+Confirm a finding by reading the code at the place it names. What worked on the target branch and no longer works is always real. Drop a finding when the code does not show what it says; when it asks for a test of a breakage that a test already catches; when the target branch behaves the same and the task does not ask to change it; when its input or environment is outside what the task, the design and the documentation promise; or when the owner or an earlier round dropped it and nothing changed since. A dropped finding that is a real problem outside the task gets a follow-up to propose. A real finding is fixed whatever its severity.
+
+A kept finding has the severity its review gave it, corrected when the code shows another. One of QA is `BLOCKING` when a scenario or a requirement fails, a result is wrong or lost, or something that worked breaks, and `MINOR` otherwise.
 
 ## Where they come from
 
@@ -27,7 +29,7 @@ Pick the outcome from the brief's `Outcomes` list by the first source present: `
 
 ```markdown
 1. CODE | TESTS | STRUCTURE | OWNER — <the source, at `file:line`>
-   Findings: <round and number of each it explains>
+   Findings: <round, number and severity of each it explains>
    Breaks: <the line of the task, the design or the rule>
    Removes it: <the fix that ends the class: the mistake to correct, the responsibility to move, the dependency to pass in, the rule to keep in one place; for OWNER, the options with their costs and your recommendation>
 Dropped: <finding numbers> — <the reason they share>; <a follow-up to propose, when there is one>

@@ -59,7 +59,7 @@ const llamer = new Role("llamer", (b, task) => {
     "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file."
   );
   b.addInstruction(
-    "Your answer is the stdout file, otherwise unedited: pass it to the report as --file and the stderr file as --attach. The outcome is NEEDS_FIX when `findings` holds one of severity `major` or `critical`, or a finding is still open. Otherwise, when `ok` is false or `gaps` is not empty, report CANNOT with the failure or the gaps as the reason. Otherwise it is PASS."
+    "Your answer is the stdout file, otherwise unedited: pass it to the report as --file and the stderr file as --attach. The outcome is NEEDS_FIX when `findings` holds any finding, `minor` included, or a finding is still open. Otherwise, when `ok` is false or `gaps` is not empty, report CANNOT with the failure or the gaps as the reason. Otherwise it is PASS."
   );
   b.addLaunchInstruction(
     "Start this agent outside a sandbox (full access, network): llamer starts codex processes with a sandbox of their own, writes .llamer/ in the worktree, and `lgtm task report` writes the LGTM database."

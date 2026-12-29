@@ -1,12 +1,13 @@
 "use strict";
 
 const { Workflow, Step, Gate, limit, file } = require("lgtm");
-const { parentBranchRule, architect, rootCauseAnalyst, gitOps, testWriter, developer, llamer, qa, ci } = require("./roles");
+const { parentBranchRule, architect, rootCauseAnalyst, gitOps, testWriter, developer, reviewer, llamer, qa, ci } = require("./roles");
 
 const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
+const needsTests = (task) => task.history.filter((h) => h.step === "design").at(-1)?.outcome === "TESTS";
 
 exports.description =
-  "One ticket under the owner's control: design, tests, code, review, QA, CI, then the owner reviews the code of the pull request before it merges; for changes whose code the owner wants to know";
+  "One ticket under the owner's control: design, design review, tests, code, review, QA, CI, then the owner reviews the code of the pull request before it merges; for changes whose code the owner wants to know";
 
 exports.workflow = () => {
   const build = new Workflow("build");
@@ -31,11 +32,20 @@ exports.workflow = () => {
       llamer
         .slot((b, task) => {
           b.addAttachment(task.lastAnswer("prepare"));
-          b.addAttachment(task.lastAnswer("review"));
+          b.addAttachment(task.answers("review"));
           b.addAttachment(task.lastAnswer("root-cause"));
         })
-        .addOutcome("PASS", "LLaMer found nothing above minor, and no earlier finding is still open")
-        .addOutcome("NEEDS_FIX", "LLaMer reported major or critical findings, or an earlier one is still open")
+        .addOutcome("PASS", "LLaMer found nothing, and no earlier finding is still open")
+        .addOutcome("NEEDS_FIX", "LLaMer reported findings of any severity, or an earlier one is still open"),
+      reviewer
+        .slot((b, task) => {
+          b.addInstruction("Assignment: pass: architecture");
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.answers("root-cause"));
+        })
+        .as("architecture")
+        .addOutcome("PASS", "no findings")
+        .addOutcome("NEEDS_FIX", "at least one finding, BLOCKING or MINOR")
     )
   );
   build.addStep(
@@ -55,7 +65,9 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, the `major` and `critical` ones and the `# still open` lines count; its `minor` ones stay in the answer.");
+          b.addInstruction(
+            "Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line. LLaMer's `major` and `critical` are `BLOCKING`, its `minor` is `MINOR` (upgraded to `BLOCKING` when it breaks `module-design`, `test-design` or `doctrine.md`)."
+          );
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -69,6 +81,20 @@ exports.workflow = () => {
         .addOutcome("NEEDS_DECISION", "the source is outside what the agents may change, or a finding is not settled; the owner decides")
     )
   );
+  build.addStep(
+    "open-findings",
+    new Step(
+      rootCauseAnalyst
+        .slot((b, task) => {
+          b.addInstruction("Assignment: open findings");
+          b.addAttachment(task.answers("root-cause"));
+          b.addAttachment(task.answers("review"));
+          b.addAttachment(task.answers("qa"));
+        })
+        .addOutcome("MINOR_ONLY", "every finding left is MINOR; the task goes on")
+        .addOutcome("NEEDS_DECISION", "a BLOCKING finding is left; the owner decides")
+    )
+  );
   build.addExit("verified");
   build.addExit("retest");
   build.addExit("redesign");
@@ -79,20 +105,24 @@ exports.workflow = () => {
   build.addTransition("development", "stuck", "TESTS_DO_NOT_FIT");
   build.addTransition("development", "redesign", "DESIGN_DOES_NOT_FIT", limit(4));
   build.addTransition("development", "stuck", "DESIGN_DOES_NOT_FIT");
-  build.addTransition("review", "qa", "PASS");
-  build.addTransition("review", "root-cause", "NEEDS_FIX");
+  build.addTransition("review", "qa", (r) => r.all("PASS"), "PASS");
+  build.addTransition("review", "root-cause", (r) => r.any("NEEDS_FIX"), "NEEDS_FIX");
   build.addTransition("qa", "verified", "PASS");
   build.addTransition("qa", "root-cause", "NEEDS_FIX");
   build.addTransition("root-cause", "verified", "PASS", sentByQa);
   build.addTransition("root-cause", "qa", "PASS", limit(4));
   build.addTransition("root-cause", "stuck", "PASS");
   build.addTransition("root-cause", "development", "FIX", limit(4));
-  build.addTransition("root-cause", "stuck", "FIX");
+  build.addTransition("root-cause", "open-findings", "FIX");
   build.addTransition("root-cause", "retest", "FIX_TESTS", limit(4));
-  build.addTransition("root-cause", "stuck", "FIX_TESTS");
+  build.addTransition("root-cause", "open-findings", "FIX_TESTS");
   build.addTransition("root-cause", "redesign", "REDESIGN", limit(4));
-  build.addTransition("root-cause", "stuck", "REDESIGN");
+  build.addTransition("root-cause", "open-findings", "REDESIGN");
   build.addTransition("root-cause", "stuck", "NEEDS_DECISION");
+  build.addTransition("open-findings", "verified", "MINOR_ONLY", sentByQa);
+  build.addTransition("open-findings", "qa", "MINOR_ONLY", limit(4));
+  build.addTransition("open-findings", "stuck", "MINOR_ONLY");
+  build.addTransition("open-findings", "stuck", "NEEDS_DECISION");
 
   const release = new Workflow("release");
   release.addStep(
@@ -137,6 +167,7 @@ exports.workflow = () => {
       b.addAttachment(task.answers("review"));
       b.addAttachment(task.lastAnswer("qa"));
       b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("open-findings"));
     })
       .addOutcome("LANDED", "the owner accepts the code and the pull request is merged")
       .addOutcome("MINOR_FIX", "apply a minor fix and re-run CI")
@@ -190,6 +221,7 @@ exports.workflow = () => {
             "The decisions of the parent item and of the owner are the architecture this task fits into. Read them first and design within them. Work that belongs to a neighbouring ticket stays there. The target branch works after this ticket alone: a behaviour that is not complete stays out of the users' reach, and a change that breaks callers puts the new form beside the old one until a later ticket removes it."
           );
           b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.answers("design-review"));
           b.addAttachment(task.lastAnswer("tests"));
           b.addAttachment(task.lastAnswer("development"));
           b.addAttachment(task.answers("root-cause"));
@@ -197,6 +229,19 @@ exports.workflow = () => {
         .addOutcome("TESTS", "the design is ready and names behaviour that needs new or changed tests")
         .addOutcome("NO_TESTS", "the design is ready and changes no behaviour that existing tests leave uncovered")
         .addOutcome("NEEDS_DECISION", "the task does not fit the given architecture, contradicts the code or is several tasks; the owner decides")
+    )
+  );
+  wf.addStep(
+    "design-review",
+    new Step(
+      reviewer
+        .slot((b, task) => {
+          b.addInstruction("Assignment: pass: design");
+          b.addAttachment(task.lastAnswer("design"));
+        })
+        .as("architecture")
+        .addOutcome("PASS", "module boundaries, dependency DAG, encapsulation, state ownership and scale hold")
+        .addOutcome("NEEDS_FIX", "at least one architectural or maintainability finding in the design")
     )
   );
   wf.addStep(
@@ -221,8 +266,10 @@ exports.workflow = () => {
         "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the design asked, no design is in force yet, and the way on is REDESIGN."
       );
       b.addAttachment(task.lastAnswer("design"));
+      b.addAttachment(task.answers("design-review"));
       b.addAttachment(task.answers("development"));
       b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("open-findings"));
       b.addAttachment(task.lastAnswer("ci"));
     })
       .addOutcome("RETRY", "back to development with the owner's decision")
@@ -241,9 +288,13 @@ exports.workflow = () => {
   wf.setStartStep("prepare");
 
   wf.addTransition("prepare", "design", "DONE");
-  wf.addTransition("design", "tests", "TESTS");
-  wf.addTransition("design", "build", "NO_TESTS");
+  wf.addTransition("design", "design-review", "TESTS");
+  wf.addTransition("design", "design-review", "NO_TESTS");
   wf.addTransition("design", "stuck", "NEEDS_DECISION");
+  wf.addTransition("design-review", "tests", "PASS", needsTests);
+  wf.addTransition("design-review", "build", "PASS", "PASS (no new tests)");
+  wf.addTransition("design-review", "design", "NEEDS_FIX", limit(4));
+  wf.addTransition("design-review", "stuck", "NEEDS_FIX");
   wf.addTransition("tests", "build", "DONE");
   wf.addTransition("tests", "design", "DESIGN_DOES_NOT_FIT", limit(4));
   wf.addTransition("tests", "stuck", "DESIGN_DOES_NOT_FIT");

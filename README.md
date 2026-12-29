@@ -77,7 +77,7 @@ go install github.com/hakastein/lgtm/cmd/lgtm@latest
 
 ## Quick start
 
-1. Invoke the `setup-lgtm` skill. It inspects your harnesses, skills, and repository, proposes JavaScript workflows and YAML settings, writes them once you approve, configures `lgtm hook` in your chosen harnesses, starts the run with `lgtm run start`, and verifies everything with `lgtm check`.
+1. Invoke the `setup-lgtm` skill. It inspects your harnesses, skills, and repository, describes the process it proposes for each kind of work there, asks for the settings it could not find, writes the JavaScript workflows and YAML settings once you approve, configures `lgtm hook` in your chosen harnesses, starts the run with `lgtm run start`, and verifies everything with `lgtm check`.
 2. Invoke the `lgtm` skill with your tasks.
 
 The smallest working example that passes `lgtm check` (one minimal `lgtm.yaml` and one minimal `.lgtm/workflows/task.js`):

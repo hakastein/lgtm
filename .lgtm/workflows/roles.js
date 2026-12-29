@@ -60,7 +60,7 @@ const llamer = new Role("llamer", (b, task) => {
     `Run LLaMer once, in Worktree, and report its result; judging and fixing the findings is the work of other steps. Fetch the remote first. Command: llamer --config "${task.repo}/.llamer.json" --head HEAD <range> --task "${task.taskFile}"`
   );
   b.addInstruction(
-    "The range is what no round has read yet. With no earlier review answer in Attachments it is `--exclude \"origin/<target branch>\"`, the target branch being `Base:` in the answer of `prepare`. With one it is `--base <head of the latest review answer>`, or the first form when the target branch was merged into the task branch after that head."
+    "The range is what no round has read yet. With no earlier LLaMer answer in Attachments it is `--exclude \"origin/<target branch>\"`, the target branch being `Base:` in the answer of `prepare`. With one it is `--base <head of the latest LLaMer answer>`, or the first form when the target branch was merged into the task branch after that head."
   );
   b.addInstruction(
     "LLaMer sees only the range. With an earlier `root-cause` answer in Attachments, read the code at HEAD yourself at the place of each finding that answer sent to a fix. Append one that is still there to your answer after the output, as a YAML comment line `# still open: <finding>`."

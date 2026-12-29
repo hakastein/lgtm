@@ -14,7 +14,7 @@ A kept finding has the severity its review gave it, corrected when the code show
 
 For every real finding of the step that sent the task here, name what made it possible, at `file:line`, and put findings with one source together. Earlier rounds show whether a source repeats. Ask of each source: after a correct fix at that place, does the whole class end, or does the next input, caller or state bring the next finding?
 
-Signs that the structure is the source: a rule repeated in several places; a module that builds its own dependencies or knows who calls it; one fact stored twice; an abstraction that needs a special case per input; a finding caused by the fix of the round before; a rule that a test can reach only by running the whole program.
+Signs that the structure is the source: a broken principle of the skill `software-design`, also where the design prescribes it; a rule repeated in several places; a module that builds its own dependencies or knows who calls it; one fact stored twice; an abstraction that needs a special case per input; a finding caused by the fix of the round before; a rule that a test can reach only by running the whole program.
 
 | Source | When |
 |---|---|

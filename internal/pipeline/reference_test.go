@@ -14,14 +14,18 @@ import (
 )
 
 func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
-	const defect = "task=NEEDS_FIX,tests=PASS"
-	const testDefect = "task=PASS,tests=NEEDS_FIX"
-	toDevelopment := []string{"DONE", "NO_TESTS", "DONE"}
-	developmentSteps := []string{"prepare", "design", "development"}
+	const (
+		defect           = "task=NEEDS_FIX,tests=PASS,architecture=PASS"
+		archDefect       = "task=PASS,tests=PASS,architecture=NEEDS_FIX"
+		testDefect       = "task=PASS,tests=NEEDS_FIX,architecture=PASS"
+		supervisedDefect = "task=NEEDS_FIX,tests=PASS,architecture=PASS,security-check=PASS"
+		unsoundDesign    = "design=NEEDS_FIX,lead=DONE,security-assessment=DONE"
+	)
+	toDevelopment := []string{"DONE", "NO_TESTS", "PASS", "DONE"}
+	developmentSteps := []string{"prepare", "design", "design-review", "development"}
 	fourRounds := slices.Repeat([]string{defect, "FIX", "DONE"}, 4)
 	fourRoundsSteps := slices.Repeat([]string{"review", "root-cause", "development"}, 4)
-	const supervisedDefect = "task=NEEDS_FIX,tests=PASS,security-check=PASS"
-	toSupervisedDevelopment := []string{"DONE", "DONE", "DONE,DONE", "APPROVED_NO_TESTS", "DONE"}
+	toSupervisedDevelopment := []string{"DONE", "DONE", "design=PASS,lead=DONE,security-assessment=DONE", "APPROVED_NO_TESTS", "DONE"}
 	supervisedDevelopmentSteps := []string{"prepare", "design", "design-review", "approval", "development"}
 	fourSupervisedRounds := slices.Repeat([]string{supervisedDefect, "FIX", "DONE"}, 4)
 	for _, tc := range []struct {
@@ -40,14 +44,44 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			[]string{"prepare", "verify", "ci"},
 		},
 		{
+			"design review sends an unsound design back before tests are written", "task.js",
+			[]string{"DONE", "TESTS", "NEEDS_FIX", "TESTS", "PASS"},
+			[]string{"prepare", "design", "design-review", "design", "design-review", "tests"},
+		},
+		{
+			"design review in supervised-task sends an unsound design back before owner approval", "supervised-task.js",
+			[]string{"DONE", "DONE", unsoundDesign, "DONE", "design=PASS,lead=DONE,security-assessment=DONE"},
+			[]string{"prepare", "design", "design-review", "design", "design-review", "approval"},
+		},
+		{
+			"a design still unsound after four redesigns goes to the owner", "task.js",
+			slices.Concat([]string{"DONE", "TESTS"}, slices.Repeat([]string{"NEEDS_FIX", "TESTS"}, 4), []string{"NEEDS_FIX"}),
+			slices.Concat([]string{"prepare", "design"}, slices.Repeat([]string{"design-review", "design"}, 4), []string{"design-review", "stuck"}),
+		},
+		{
+			"a supervised design still unsound after four redesigns goes to owner approval", "supervised-task.js",
+			slices.Concat([]string{"DONE", "DONE"}, slices.Repeat([]string{unsoundDesign, "DONE"}, 4), []string{unsoundDesign}),
+			slices.Concat([]string{"prepare", "design"}, slices.Repeat([]string{"design-review", "design"}, 4), []string{"design-review", "approval"}),
+		},
+		{
+			"an architectural finding alone sends a supervised task to root-cause", "supervised-task.js",
+			slices.Concat(toSupervisedDevelopment, []string{"task=PASS,tests=PASS,architecture=NEEDS_FIX,security-check=PASS"}),
+			slices.Concat(supervisedDevelopmentSteps, []string{"review", "root-cause"}),
+		},
+		{
 			"dropped review findings leave QA to do", "task.js",
-			[]string{"DONE", "NO_TESTS", "DONE", defect, "PASS"},
-			[]string{"prepare", "design", "development", "review", "root-cause", "qa"},
+			[]string{"DONE", "NO_TESTS", "PASS", "DONE", defect, "PASS"},
+			[]string{"prepare", "design", "design-review", "development", "review", "root-cause", "qa"},
+		},
+		{
+			"architectural review findings route through root-cause to redesign", "task.js",
+			[]string{"DONE", "NO_TESTS", "PASS", "DONE", archDefect, "REDESIGN"},
+			[]string{"prepare", "design", "design-review", "development", "review", "root-cause", "design"},
 		},
 		{
 			"dropped QA findings leave nothing to do before CI", "task.js",
-			[]string{"DONE", "NO_TESTS", "DONE", defect, "PASS", "NEEDS_FIX", "PASS"},
-			[]string{"prepare", "design", "development", "review", "root-cause", "qa", "root-cause", "ci"},
+			[]string{"DONE", "NO_TESTS", "PASS", "DONE", defect, "PASS", "NEEDS_FIX", "PASS"},
+			[]string{"prepare", "design", "design-review", "development", "review", "root-cause", "qa", "root-cause", "ci"},
 		},
 		{
 			"a blocking finding left after four rounds of fixes goes to the owner", "task.js",
@@ -56,12 +90,12 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 		},
 		{
 			"minor review findings left after four rounds of fixes go on to QA, also when QA saw an earlier round", "task.js",
-			slices.Concat(toDevelopment, []string{"PASS,PASS", "NEEDS_FIX", "FIX", "DONE"}, fourRounds[3:], []string{defect, "FIX", "MINOR_ONLY"}),
+			slices.Concat(toDevelopment, []string{"PASS,PASS,PASS", "NEEDS_FIX", "FIX", "DONE"}, fourRounds[3:], []string{defect, "FIX", "MINOR_ONLY"}),
 			slices.Concat(developmentSteps, []string{"review", "qa", "root-cause", "development"}, fourRoundsSteps[3:], []string{"review", "root-cause", "open-findings", "qa"}),
 		},
 		{
 			"minor QA findings left after four rounds of fixes go on to CI", "task.js",
-			slices.Concat(toDevelopment, fourRounds, []string{"PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
+			slices.Concat(toDevelopment, fourRounds, []string{"PASS,PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
 			slices.Concat(developmentSteps, fourRoundsSteps, []string{"review", "qa", "root-cause", "open-findings", "ci"}),
 		},
 		{
@@ -71,8 +105,8 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 		},
 		{
 			"minor findings left after four redesigns go on to QA", "task.js",
-			slices.Concat(toDevelopment, slices.Repeat([]string{defect, "REDESIGN", "NO_TESTS", "DONE"}, 4), []string{defect, "REDESIGN", "MINOR_ONLY"}),
-			slices.Concat(developmentSteps, slices.Repeat([]string{"review", "root-cause", "design", "development"}, 4), []string{"review", "root-cause", "open-findings", "qa"}),
+			slices.Concat(toDevelopment, slices.Repeat([]string{defect, "REDESIGN", "NO_TESTS", "PASS", "DONE"}, 4), []string{defect, "REDESIGN", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, slices.Repeat([]string{"review", "root-cause", "design", "design-review", "development"}, 4), []string{"review", "root-cause", "open-findings", "qa"}),
 		},
 		{
 			"a supervised task with a blocking finding left goes to the owner", "supervised-task.js",
@@ -86,7 +120,7 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 		},
 		{
 			"a supervised task with minor QA findings left goes on to CI", "supervised-task.js",
-			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{"PASS,PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
+			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{"PASS,PASS,PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
 			slices.Concat(supervisedDevelopmentSteps, fourRoundsSteps, []string{"review", "qa", "root-cause", "open-findings", "ci"}),
 		},
 	} {

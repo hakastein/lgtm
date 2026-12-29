@@ -6,7 +6,7 @@ const { architect, lead, security, rootCauseAnalyst, gitOps, testWriter, develop
 const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
 
 exports.description =
-  "One ticket under the owner's control: design, tests, code, review, QA, CI, then the owner reviews the code of the pull request before it merges; for changes whose code the owner wants to know";
+  "One ticket under the owner's control: design, design review, tests, code, review, QA, CI, then the owner reviews the code of the pull request before it merges; for changes whose code the owner wants to know";
 
 exports.workflow = () => {
   const build = new Workflow("build");
@@ -43,6 +43,15 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("tests"));
         })
         .as("tests")
+        .addOutcome("PASS", "no findings")
+        .addOutcome("NEEDS_FIX", "at least one finding, BLOCKING or MINOR"),
+      reviewer
+        .slot((b, task) => {
+          b.addInstruction("Assignment: pass: architecture, over the whole branch on every round");
+          b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.answers("root-cause"));
+        })
+        .as("architecture")
         .addOutcome("PASS", "no findings")
         .addOutcome("NEEDS_FIX", "at least one finding, BLOCKING or MINOR"),
       security
@@ -238,6 +247,14 @@ exports.workflow = () => {
   wf.addStep(
     "design-review",
     new Step(
+      reviewer
+        .slot((b, task) => {
+          b.addInstruction("Assignment: pass: design");
+          b.addAttachment(task.lastAnswer("design"));
+        })
+        .as("design")
+        .addOutcome("PASS", "module boundaries, dependency DAG, encapsulation, state ownership and scale hold")
+        .addOutcome("NEEDS_FIX", "at least one architectural or maintainability finding in the design"),
       lead
         .slot((b, task) => b.addAttachment(task.lastAnswer("design")))
         .addOutcome("DONE", "lead review complete"),
@@ -284,6 +301,7 @@ exports.workflow = () => {
         "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the design asked, no design is in force yet, and the way on is REDESIGN."
       );
       b.addAttachment(task.lastAnswer("design"));
+      b.addAttachment(task.answers("design-review"));
       b.addAttachment(task.answers("development"));
       b.addAttachment(task.answers("root-cause"));
       b.addAttachment(task.lastAnswer("open-findings"));
@@ -306,7 +324,9 @@ exports.workflow = () => {
 
   wf.addTransition("prepare", "design", "DONE");
   wf.addTransition("design", "design-review", "DONE");
-  wf.addTransition("design-review", "approval", "DONE");
+  wf.addTransition("design-review", "approval", (r) => r.of("design").all("PASS"), "PASS");
+  wf.addTransition("design-review", "design", (r) => r.of("design").any("NEEDS_FIX"), limit(4), "NEEDS_FIX");
+  wf.addTransition("design-review", "approval", (r) => r.of("design").any("NEEDS_FIX"), "NEEDS_FIX");
   wf.addTransition("approval", "tests", "APPROVED");
   wf.addTransition("approval", "build", "APPROVED_NO_TESTS");
   wf.addTransition("approval", "design", "CHANGES_REQUESTED");

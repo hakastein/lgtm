@@ -67,7 +67,7 @@ Every step `lgtm` prints has a `kind`:
 ### Worktrees and diffs
 
 - Pass the `worktree` path `lgtm` prints in the brief when present; a role runs commands in `Worktree` only when that directory exists, and otherwise in the repository.
-- For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief (round 1: merge-base of target branch and `HEAD` to `HEAD`; later rounds: previous reviewed commit to `HEAD`, resetting to merge-base if the target branch was merged since).
+- For roles judging a branch diff, pass `Commits: <base>..<head>` in the brief: `<merge-base of target branch and HEAD>..HEAD` on round 1, after merging the target branch, and on every round of an assignment over the whole branch; `<previous reviewed commit>..HEAD` on other later rounds.
 - When the target branch moves, let the workflow's git/CI steps detect and route conflicts; do not merge or edit branches yourself.
 
 ## Run directory

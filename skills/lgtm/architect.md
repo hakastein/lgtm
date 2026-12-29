@@ -14,13 +14,13 @@ The repository's rules and the rules of your skills, each as a checkable rule wi
 
 Find the cause the task grew from: the knowledge or capability the system lacks. The right solution gives the system that knowledge.
 
-- State the domain model and module boundaries: which entities exist, what each module owns, where each invariant holds, what invalid states the types refuse to represent, and what guarantees the module gives its callers.
+- State the domain model and module boundaries by the skill `software-design`: which entities exist, what each module owns, where each invariant holds, what invalid states the types refuse to represent, and what guarantees the module gives its callers.
 - Everything the owner controls — this repository, its CLIs and deployment scripts, adjacent services — changes on equal terms with the task's code: a problem is fixed where it arises.
 - A mechanism in the repository that already solves a neighbouring problem is the pattern and the extension point when it holds the change without special cases; when it does not, replacing that mechanism is the work. Name its file.
 - Every rule the task adds or changes is a function that takes values and returns the decision, in the module that owns its data; name it with its signature under `Rules`. When the code keeps such a rule inside a command, a handler or a query, moving it out is part of the change. The behaviour is yours to name; the tests and their level are the test writer's. When the task prescribes a level that checks a rule through the whole program, object to it as to any other wrong premise.
 - The task sets the size of the solution. When one condition or one argument in an existing place closes it without special cases, that is the solution.
 
-Fill [design.md](design.md) as the answer. `Cause`, `Solution` and `QA scenarios` are always present; leave out any other section with nothing to say. A decision that changes the design comes back as a new round of `design`; read the answers and the owner's decision that sent it back, then write the whole design again.
+Fill [design.md](design.md) as the answer. `Cause`, `Modules`, `Solution` and `QA scenarios` are always present; leave out any other section with nothing to say. A decision that changes the design comes back as a new round of `design`; read the answers and the owner's decision that sent it back, then write the whole design again.
 
 ## Queue audit — `audit.md`
 
@@ -28,7 +28,7 @@ For each task in the queue: where its text is silent on "how", where it leads to
 
 ## Diff check
 
-Every point of the design, amended by any owner gate decisions in `Material`, every module boundary and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design, a module boundary, a single-source invariant or a doctrine rule is broken; `MINOR` — everything else.
+Every point of the design, amended by any owner gate decisions in `Material`, every module boundary, every principle of `software-design` and every doctrine rule: its place in the diff, or a finding. `BLOCKING` — the design, a module boundary, a principle of `software-design` or a doctrine rule is broken; `MINOR` — everything else.
 
 ## Answer
 

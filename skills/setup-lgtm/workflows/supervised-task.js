@@ -252,7 +252,7 @@ exports.workflow = () => {
           b.addInstruction("Assignment: pass: design");
           b.addAttachment(task.lastAnswer("design"));
         })
-        .as("architecture")
+        .as("design")
         .addOutcome("PASS", "module boundaries, dependency DAG, encapsulation, state ownership and scale hold")
         .addOutcome("NEEDS_FIX", "at least one architectural or maintainability finding in the design"),
       lead
@@ -324,9 +324,9 @@ exports.workflow = () => {
 
   wf.addTransition("prepare", "design", "DONE");
   wf.addTransition("design", "design-review", "DONE");
-  wf.addTransition("design-review", "approval", (r) => r.of("architecture").all("PASS"), "PASS");
-  wf.addTransition("design-review", "design", (r) => r.of("architecture").any("NEEDS_FIX"), limit(4), "NEEDS_FIX");
-  wf.addTransition("design-review", "approval", (r) => r.of("architecture").any("NEEDS_FIX"), "NEEDS_FIX");
+  wf.addTransition("design-review", "approval", (r) => r.of("design").all("PASS"), "PASS");
+  wf.addTransition("design-review", "design", (r) => r.of("design").any("NEEDS_FIX"), limit(4), "NEEDS_FIX");
+  wf.addTransition("design-review", "approval", (r) => r.of("design").any("NEEDS_FIX"), "NEEDS_FIX");
   wf.addTransition("approval", "tests", "APPROVED");
   wf.addTransition("approval", "build", "APPROVED_NO_TESTS");
   wf.addTransition("approval", "design", "CHANGES_REQUESTED");

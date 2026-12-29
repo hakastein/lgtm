@@ -238,7 +238,7 @@ exports.workflow = () => {
           b.addInstruction("Assignment: pass: design");
           b.addAttachment(task.lastAnswer("design"));
         })
-        .as("architecture")
+        .as("design")
         .addOutcome("PASS", "module boundaries, dependency DAG, encapsulation, state ownership and scale hold")
         .addOutcome("NEEDS_FIX", "at least one architectural or maintainability finding in the design")
     )

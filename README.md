@@ -168,7 +168,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | [`test-writer`](skills/lgtm/test-writer.md) | `task`: `tests` | writes failing tests for the task's behaviour before production code |
 | [`developer`](skills/lgtm/developer.md) | `task`: `development`, `minor-fix` | implements production code until tests pass; applies minor fixes ([minor-fix.md](skills/lgtm/minor-fix.md)) without helpers; merges the target branch and resolves conflicts |
 | [`writer`](skills/lgtm/writer.md) | helper of `developer` | writes documentation, comments, and messages for people, true to the code |
-| [`reviewer`](skills/lgtm/reviewer.md) | `task`: `design-review` (`architecture`), `review` (`task`, `tests`, `architecture`) | checks the design's module boundaries, dependency DAG, encapsulation and scale before tests (`design`), and judges the branch on task requirements (`task`), test ownership (`tests`) and whole-branch module architecture (`architecture`) |
+| [`reviewer`](skills/lgtm/reviewer.md) | `task`: `design-review` (`design`), `review` (`task`, `tests`, `architecture`) | checks the design's module boundaries, dependency DAG, encapsulation and scale before tests (`design`), and judges the branch on task requirements (`task`), test ownership (`tests`) and whole-branch module architecture (`architecture`) |
 | [`qa`](skills/lgtm/qa.md) | `task`: `qa`; `acceptance`: `verify` | exercises the built result like its consumer and attaches evidence |
 | [`ci`](skills/lgtm/ci.md) | `task`: `ci`; `acceptance`: `ci`, for a parent item with a branch of its own | pushes commits, manages the pull request, checks for target-branch conflicts, and reports CI results |
 

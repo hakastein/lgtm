@@ -19,12 +19,13 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 		archDefect       = "task=PASS,tests=PASS,architecture=NEEDS_FIX"
 		testDefect       = "task=PASS,tests=NEEDS_FIX,architecture=PASS"
 		supervisedDefect = "task=NEEDS_FIX,tests=PASS,architecture=PASS,security-check=PASS"
+		unsoundDesign    = "design=NEEDS_FIX,lead=DONE,security-assessment=DONE"
 	)
 	toDevelopment := []string{"DONE", "NO_TESTS", "PASS", "DONE"}
 	developmentSteps := []string{"prepare", "design", "design-review", "development"}
 	fourRounds := slices.Repeat([]string{defect, "FIX", "DONE"}, 4)
 	fourRoundsSteps := slices.Repeat([]string{"review", "root-cause", "development"}, 4)
-	toSupervisedDevelopment := []string{"DONE", "DONE", "architecture=PASS,lead=DONE,security-assessment=DONE", "APPROVED_NO_TESTS", "DONE"}
+	toSupervisedDevelopment := []string{"DONE", "DONE", "design=PASS,lead=DONE,security-assessment=DONE", "APPROVED_NO_TESTS", "DONE"}
 	supervisedDevelopmentSteps := []string{"prepare", "design", "design-review", "approval", "development"}
 	fourSupervisedRounds := slices.Repeat([]string{supervisedDefect, "FIX", "DONE"}, 4)
 	for _, tc := range []struct {
@@ -49,8 +50,23 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 		},
 		{
 			"design review in supervised-task sends an unsound design back before owner approval", "supervised-task.js",
-			[]string{"DONE", "DONE", "architecture=NEEDS_FIX,lead=DONE,security-assessment=DONE", "DONE", "architecture=PASS,lead=DONE,security-assessment=DONE"},
+			[]string{"DONE", "DONE", unsoundDesign, "DONE", "design=PASS,lead=DONE,security-assessment=DONE"},
 			[]string{"prepare", "design", "design-review", "design", "design-review", "approval"},
+		},
+		{
+			"a design still unsound after four redesigns goes to the owner", "task.js",
+			slices.Concat([]string{"DONE", "TESTS"}, slices.Repeat([]string{"NEEDS_FIX", "TESTS"}, 4), []string{"NEEDS_FIX"}),
+			slices.Concat([]string{"prepare", "design"}, slices.Repeat([]string{"design-review", "design"}, 4), []string{"design-review", "stuck"}),
+		},
+		{
+			"a supervised design still unsound after four redesigns goes to owner approval", "supervised-task.js",
+			slices.Concat([]string{"DONE", "DONE"}, slices.Repeat([]string{unsoundDesign, "DONE"}, 4), []string{unsoundDesign}),
+			slices.Concat([]string{"prepare", "design"}, slices.Repeat([]string{"design-review", "design"}, 4), []string{"design-review", "approval"}),
+		},
+		{
+			"an architectural finding alone sends a supervised task to root-cause", "supervised-task.js",
+			slices.Concat(toSupervisedDevelopment, []string{"task=PASS,tests=PASS,architecture=NEEDS_FIX,security-check=PASS"}),
+			slices.Concat(supervisedDevelopmentSteps, []string{"review", "root-cause"}),
 		},
 		{
 			"dropped review findings leave QA to do", "task.js",

@@ -151,7 +151,7 @@ Every key, path, and command contract: [SETTINGS.md](skills/setup-lgtm/SETTINGS.
 | [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: universal workflow principles, interview, briefs, owner gates |
 | [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | writes JavaScript workflows and lean YAML settings, installs hooks, runs `lgtm check` |
 | [`domain-naming`](skills/domain-naming/SKILL.md) | role skill: established open-source engineering terminology over conversational phrasing |
-| [`module-design`](skills/module-design/SKILL.md) | role skill: single-responsibility deep modules, acyclic dependencies, encapsulation, single state owner and hot-path scale |
+| [`software-design`](skills/software-design/SKILL.md) | role skill: the principles by which code is designed, written and reviewed |
 | [`test-design`](skills/test-design/SKILL.md) | role skill: rules as functions, and each behaviour tested once, at the level that owns it |
 
 **Roles of the reference workflows**

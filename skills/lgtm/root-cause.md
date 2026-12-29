@@ -14,13 +14,13 @@ A kept finding has the severity its review gave it, corrected when the code show
 
 For every real finding of the step that sent the task here, name what made it possible, at `file:line`, and put findings with one source together. Earlier rounds show whether a source repeats. Ask of each source: after a correct fix at that place, does the whole class end, or does the next input, caller or state bring the next finding?
 
-Signs that the structure (`module-design`) is the source — including `design-mandated` findings where the design itself prescribed the fault: a module mixing unrelated responsibilities or growing into a multi-concern dump; a cycle between modules/hooks or a mutable callback ref / proxy context bridging a cycle or memoization; a rule repeated in several places; a module that builds its own dependencies or knows how its caller renders or invokes it; internals or knobs exported only for tests; one fact stored in multiple places kept in sync; a shallow pass-through wrapper or abstraction needing a special case per input; avoidable $O(N)$ hot-path work; a finding caused by the fix of the round before; a rule that a test can reach only by running the whole program.
+Signs that the structure is the source: a broken principle of the skill `software-design`, also where the design prescribes it; a rule repeated in several places; a module that builds its own dependencies or knows who calls it; one fact stored twice; an abstraction that needs a special case per input; a finding caused by the fix of the round before; a rule that a test can reach only by running the whole program.
 
 | Source | When |
 |---|---|
-| `CODE` | a mistake in a sound structure: a local fix within the current design ends it |
-| `TESTS` | a test is wrong, checks internals, repeats another or stands at a level that does not own the behaviour, or a behaviour the task names has no test; name the level by `test-design` |
-| `STRUCTURE` | the design or the code splits responsibilities, dependencies, visibility or state ownership wrongly (`module-design`), and a revised design within the architecture the parent item and the owner set removes the source |
+| `CODE` | a mistake in a sound structure: a correct fix ends it |
+| `TESTS` | a test is wrong, checks internals, repeats another or stands at a level that does not own the behaviour, or a behaviour the task names has no test; name the level by the skill `test-design` |
+| `STRUCTURE` | the design or the code splits the responsibility wrongly, and a design within the architecture the parent item and the owner set removes the source |
 | `OWNER` | only a departure from that architecture or from the task removes the source, or the texts do not settle whether the finding is real |
 
 Pick the outcome from the brief's `Outcomes` list by the first source present: `OWNER`, `STRUCTURE`, `TESTS`, `CODE`; the passing outcome when every finding is dropped.
@@ -31,6 +31,6 @@ Pick the outcome from the brief's `Outcomes` list by the first source present: `
 1. CODE | TESTS | STRUCTURE | OWNER — <the source, at `file:line`>
    Findings: <round, number, severity and `file:line` of each it explains>
    Breaks: <the line of the task, the design or the rule>
-   Removes it: <the fix that ends the class: the mistake to correct, the responsibility to split or merge, the cycle/workaround to remove, the dependency to pass in, the rule or state to keep in one place; for OWNER, the options with their costs and your recommendation>
+   Removes it: <the fix that ends the class: the mistake to correct, the responsibility to move, the dependency to pass in, the rule to keep in one place; for OWNER, the options with their costs and your recommendation>
 Dropped: <finding numbers> — <the reason they share>; <a follow-up to propose, when there is one>
 ```

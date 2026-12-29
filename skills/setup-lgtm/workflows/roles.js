@@ -9,14 +9,14 @@ const writer = new Role("writer", (b) => {
 
 const architect = new Role("architect", (b) => {
   b.addInstruction(file("architect.md"));
-  b.addSkill("module-design");
+  b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
 const lead = new Role("lead", (b) => {
   b.addInstruction(file("lead.md"));
-  b.addSkill("module-design");
+  b.addSkill("software-design");
   b.addSkill("domain-naming");
 });
 
@@ -29,7 +29,7 @@ const gitOps = new Role("git-ops", (b) => {
 });
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
-  b.addSkill("module-design");
+  b.addSkill("software-design");
   b.addSkill("test-design");
 });
 
@@ -41,14 +41,14 @@ const testWriter = new Role("test-writer", (b) => {
 
 const developer = new Role("developer", (b) => {
   b.addInstruction(file("developer.md"));
-  b.addSkill("module-design");
+  b.addSkill("software-design");
   b.addSkill("domain-naming");
   b.addHelper(writer);
 });
 
 const reviewer = new Role("reviewer", (b) => {
   b.addInstruction(file("reviewer.md"));
-  b.addSkill("module-design");
+  b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
 });

@@ -27,11 +27,11 @@ func TestSummaryOfARunGivesItsTotalsAndARowForEachTaskRoleModelAndStep(t *testin
 		Started: t0.Add(999 * time.Millisecond),
 		Totals: report.Totals{Sessions: 7, Unread: 3, Requests: 60, Unpriced: 9, Cost: 26.016, ActiveMs: 11_092_999, WaitMs: 9_000_000,
 			Tokens:     report.Tokens{Input: 5431847, Output: 676634, CacheRead: 74259612, CacheWrite: 177872, CacheWrite1h: 1000, Reasoning: 2000},
-			Unrecorded: []string{"reasoning", "cacheWrite", "input"}},
+			Unrecorded: []string{"reasoning", "cacheWrite", "output", "cacheRead", "input"}},
 		Orchestrator: report.Totals{Sessions: 1, Unread: 1, Unpriced: 4, Cost: 4.004, ActiveMs: 60_000, WaitMs: 7_261_999},
 		Unbriefed:    report.Totals{Sessions: 2, Cost: 1.004, ActiveMs: 1_000},
 		Tasks: []report.Task{
-			{ID: "68", Workflow: "supervised-task", Step: "done", OwnerMs: 82_316_000,
+			{ID: "68", Workflow: "supervised-task", Step: "done", OwnerMs: 82_316_999,
 				Totals: report.Totals{Sessions: 3, Unread: 2, Unpriced: 5, Cost: 20.004, ActiveMs: 11_030_999}},
 			{ID: "known-from-a-brief-only", Totals: report.Totals{Sessions: 1, Cost: 1.004, ActiveMs: 1_000}},
 		},
@@ -55,7 +55,7 @@ cost: 26.02
 active: 3h4m52s
 owner-wait: 2h1m1s
 tokens: {input: 5431847, output: 676634, cache-read: 74259612, cache-write: 177872}
-unrecorded: [input, cache-write]
+unrecorded: [input, output, cache-read, cache-write]
 orchestrator: {sessions: 1, unread: 1, unpriced: 4, cost: 4, active: 1m0s}
 unbriefed: {sessions: 2, cost: 1, active: 1s}
 tasks:
@@ -100,11 +100,11 @@ func TestSummaryOfATaskGroupsItsOwnSessionsByRoleAndItsOwnVisitsByStep(t *testin
 	r := &report.Report{
 		StepOrder: []string{"work", "review", "approval"},
 		Tasks: []report.Task{
-			{ID: "68", Workflow: "feature", Step: "done", OwnerMs: 5_000,
+			{ID: "68", Workflow: "feature", Step: "done", OwnerMs: 5_999,
 				Visits: []report.Visit{{Step: "triage", Ms: 1_000}, {Step: "audit", Ms: 2_000}, {Step: "review", Ms: 90_600},
-					{Step: "work", Ms: 3_000}, {Step: "review", Ms: 90_600}, {Step: "approval", Ms: 5_000}},
+					{Step: "work", Ms: 3_000}, {Step: "review", Ms: 90_600}, {Step: "approval", Ms: 5_999}},
 				Totals: report.Totals{Sessions: 5, Unread: 1, Unpriced: 4, Cost: 9.508, ActiveMs: 181_200, Tokens: tokens,
-					Unrecorded: []string{"reasoning", "cacheWrite1h"}}},
+					Unrecorded: []string{"reasoning", "cacheRead", "cacheWrite1h"}}},
 			{ID: "69", Workflow: "feature", Step: "work", Visits: []report.Visit{{Step: "work", Ms: 7_000}},
 				Totals: report.Totals{Sessions: 1, Cost: 50}},
 		},
@@ -113,7 +113,7 @@ func TestSummaryOfATaskGroupsItsOwnSessionsByRoleAndItsOwnVisitsByStep(t *testin
 			session("68", "developer", report.Totals{Cost: 1.004, ActiveMs: 90_600, Tokens: tokens}),
 			session("69", "developer", report.Totals{Cost: 50}),
 			session("68", "analyst", report.Totals{Unpriced: 3}),
-			session("68", "reviewer", report.Totals{Cost: 7.5, Unread: 1, Unrecorded: []string{"reasoning"}}),
+			session("68", "reviewer", report.Totals{Cost: 7.5, Unread: 1, Unrecorded: []string{"reasoning", "cacheRead"}}),
 			session("68", "developer", report.Totals{Cost: 1.004, ActiveMs: 90_600, Unrecorded: []string{"cacheWrite1h"}}),
 		},
 	}
@@ -131,6 +131,7 @@ cost: 9.51
 active: 3m1s
 gate: 5s
 tokens: {input: 5431847, output: 676634, cache-read: 74259612, cache-write: 177872}
+unrecorded: [cache-read]
 roles:
   - {role: reviewer, sessions: 1, unread: 1, cost: 7.5}
   - {role: developer, sessions: 2, cost: 2.01}
@@ -146,4 +147,21 @@ steps:
 
 	_, ok = r.TaskSummary("70")
 	assert.False(t, ok, "the report holds no task 70")
+}
+
+func TestSummaryOfATaskWithoutWorkflowStepOrSessionsKeepsOnlyItsTotalsAndEmptyLists(t *testing.T) {
+	r := &report.Report{Tasks: []report.Task{{ID: "T-1"}}}
+
+	summary, ok := r.TaskSummary("T-1")
+
+	require.True(t, ok)
+	assert.Equal(t, `task: T-1
+sessions: 0
+cost: 0
+active: 0s
+gate: 0s
+tokens: {input: 0, output: 0, cache-read: 0, cache-write: 0}
+roles: []
+steps: []
+`, toYAML(t, summary))
 }

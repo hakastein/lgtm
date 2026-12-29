@@ -29,6 +29,7 @@ func TestReportShowReadsTheJournalsAndPrintsTheRunOrOneTask(t *testing.T) {
 	assert.Equal(t, "T-1", yamlMap(t, w.must(t, "report", "show", "--task", "T-1"))["task"])
 
 	w.refused(t, "T-2", "report", "show", "--task", "T-2")
+	w.refused(t, "ID is empty", "report", "show", "--task", "")
 }
 
 // recordEvent stores an event of a hook without the ingest that lgtm hook starts in the background.

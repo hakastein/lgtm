@@ -65,10 +65,10 @@ func TestModelSupportsJudgesEachHarnessModelAndEffortOnce(t *testing.T) {
 			},
 		},
 		"models of an unknown harness are not checked": {
-			performers: []pipeline.Performer{{At: "a", Model: sonnetHigh}, {At: "b", Model: opusXhigh}},
+			performers: []pipeline.Performer{{At: "a", Model: sonnetHigh}, {At: "b", Model: opusXhigh}, {At: "c", Model: sonnetHigh}},
 			want: []verdict{
 				{pipeline.Skip, usage.ModelSupport{Model: opusXhigh, Places: []string{"b"}}},
-				{pipeline.Skip, usage.ModelSupport{Model: sonnetHigh, Places: []string{"a"}}},
+				{pipeline.Skip, usage.ModelSupport{Model: sonnetHigh, Places: []string{"a", "c"}}},
 			},
 		},
 	} {
@@ -94,6 +94,7 @@ func TestAModelWithoutAnAnswerIsNotAccepted(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, pipeline.Fail, got[0].Level())
 			assert.NotEmpty(t, got[0].Unread)
+			assert.Equal(t, usage.ModelSupport{Harness: "claude", Unread: got[0].Unread}, got[0])
 		})
 	}
 }

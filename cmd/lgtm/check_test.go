@@ -25,9 +25,9 @@ func standInAgy(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func TestCheckFailsOnAModelTheHarnessOfTheSessionRefuses(t *testing.T) {
+func TestCheckFailsOnAnEffortTheHarnessOfTheSessionRefuses(t *testing.T) {
 	standInAgy(t)
-	w := workspace(t, "", "models:\n  default: [{model: gemini-4-neon, effort: high}]\n  reviewer: [gemini-2.5-pro]\n")
+	w := workspace(t, "", "models:\n  default: [{model: gemini-4-neon, effort: high}]\n  reviewer: [{model: gemini-4-neon, effort: xhigh}]\n")
 	writeWorkflow(t, w.repo, "performers", performersWorkflow)
 
 	out, err := w.runAs("antigravity", w.repo, "check")
@@ -40,7 +40,7 @@ func TestCheckFailsOnAModelTheHarnessOfTheSessionRefuses(t *testing.T) {
 		}
 	}
 	require.Len(t, failed, 1, out)
-	for _, part := range []string{"antigravity", "gemini-2.5-pro", "performers.work.reviewer"} {
+	for _, part := range []string{"antigravity", "gemini-4-neon", "xhigh", "performers.work.reviewer"} {
 		assert.Contains(t, failed[0], part)
 	}
 }

@@ -19,7 +19,7 @@ func TestCheckNamesEverythingARunWouldMiss(t *testing.T) {
 	}}
 	e.Snap.Name = "lacking"
 
-	findings := e.Check(context.Background())
+	findings, _ := e.Check(context.Background())
 
 	want := []struct {
 		level       pipeline.Level
@@ -45,15 +45,42 @@ func TestCheckNamesEverythingARunWouldMiss(t *testing.T) {
 
 func TestCheckFindsNothingInAWorkflowThatCanRun(t *testing.T) {
 	e := featureEnv(t)
-	assert.Empty(t, e.Check(context.Background()))
+	findings, _ := e.Check(context.Background())
+	assert.Empty(t, findings)
 }
 
 func TestCheckLooksForAProgramInTheWorktreeTheRunWillUse(t *testing.T) {
 	e := featureEnv(t)
 	e.Snap = workflowOf(t, "worktree.js")
 	e.Settings.AllowedPrograms = []string{"git", "./check"}
-	require.Len(t, e.Check(context.Background()), 1)
+	findings, _ := e.Check(context.Background())
+	require.Len(t, findings, 1)
 
 	writeCheckScript(t, filepath.Join(e.Repo, "tree"))
-	assert.Empty(t, e.Check(context.Background()))
+	findings, _ = e.Check(context.Background())
+	assert.Empty(t, findings)
+}
+
+func TestCheckResolvesWhoPerformsEverySlotAndHelper(t *testing.T) {
+	e := pipeline.Env{ID: "CHECK", Repo: t.TempDir(), Snap: workflowOf(t, "performers.js"), Settings: &settings.Settings{
+		Models:    models("default: opus high; writer: sonnet; review/spec: neon low, neon high"),
+		Harnesses: map[string]string{"reviewer": "antigravity", "performers/review/standards": "codex"},
+	}}
+	e.Snap.Name = "performers"
+
+	for name, orchestrator := range map[string]string{"in a session": "claude", "outside a session": ""} {
+		t.Run(name, func(t *testing.T) {
+			e.Orchestrator = orchestrator
+
+			_, performers := e.Check(context.Background())
+
+			assert.Equal(t, []pipeline.Performer{
+				{At: "performers.build.developer", Harness: orchestrator, Model: settings.Model{Name: "opus", Effort: "high"}},
+				{At: "performers.review.standards", Harness: "codex", Model: settings.Model{Name: "opus", Effort: "high"}},
+				{At: "performers.review.writer", Harness: orchestrator, Model: settings.Model{Name: "sonnet"}},
+				{At: "performers.review.spec", Harness: "antigravity", Model: settings.Model{Name: "neon", Effort: "low"}},
+				{At: "performers.review.spec", Harness: "antigravity", Model: settings.Model{Name: "neon", Effort: "high"}},
+			}, performers)
+		})
+	}
 }

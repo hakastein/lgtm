@@ -56,7 +56,7 @@ Every step `lgtm` prints has a `kind`:
 - To take a task off a step it should not stand on, run `lgtm task move <id> <step> --reason <text>` and confirm it as the command tells you. A task that waits for reports or for the owner goes on with `lgtm task advance`.
 - To repeat a launch in the same round (after fixing missing context for `CANNOT`, a crashed agent, or an incomplete report), run `lgtm task relaunch <id> <slot> [--model <model>]`. `lgtm` supersedes the previous report, opens a new attempt with new `<round>.<attempt>` brief and answer paths, and prints the new launch YAML.
 - When a launch reports `CANNOT`, read its `reason` and answer: supply missing context and relaunch via `lgtm task relaunch`, or bring a **Decision** to the owner when the workflow cannot proceed.
-- Have a subagent record deferred non-blocking findings, dropped findings with their reasons, and items kept at cleanup in `interview.md`; include them in the next owner gate and the end-of-run report.
+- Have a subagent record confirmed findings left unfixed, dropped findings with their reasons, and items kept at cleanup in `interview.md`; include them in the next owner gate and the end-of-run report.
 
 ### Subscription limits
 
@@ -131,4 +131,4 @@ Batch ready gates into one message. Once the owner decides at a gate, have a sub
 
 ## End of run
 
-When every task has reached an exit, report each task with its workflow, reason, final exit (commits/PRs or the owner's reason), anything kept at cleanup, follow-up tasks proposed along the way, deferred findings, and proposals for the repository's rules.
+When every task has reached an exit, report each task with its workflow, reason, final exit (commits/PRs or the owner's reason), anything kept at cleanup, follow-up tasks proposed along the way, findings left unfixed, and proposals for the repository's rules.

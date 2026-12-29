@@ -3,6 +3,7 @@ package pipeline_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,15 @@ import (
 
 func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 	const defect = "task=NEEDS_FIX,tests=PASS"
+	const testDefect = "task=PASS,tests=NEEDS_FIX"
+	toDevelopment := []string{"DONE", "NO_TESTS", "DONE"}
+	developmentSteps := []string{"prepare", "design", "development"}
+	fourRounds := slices.Repeat([]string{defect, "FIX", "DONE"}, 4)
+	fourRoundsSteps := slices.Repeat([]string{"review", "root-cause", "development"}, 4)
+	const supervisedDefect = "task=NEEDS_FIX,tests=PASS,security-check=PASS"
+	toSupervisedDevelopment := []string{"DONE", "DONE", "DONE,DONE", "APPROVED_NO_TESTS", "DONE"}
+	supervisedDevelopmentSteps := []string{"prepare", "design", "design-review", "approval", "development"}
+	fourSupervisedRounds := slices.Repeat([]string{supervisedDefect, "FIX", "DONE"}, 4)
 	for _, tc := range []struct {
 		name, file string
 		inputs     []string
@@ -40,9 +50,44 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			[]string{"prepare", "design", "development", "review", "root-cause", "qa", "root-cause", "ci"},
 		},
 		{
-			"the owner gets the task after four rounds of fixes", "task.js",
-			[]string{"DONE", "NO_TESTS", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX", "DONE", defect, "FIX"},
-			[]string{"prepare", "design", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "development", "review", "root-cause", "stuck"},
+			"a blocking finding left after four rounds of fixes goes to the owner", "task.js",
+			slices.Concat(toDevelopment, fourRounds, []string{defect, "FIX", "NEEDS_DECISION"}),
+			slices.Concat(developmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "stuck"}),
+		},
+		{
+			"minor review findings left after four rounds of fixes go on to QA, also when QA saw an earlier round", "task.js",
+			slices.Concat(toDevelopment, []string{"PASS,PASS", "NEEDS_FIX", "FIX", "DONE"}, fourRounds[3:], []string{defect, "FIX", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, []string{"review", "qa", "root-cause", "development"}, fourRoundsSteps[3:], []string{"review", "root-cause", "open-findings", "qa"}),
+		},
+		{
+			"minor QA findings left after four rounds of fixes go on to CI", "task.js",
+			slices.Concat(toDevelopment, fourRounds, []string{"PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, fourRoundsSteps, []string{"review", "qa", "root-cause", "open-findings", "ci"}),
+		},
+		{
+			"minor findings left after four corrections of the tests go on to QA", "task.js",
+			slices.Concat(toDevelopment, slices.Repeat([]string{testDefect, "FIX_TESTS", "DONE", "DONE"}, 4), []string{testDefect, "FIX_TESTS", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, slices.Repeat([]string{"review", "root-cause", "tests", "development"}, 4), []string{"review", "root-cause", "open-findings", "qa"}),
+		},
+		{
+			"minor findings left after four redesigns go on to QA", "task.js",
+			slices.Concat(toDevelopment, slices.Repeat([]string{defect, "REDESIGN", "NO_TESTS", "DONE"}, 4), []string{defect, "REDESIGN", "MINOR_ONLY"}),
+			slices.Concat(developmentSteps, slices.Repeat([]string{"review", "root-cause", "design", "development"}, 4), []string{"review", "root-cause", "open-findings", "qa"}),
+		},
+		{
+			"a supervised task with a blocking finding left goes to the owner", "supervised-task.js",
+			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{supervisedDefect, "FIX", "NEEDS_DECISION"}),
+			slices.Concat(supervisedDevelopmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "stuck"}),
+		},
+		{
+			"a supervised task with minor review findings left goes on to QA", "supervised-task.js",
+			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{supervisedDefect, "FIX", "MINOR_ONLY"}),
+			slices.Concat(supervisedDevelopmentSteps, fourRoundsSteps, []string{"review", "root-cause", "open-findings", "qa"}),
+		},
+		{
+			"a supervised task with minor QA findings left goes on to CI", "supervised-task.js",
+			slices.Concat(toSupervisedDevelopment, fourSupervisedRounds, []string{"PASS,PASS,PASS", "NEEDS_FIX", "FIX", "MINOR_ONLY"}),
+			slices.Concat(supervisedDevelopmentSteps, fourRoundsSteps, []string{"review", "qa", "root-cause", "open-findings", "ci"}),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

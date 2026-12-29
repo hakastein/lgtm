@@ -21,7 +21,7 @@ const architect = new Role("architect", (b) => {
 });
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
-  b.addInstruction(file("root-cause.md"));
+  b.addInstruction("LLaMer's `major` and `critical` are `BLOCKING`, its `minor` is `MINOR`.");
   b.addSkill("test-design");
   b.addSkill("codebase-design");
   b.addSkill("owner-engineering-defaults");
@@ -59,7 +59,10 @@ const llamer = new Role("llamer", (b, task) => {
     "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file."
   );
   b.addInstruction(
-    "Your answer is the stdout file, otherwise unedited: pass it to the report as --file and the stderr file as --attach. The outcome is NEEDS_FIX when `findings` holds one of severity `major` or `critical`, or a finding is still open. Otherwise, when `ok` is false or `gaps` is not empty, report CANNOT with the failure or the gaps as the reason. Otherwise it is PASS."
+    "Your answer is the stdout file, otherwise unedited: pass it to the report as --file and the stderr file as --attach."
+  );
+  b.addInstruction(
+    "The outcome is the first that holds:\n1. NEEDS_FIX: `findings` holds one of severity `major` or `critical`, or a finding is still open.\n2. CANNOT: `ok` is false or `gaps` is not empty; the failure or the gaps are the reason.\n3. NEEDS_FIX: `findings` holds a `minor` one.\n4. PASS: none of these."
   );
   b.addLaunchInstruction(
     "Start this agent outside a sandbox (full access, network): llamer starts codex processes with a sandbox of their own, writes .llamer/ in the worktree, and `lgtm task report` writes the LGTM database."

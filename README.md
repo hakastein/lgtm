@@ -29,7 +29,7 @@ The `task` workflow, drawn by `lgtm workflow draw task --format svg`:
 
 The picture plays one pass of a task. On the [interactive page](https://hakastein.github.io/lgtm/), open a nested workflow and select a step or a line to see its outcomes, what they mean and where they lead.
 
-Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. That step drops what is not real and names the source of the rest: a mistake goes to `development` or `tests`, a wrong structure to `design`, and what your architecture does not allow to fix comes to you at `stuck`. So does a ticket whose rounds have run out. A minor fix found by CI goes to `developer` at `minor-fix` and back to `ci`; a larger one, or a conflict with the target branch, returns to `development` and is reviewed.
+Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. That step drops what is not real and names the source of the rest: a mistake goes to `development` or `tests`, a wrong structure to `design`, and what your architecture does not allow to fix comes to you at `stuck`. Every real finding is fixed, minor ones too, while rounds are left. When they run out, `open-findings` lets a ticket with only minor findings go on and brings one with a blocking finding to you. A minor fix found by CI goes to `developer` at `minor-fix` and back to `ci`; a larger one, or a conflict with the target branch, returns to `development` and is reviewed.
 
 ## Why
 
@@ -160,7 +160,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | Role | Workflow: steps / slots | Job |
 |---|---|---|
 | [`architect`](skills/lgtm/architect.md) | `task`: `design`; `acceptance`: `verify` (`architect-check`), `triage`, `fix-tasks` | designs the change within the given architecture (cause, domain model, solution, traps, QA scenarios); decides which findings of the whole are fixed ([qa-triage.md](skills/lgtm/qa-triage.md)) and writes them as tasks ([fix-tasks.md](skills/lgtm/fix-tasks.md)); checks the merged tickets against the parent item |
-| [`root-cause-analyst`](skills/lgtm/root-cause.md) | `task`: `root-cause` | before any fix, decides which findings of `review` and `qa` are real and what they come from: a mistake in code or tests, a wrong structure, or an architecture only the owner may change |
+| [`root-cause-analyst`](skills/lgtm/root-cause.md) | `task`: `root-cause`, `open-findings` | before any fix, decides which findings of `review` and `qa` are real and what they come from: a mistake in code or tests, a wrong structure, or an architecture only the owner may change; when the rounds of fixes run out, lists what is left by severity ([open-findings.md](skills/lgtm/open-findings.md)) |
 | [`lead`](skills/lgtm/lead.md) | `supervised-task`: `design-review` | weighs the design: excess, module boundaries, smallest variant and its cost, what must stay |
 | [`security`](skills/lgtm/security.md) | `supervised-task`: `design-review` (`security-assessment`), `review` (`security-check`); `acceptance`: `verify` (`security-check`) | identifies threats and checkable measures before code, then verifies every measure in the diff |
 | [`git-ops`](skills/lgtm/prepare.md) | `task`: `prepare`, `merge`, `cleanup`; `acceptance`: `prepare`, `cleanup` | prepares branches and worktrees ([prepare.md](skills/lgtm/prepare.md)), merges tickets and reverts a merge that breaks the target branch, and cleans up after exits ([cleanup.md](skills/lgtm/cleanup.md)) |

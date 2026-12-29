@@ -34,8 +34,8 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("review"));
           b.addAttachment(task.lastAnswer("root-cause"));
         })
-        .addOutcome("PASS", "LLaMer found nothing above minor, and no earlier finding is still open")
-        .addOutcome("NEEDS_FIX", "LLaMer reported major or critical findings, or an earlier one is still open")
+        .addOutcome("PASS", "LLaMer found nothing, and no earlier finding is still open")
+        .addOutcome("NEEDS_FIX", "LLaMer reported findings of any severity, or an earlier one is still open")
     )
   );
   build.addStep(
@@ -55,7 +55,8 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Judge the findings of the step that sent the task here, the latest of `review` and `qa`. Of a review, the `major` and `critical` ones and the `# still open` lines count; its `minor` ones stay in the answer.");
+          b.addInstruction(file("root-cause.md"));
+          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -67,6 +68,20 @@ exports.workflow = () => {
         .addOutcome("FIX_TESTS", "mistakes in a sound structure, some of them in tests; fix the tests first")
         .addOutcome("REDESIGN", "the structure is the source; the architect designs again within the given architecture")
         .addOutcome("NEEDS_DECISION", "the source is outside what the agents may change, or a finding is not settled; the owner decides")
+    )
+  );
+  build.addStep(
+    "open-findings",
+    new Step(
+      rootCauseAnalyst
+        .slot((b, task) => {
+          b.addInstruction(file("open-findings.md"));
+          b.addAttachment(task.answers("root-cause"));
+          b.addAttachment(task.answers("review"));
+          b.addAttachment(task.answers("qa"));
+        })
+        .addOutcome("MINOR_ONLY", "every finding left is MINOR; the task goes on")
+        .addOutcome("NEEDS_DECISION", "a BLOCKING finding is left; the owner decides")
     )
   );
   build.addExit("verified");
@@ -87,12 +102,16 @@ exports.workflow = () => {
   build.addTransition("root-cause", "qa", "PASS", limit(4));
   build.addTransition("root-cause", "stuck", "PASS");
   build.addTransition("root-cause", "development", "FIX", limit(4));
-  build.addTransition("root-cause", "stuck", "FIX");
+  build.addTransition("root-cause", "open-findings", "FIX");
   build.addTransition("root-cause", "retest", "FIX_TESTS", limit(4));
-  build.addTransition("root-cause", "stuck", "FIX_TESTS");
+  build.addTransition("root-cause", "open-findings", "FIX_TESTS");
   build.addTransition("root-cause", "redesign", "REDESIGN", limit(4));
-  build.addTransition("root-cause", "stuck", "REDESIGN");
+  build.addTransition("root-cause", "open-findings", "REDESIGN");
   build.addTransition("root-cause", "stuck", "NEEDS_DECISION");
+  build.addTransition("open-findings", "verified", "MINOR_ONLY", sentByQa);
+  build.addTransition("open-findings", "qa", "MINOR_ONLY", limit(4));
+  build.addTransition("open-findings", "stuck", "MINOR_ONLY");
+  build.addTransition("open-findings", "stuck", "NEEDS_DECISION");
 
   const release = new Workflow("release");
   release.addStep(
@@ -149,6 +168,7 @@ exports.workflow = () => {
       b.addAttachment(task.answers("review"));
       b.addAttachment(task.lastAnswer("qa"));
       b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("open-findings"));
     })
       .addOutcome("LANDED", "pull request merged")
       .addOutcome("MINOR_FIX", "apply a minor fix and re-run CI")
@@ -237,6 +257,7 @@ exports.workflow = () => {
       b.addAttachment(task.lastAnswer("design"));
       b.addAttachment(task.answers("development"));
       b.addAttachment(task.answers("root-cause"));
+      b.addAttachment(task.lastAnswer("open-findings"));
       b.addAttachment(task.lastAnswer("ci"));
       b.addAttachment(task.lastAnswer("merge"));
     })

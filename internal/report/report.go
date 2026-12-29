@@ -1,6 +1,7 @@
 package report
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -316,7 +317,7 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 	for _, id := range ids {
 		tasks[id] = buildTask(id, st.Tasks[id], ownerSteps[id], now)
 	}
-	roleTotals, modelTotals, stepTotals := map[string]*Group{}, map[string]*Group{}, map[string]*Step{}
+	modelTotals := map[string]*Group{}
 	for _, s := range sessions {
 		out := byJournal[s.Journal]
 		r.Sessions = append(r.Sessions, *out)
@@ -331,11 +332,6 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 				tasks[out.Task] = &Task{ID: out.Task, Visits: []Visit{}}
 			}
 			tasks[out.Task].add(out.Totals)
-			name := out.Role
-			if roleTotals[name] == nil {
-				roleTotals[name] = &Group{Name: name}
-			}
-			roleTotals[name].add(out.Totals)
 		}
 		if !out.First.IsZero() && out.First.Before(r.First) {
 			r.First = out.First
@@ -362,14 +358,11 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 			}
 		}
 	}
+	var visits []Visit
 	for _, id := range slices.Sorted(maps.Keys(tasks)) {
 		t := tasks[id]
+		visits = append(visits, t.Visits...)
 		for _, v := range t.Visits {
-			if stepTotals[v.Step] == nil {
-				stepTotals[v.Step] = &Step{Name: v.Step}
-			}
-			stepTotals[v.Step].Visits++
-			stepTotals[v.Step].Ms += v.Ms
 			if v.Left.After(r.Last) {
 				r.Last = v.Left
 			}
@@ -379,32 +372,12 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 		}
 		r.Tasks = append(r.Tasks, *t)
 	}
-	for _, g := range roleTotals {
-		r.Roles = append(r.Roles, *g)
-	}
+	r.Roles = groupByRole(r.Sessions)
+	r.Steps = groupByStep(visits, r.StepOrder)
 	for _, g := range modelTotals {
 		r.Models = append(r.Models, *g)
 	}
-	byCost := func(a, b Group) int {
-		if a.Cost != b.Cost {
-			if a.Cost > b.Cost {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Name, b.Name)
-	}
-	slices.SortFunc(r.Roles, byCost)
 	slices.SortFunc(r.Models, byCost)
-	for _, name := range r.StepOrder {
-		if s := stepTotals[name]; s != nil {
-			r.Steps = append(r.Steps, *s)
-			delete(stepTotals, name)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(stepTotals)) {
-		r.Steps = append(r.Steps, *stepTotals[name])
-	}
 	for _, t := range []*Totals{&r.Totals, &r.Orchestrator, &r.Unbriefed} {
 		if t.Unrecorded == nil {
 			t.Unrecorded = []string{}
@@ -412,6 +385,75 @@ func Build(db *store.Reader, repo string, now time.Time) (*Report, error) {
 	}
 	r.Drivers, err = driverStats(db, run, r.Sessions)
 	return r, err
+}
+
+// TaskSummary is a task with its sessions by role and its visits by step.
+type TaskSummary struct {
+	Task
+	Roles []Group
+	Steps []Step
+}
+
+// TaskSummary returns the summary of task id, false when the report does not hold the task.
+func (r *Report) TaskSummary(id string) (TaskSummary, bool) {
+	i := slices.IndexFunc(r.Tasks, func(t Task) bool { return t.ID == id })
+	if i < 0 {
+		return TaskSummary{}, false
+	}
+	var sessions []Session
+	for _, s := range r.Sessions {
+		if s.Task == id {
+			sessions = append(sessions, s)
+		}
+	}
+	t := r.Tasks[i]
+	return TaskSummary{Task: t, Roles: groupByRole(sessions), Steps: groupByStep(t.Visits, r.StepOrder)}, true
+}
+
+func groupByRole(sessions []Session) []Group {
+	byName := map[string]*Group{}
+	for _, s := range sessions {
+		if s.Kind != Role {
+			continue
+		}
+		if byName[s.Role] == nil {
+			byName[s.Role] = &Group{Name: s.Role}
+		}
+		byName[s.Role].add(s.Totals)
+	}
+	out := []Group{}
+	for _, g := range byName {
+		out = append(out, *g)
+	}
+	slices.SortFunc(out, byCost)
+	return out
+}
+
+func byCost(a, b Group) int {
+	return cmp.Or(cmp.Compare(b.Cost, a.Cost), strings.Compare(a.Name, b.Name))
+}
+
+// groupByStep puts the steps in the given order, then the steps outside it by name.
+func groupByStep(visits []Visit, order []string) []Step {
+	byName := map[string]*Step{}
+	for _, v := range visits {
+		if byName[v.Step] == nil {
+			byName[v.Step] = &Step{Name: v.Step}
+		}
+		byName[v.Step].Visits++
+		byName[v.Step].Ms += v.Ms
+	}
+	out := []Step{}
+	for _, name := range order {
+		if s := byName[name]; s != nil {
+			out = append(out, *s)
+			delete(byName, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		out = append(out, *byName[name])
+	}
+	return out
 }
 
 // Journals name the token kinds they lack by smith's usage fields; the report uses the keys of Tokens.

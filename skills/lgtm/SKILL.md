@@ -131,4 +131,6 @@ Batch ready gates into one message. Once the owner decides at a gate, have a sub
 
 ## End of run
 
-When every task has reached an exit, report each task with its workflow, reason, final exit (commits/PRs or the owner's reason), anything kept at cleanup, follow-up tasks proposed along the way, deferred findings, and proposals for the repository's rules.
+When every task has reached an exit, report each task with its workflow, reason, final exit (commits/PRs or the owner's reason), cost and active time, anything kept at cleanup, follow-up tasks proposed along the way, deferred findings, and proposals for the repository's rules.
+
+Take `cost` and `active` from the task's row in `lgtm report show`. Call them a lower bound when the row has `unread` or `unpriced`, or the summary has `unrecorded`. A row with `sessions: 0` has nothing recorded: say so in place of the numbers.

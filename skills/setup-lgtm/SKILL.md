@@ -63,7 +63,7 @@ Keep the shape of the reference: a ticket is built on `task`, which asks nothing
 - `models`: the model of each role, with its `effort` where the owner wants another than the harness's default;
 - `harnesses`: for every model in `models`, a harness that runs it at its `effort` and that the orchestrator can launch; a model without one never starts;
 - `limits`: for each harness the roles spend, the percent of its `five_hour` and `seven_day` windows at which its roles pause;
-- `hooks`, offered in one sentence by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator reminded of its role in a long session and hearing of subscription windows near their limits. Hooks go to every harness the orchestrator and the roles run in.
+- `hooks`, offered in one sentence by what they give: `lgtm report show` and `lgtm report serve` with time, tokens and cost by task, role and model, and the orchestrator reminded of its role in a long session and hearing of subscription windows near their limits. Hooks go to every harness the orchestrator and the roles run in.
 
 A workflow holds only the process: a role's model comes from `models` and its harness from `harnesses` in YAML, never from workflow code, and `limits` hold a role's launches by its harness. Leave the rationale of the reference workflows to [PRINCIPLES.md](PRINCIPLES.md).
 

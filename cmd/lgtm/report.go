@@ -18,7 +18,7 @@ func reportCmd() *cobra.Command {
 		Use:   "report",
 		Short: "Report the time, tokens and cost of the repository's run",
 		Long: "Report the time, tokens and cost of the repository's run from the journals of its recorded sessions.\n" +
-			"show prints a summary and exits; serve serves the full report, down to single sessions, as a page.",
+			"lgtm report show prints a summary and exits. lgtm report serve serves the full report, down to single sessions, as a page.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -33,10 +33,11 @@ func reportShowCmd() *cobra.Command {
 		Short: "Print the time, tokens and cost of the run or of one task as YAML",
 		Long: "Ingest recorded session journals, print a summary of time, tokens and cost as YAML, and exit.\n" +
 			"The run's summary has the orchestrator, the sessions with no brief (unbriefed), and rows by task, role, model and step.\n" +
-			"With --task, it is the summary of that task, with its roles and steps.\n" +
-			"owner-wait is the time the orchestrator waited for the owner's next prompt; gate is the time a task stood at gates.\n" +
-			"The numbers are a lower bound where one of these stands: unread (sessions whose journal could not be read to its end),\n" +
-			"unpriced (requests with no price), unrecorded (token kinds some journal does not record).\n" +
+			"With --task, print the summary of that task, with its roles and steps.\n" +
+			"cost is in US dollars. active is the time the sessions worked, and parallel sessions add up.\n" +
+			"owner-wait is the time the orchestrator waited for the owner's next prompt. gate is the time a task stood at gates.\n" +
+			"The numbers are a lower bound when the summary has unread, unpriced or unrecorded: unread counts the sessions whose journal\n" +
+			"could not be read to its end, unpriced counts the requests with no price, and unrecorded names the token kinds some journal does not record.\n" +
 			"Single sessions are on the page of lgtm report serve.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

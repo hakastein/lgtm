@@ -29,6 +29,7 @@ func TestReportShowReadsTheJournalsAndPrintsTheRunOrOneTask(t *testing.T) {
 	run := yamlMap(t, w.must(t, "report", "show"))
 	started, _ := run["started"].(time.Time)
 	assert.WithinDuration(t, time.Now(), started, time.Minute, "the start of the run, not of its first session")
+	assert.Zero(t, started.Nanosecond(), "started is cut to whole seconds")
 	delete(run, "started")
 	assert.Equal(t, entry{
 		"repo": w.repo, "sessions": 3, "unread": 1, "unpriced": 1, "cost": 5.21, "active": "8m0s", "owner-wait": "10m0s",
@@ -54,12 +55,14 @@ func TestReportShowReadsTheJournalsAndPrintsTheRunOrOneTask(t *testing.T) {
 	w.refused(t, "", "report", "show", "--task", "")
 }
 
-const openVisit = "grows until the task leaves the step"
+const openVisit = "whole seconds, growing until the task leaves the step"
 
 func maskOpenVisits(summary map[string]any) map[string]any {
 	steps, _ := summary["steps"].([]any)
 	for _, s := range steps {
-		if step, _ := s.(map[string]any); step["time"] != nil {
+		step, _ := s.(map[string]any)
+		text, _ := step["time"].(string)
+		if d, err := time.ParseDuration(text); err == nil && d%time.Second == 0 {
 			step["time"] = openVisit
 		}
 	}

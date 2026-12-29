@@ -19,7 +19,7 @@ func TestTaskSummaryGroupsTheSessionsOfTheTaskByRoleAndItsVisitsByStep(t *testin
 			{Step: "work", Ms: 20}, {Step: "review", Ms: 30}, {Step: "approval", Ms: 40}},
 		Totals: report.Totals{Sessions: 5, Unread: 1, Unpriced: 3, Cost: 1.5, Unrecorded: []string{"cacheWrite"}}}
 	r := &report.Report{
-		StepOrder: []string{"work", "review", "approval"},
+		StepOrder: []string{"work", "rework", "review", "approval"},
 		Tasks: []report.Task{
 			{ID: "67", Visits: []report.Visit{{Step: "work", Ms: 500}}, Totals: report.Totals{Sessions: 1, Cost: 50}},
 			task,

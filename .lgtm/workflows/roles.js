@@ -18,12 +18,11 @@ const architect = new Role("architect", (b) => {
   b.addSkill("test-design");
   b.addSkill("domain-naming");
   b.addSkill("codebase-design");
-  b.addSkill("designing-go-api");
   b.addSkill("owner-engineering-defaults");
 });
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
-  b.addInstruction(file("root-cause.md"));
+  b.addInstruction("LLaMer's `major` and `critical` are `BLOCKING`, its `minor` is `MINOR`.");
   b.addSkill("module-design");
   b.addSkill("test-design");
   b.addSkill("codebase-design");
@@ -42,7 +41,6 @@ const developer = new Role("developer", (b) => {
   b.addInstruction(file("developer.md"));
   b.addSkill("module-design");
   b.addSkill("domain-naming");
-  b.addSkill("designing-go-api");
   b.addSkill("owner-engineering-defaults");
   b.addSkill("useful-tests");
   b.addSkill("writing-go-tests");
@@ -55,10 +53,6 @@ const reviewer = new Role("reviewer", (b) => {
   b.addSkill("module-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
-  b.addSkill("designing-go-api");
-  b.addSkill("useful-tests");
-  b.addSkill("writing-go-tests");
-  b.addSkill("writing-code-comments");
 });
 
 const llamer = new Role("llamer", (b, task) => {
@@ -69,10 +63,13 @@ const llamer = new Role("llamer", (b, task) => {
     "The range is what no round has read yet. With no earlier review answer in Attachments it is `--exclude \"origin/<target branch>\"`, the target branch being `Base:` in the answer of `prepare`. With one it is `--base <head of the latest review answer>`, or the first form when the target branch was merged into the task branch after that head."
   );
   b.addInstruction(
-    "LLaMer sees only the range. With an earlier `root-cause` answer in Attachments, read the code at HEAD yourself at the place of each finding that answer sent to a fix. Append one that is still there to your answer after the output, as a YAML comment line `# still open: <finding>`. Append the reviewed head as `# head: <sha>`."
+    "LLaMer sees only the range. With an earlier `root-cause` answer in Attachments, read the code at HEAD yourself at the place of each finding that answer sent to a fix. Append one that is still there to your answer after the output, as a YAML comment line `# still open: <finding>`."
   );
   b.addInstruction(
-    "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file. Your answer is the stdout file with the appended lines: pass it to the report as --file and the stderr file as --attach."
+    "Send stdout and stderr to two files in a new temporary directory. A run takes about 10 minutes: keep the one process running and wait for it with the longest wait your tool allows; its log grows in the stderr file."
+  );
+  b.addInstruction(
+    "Your answer is the stdout file, otherwise unedited: pass it to the report as --file and the stderr file as --attach."
   );
   b.addInstruction(
     "The outcome is the first that holds:\n1. NEEDS_FIX: `findings` holds one of severity `major` or `critical`, or a finding is still open.\n2. CANNOT: `ok` is false or `gaps` is not empty; the failure or the gaps are the reason.\n3. NEEDS_FIX: `findings` holds a `minor` one.\n4. PASS: none of these."

@@ -29,7 +29,6 @@ const gitOps = new Role("git-ops", (b) => {
 });
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
-  b.addInstruction(file("root-cause.md"));
   b.addSkill("module-design");
   b.addSkill("test-design");
 });

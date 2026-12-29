@@ -14,7 +14,9 @@ Read past the diff or design: what calls the changed code and what it calls. Con
 Treat both the developer's answer and the design as claims to check against the codebase: rate severity from the code and principles alone. A defect the design itself prescribes is still a finding: mark it `design-mandated`. A finding of the same class as an earlier round: mark it `repeat`. State the broken requirement, invariant or rule of `module-design` / `test-design` / `domain-naming` / `doctrine.md`, how it manifests and what breaks or degrades maintenance if it stays; leave the fix to the author.
 
 - `BLOCKING` — a requirement of the task, a decision of its design, or a rule of `module-design`, `test-design`, `domain-naming`, `doctrine.md` or the repository is broken: mixed responsibilities, a dependency cycle, a ref/context workaround for a cycle or memoization, a shallow pass-through wrapper or data bag, an internal exported without an external production caller, duplicated synced state, avoidable $O(N)$ hot-path work; real input or stored data gives a wrong result, a loss or a crash; a test passes while the behaviour it names is broken, a behaviour the task names has no test, or a test checks internals, repeats another test, or checks a rule above the level that owns it. Name the input, rule or line of the task.
-- `MINOR` — local wording, local naming or local control-flow cleanup inside a single module that breaks no boundary or rule above, or an input the task does not promise to handle. At most five, the ones worth most.
+- `MINOR` — local wording, local naming or local control-flow cleanup inside a single module that breaks no boundary or rule above, or an input the task does not promise to handle.
+
+Every finding sends the task back to be fixed. The severity decides what happens to one still open when the rounds of fixes run out.
 
 On the pass `task`, check every acceptance criterion of the task by running what shows it; one that does not hold is `BLOCKING`.
 

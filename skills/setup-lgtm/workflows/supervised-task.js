@@ -47,7 +47,7 @@ exports.workflow = () => {
         .addOutcome("NEEDS_FIX", "at least one finding, BLOCKING or MINOR"),
       reviewer
         .slot((b, task) => {
-          b.addInstruction("Assignment: pass: architecture");
+          b.addInstruction("Assignment: pass: architecture, over the whole branch on every round");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("root-cause"));
         })
@@ -60,7 +60,7 @@ exports.workflow = () => {
           b.addAttachment(task.answers("design-review"));
         })
         .as("security-check")
-        .addOutcome("PASS", "every measure of the assessment is in place")
+        .addOutcome("PASS", "every measure of the assessment is in place and the diff opens no threat")
         .addOutcome("NEEDS_FIX", "a measure is missing or the diff opens a threat")
     )
   );
@@ -81,9 +81,8 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction(
-            "Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity."
-          );
+          b.addInstruction(file("root-cause.md"));
+          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -102,10 +101,10 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Assignment: open findings");
+          b.addInstruction(file("open-findings.md"));
           b.addAttachment(task.answers("root-cause"));
           b.addAttachment(task.answers("review"));
-          b.addAttachment(task.lastAnswer("qa"));
+          b.addAttachment(task.answers("qa"));
         })
         .addOutcome("MINOR_ONLY", "every finding left is MINOR; the task goes on")
         .addOutcome("NEEDS_DECISION", "a BLOCKING finding is left; the owner decides")

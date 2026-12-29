@@ -39,7 +39,7 @@ exports.workflow = () => {
         .addOutcome("NEEDS_FIX", "LLaMer reported findings of any severity, or an earlier one is still open"),
       reviewer
         .slot((b, task) => {
-          b.addInstruction("Assignment: pass: architecture");
+          b.addInstruction("Assignment: pass: architecture, over the whole branch on every round");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("root-cause"));
         })
@@ -65,9 +65,8 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction(
-            "Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line. LLaMer's `major` and `critical` are `BLOCKING`, its `minor` is `MINOR` (upgraded to `BLOCKING` when it breaks `module-design`, `test-design` or `doctrine.md`)."
-          );
+          b.addInstruction(file("root-cause.md"));
+          b.addInstruction("Judge every finding of the step that sent the task here, the latest of `review` and `qa`, whatever its severity, and every `# still open` line.");
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("development"));
           b.addAttachment(task.answers("review"));
@@ -86,7 +85,7 @@ exports.workflow = () => {
     new Step(
       rootCauseAnalyst
         .slot((b, task) => {
-          b.addInstruction("Assignment: open findings");
+          b.addInstruction(file("open-findings.md"));
           b.addAttachment(task.answers("root-cause"));
           b.addAttachment(task.answers("review"));
           b.addAttachment(task.answers("qa"));

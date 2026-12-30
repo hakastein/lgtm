@@ -35,7 +35,7 @@ func main() {
 Typical orchestrator flow:
   1. lgtm run start                                 start (or resume) the repository's run
   2. lgtm workflow list                             discover workflows and their descriptions
-  3. lgtm check                                     verify workflows, skills, command programs, prices, hooks and limits
+  3. lgtm check                                     verify workflows, skills, command programs, models, prices, hooks and limits
   4. lgtm task create <id> --workflow <w> --reason <why> [--blocked-by <id>]...  create a task (unstarted with --blocked-by)
   5. lgtm task block <id> --blocked-by <id>...      add blockers to a task that has not started yet
   6. lgtm task advance <id> [event]                 start a blocked task once its blockers end, or advance once launches report or the owner decides at a gate
@@ -427,7 +427,8 @@ func checkCmd() *cobra.Command {
 		Short: "Verify workflows and settings can start; exits 1 on failure",
 		Long: "Verify that discovered workflows (or the named workflow) and settings can start, and exit 1 if any check fails.\n" +
 			"Builds and validates workflows, warns on unlimited loops, checks role files, skills, the programs of step commands (allowed-programs and PATH, without running them), models, launch collisions, prices, hooks and subscription limits.\n" +
-			"Asks each configured harness, with no prompt sent, whether it runs the models and efforts of the checked slots and helpers; a role with no matching harness uses the current harness session, or is left unchecked outside a session.",
+			"Asks the harness of every checked slot and helper whether it runs their models at their efforts, without sending a prompt. The check fails when a harness refuses a model or an effort, or does not answer.\n" +
+			"A slot or helper that no selector of harnesses matches is checked with the harness lgtm runs in; outside a harness session its models are not checked and get a -- line, which does not fail the check.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := openCache()
@@ -541,7 +542,7 @@ func checkCmd() *cobra.Command {
 				}
 				fmt.Fprintf(out, "%-4s  limits: %s\n", mark, reading)
 			}
-			// Ask models after Refresh and limits: both launch the same CLIs, which may refresh a login.
+			// Ask about models after usage.Refresh, not beside it, because both start the same CLIs, which may refresh one login.
 			for _, f := range modelFindings(cmd.Context(), performers) {
 				reportFinding(f)
 			}

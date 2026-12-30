@@ -29,8 +29,6 @@ type ModelSupport struct {
 	Unread  string // why the harness gave no answer, in one line
 }
 
-// Level returns Fail when the harness did not answer or refused the model or effort,
-// Skip when no harness is known, and OK otherwise.
 func (s ModelSupport) Level() pipeline.Level {
 	switch {
 	case s.Unread != "", s.Check.Refused != "":
@@ -42,8 +40,6 @@ func (s ModelSupport) Level() pipeline.Level {
 	}
 }
 
-// ModelsByHarness returns the distinct models and efforts to ask each known harness about,
-// in the order of performers. Performers without a harness are omitted.
 func ModelsByHarness(performers []pipeline.Performer) map[string][]drivers.Model {
 	out := map[string][]drivers.Model{}
 	seen := map[string]map[drivers.Model]bool{}
@@ -64,8 +60,8 @@ func ModelsByHarness(performers []pipeline.Performer) map[string][]drivers.Model
 	return out
 }
 
-// CheckModels asks each harness in parallel whether it runs its models, using the paths already found in programs.
-// A harness whose program has an error is not launched; its lookup error is returned as ModelAnswer.Err.
+// CheckModels asks all harnesses at the same time and waits for the slowest, a minute at most. It sends no prompt and
+// spends no tokens.
 func CheckModels(ctx context.Context, programs map[string]Program, models map[string][]drivers.Model) map[string]ModelAnswer {
 	out := make(map[string]ModelAnswer, len(models))
 	var mu sync.Mutex
@@ -94,8 +90,8 @@ func CheckModels(ctx context.Context, programs map[string]Program, models map[st
 	return out
 }
 
-// ModelSupports matches each performer's harness, model and effort against answers and merges repeated performers
-// into one entry sorted by harness, model name and effort.
+// ModelSupports returns one entry for every harness, model and effort, and a single entry for a harness that did not
+// answer.
 func ModelSupports(performers []pipeline.Performer, answers map[string]ModelAnswer) []ModelSupport {
 	type key struct {
 		harness string

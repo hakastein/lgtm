@@ -23,8 +23,7 @@ func Caller() (driver, session string) {
 	return "", ""
 }
 
-// FindPrograms looks up the default executable of each harness in PATH.
-// Every harness name must be a registered driver; unknown names panic in drivers.Get.
+// FindPrograms panics on a harness lgtm has no driver for, so pass it only names from checked settings.
 func FindPrograms(harnesses []string) map[string]Program {
 	out := make(map[string]Program, len(harnesses))
 	for _, name := range harnesses {

@@ -25,7 +25,7 @@ type Finding struct {
 	Text  string
 }
 
-// Performer is the resolved harness, model and effort of one slot or helper in a workflow.
+// Performer is one agent a run would launch for a slot or a helper; a slot with two models has two.
 type Performer struct {
 	At      string // "task.build.developer", as in Finding
 	Harness string // empty when no selector matches and lgtm runs outside a harness session
@@ -33,7 +33,7 @@ type Performer struct {
 }
 
 // Check probes every step of the workflow for what a run would miss there: files, skills, models, programs, and names
-// of launch files that collide, and returns the performers resolved for every slot and helper. It runs no command.
+// of launch files that collide. It runs no command. The performers include those of the dynamic briefs it skips.
 func (e Env) Check(ctx context.Context) ([]Finding, []Performer) {
 	var out []Finding
 	var performers []Performer

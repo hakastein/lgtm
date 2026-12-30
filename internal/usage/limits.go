@@ -20,11 +20,11 @@ import (
 const Margin = 10
 
 // Refresh asks each of the harnesses in programs for its subscription windows, unless its last reading is younger than
-// maxAge, and records the readings in db, failed ones included. A program with an error is recorded without launching.
+// maxAge, and records the readings in db, failed ones included.
 //
 // Readings are serialized across processes. With wait, Refresh waits for one already running; without it, Refresh
 // returns at once and leaves the harnesses to the one running. The error is a database or lock failure, or a harness
-// lgtm has no driver for; a harness that does not answer is a failed reading.
+// lgtm has no driver for; a harness that is not found or does not answer is a failed reading.
 func Refresh(db *store.Cache, programs map[string]Program, now time.Time, maxAge time.Duration, wait bool) error {
 	if len(programs) == 0 {
 		return nil

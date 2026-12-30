@@ -4,7 +4,10 @@ const { Workflow, Step, Gate, limit, file } = require("lgtm");
 const { architect, lead, security, rootCauseAnalyst, gitOps, testWriter, developer, reviewer, qa, ci } = require("./roles");
 
 const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
-const conflicts = (task) => task.history.at(-1)?.outcome === "CONFLICT";
+const conflicts = (task) => {
+  const merged = task.history.findLastIndex((v) => v.step === "development" && v.outcome === "DONE");
+  return task.history.slice(merged + 1).some((v) => v.outcome === "CONFLICT");
+};
 
 exports.description =
   "One ticket under the owner's control: design, design review, tests, code, review, QA, CI, then the owner reviews the code of the pull request before it merges; for changes whose code the owner wants to know";
@@ -45,9 +48,11 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.addInstruction(file("review-tests.md"));
           b.addInstruction(file("findings.md"));
+          b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("design-review"));
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("tests"));
+          b.addAttachment(task.lastAnswer("qa"));
         })
         .as("tests")
         .addOutcome("PASS", "no findings")

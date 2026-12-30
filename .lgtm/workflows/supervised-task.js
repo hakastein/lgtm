@@ -4,7 +4,10 @@ const { Workflow, Step, Gate, limit, file } = require("lgtm");
 const { parentBranchRule, architect, rootCauseAnalyst, gitOps, testWriter, developer, reviewer, llamer, qa, ci } = require("./roles");
 
 const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
-const conflicts = (task) => task.history.at(-1)?.outcome === "CONFLICT";
+const conflicts = (task) => {
+  const merged = task.history.findLastIndex((v) => v.step === "development" && v.outcome === "DONE");
+  return task.history.slice(merged + 1).some((v) => v.outcome === "CONFLICT");
+};
 const needsTests = (task) => task.history.filter((h) => h.step === "design").at(-1)?.outcome === "TESTS";
 
 exports.description =

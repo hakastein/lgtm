@@ -2,8 +2,10 @@ package pipeline_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -139,6 +141,40 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 				steps = append(steps, s.Step)
 			}
 			assert.Equal(t, tc.steps, steps)
+		})
+	}
+}
+
+func TestADeveloperMergesTheTargetBranchUntilAConflictIsSettled(t *testing.T) {
+	toCI := []string{"DONE", "NO_TESTS", "PASS", "DONE", "PASS,PASS,PASS", "PASS"}
+	for _, tc := range []struct {
+		name   string
+		inputs []string
+		merges []bool // one per visit of development
+	}{
+		{
+			"a finding after the conflict was settled",
+			[]string{"CONFLICT", "DONE", "NEEDS_FIX,PASS,PASS", "FIX"},
+			[]bool{false, true, false},
+		},
+		{
+			"tests corrected before the conflict was settled",
+			[]string{"CONFLICT", "TESTS_DO_NOT_FIT", "DONE"},
+			[]bool{false, true, true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap, err := workflow.BuildDir(context.Background(), filepath.Join("..", "..", "skills", "setup-lgtm", "workflows"), "task.js")
+			require.NoError(t, err)
+			res, err := pipeline.Walk(context.Background(), snap, walkInputs(t, slices.Concat(toCI, tc.inputs)...))
+			require.NoError(t, err)
+			var merges []bool
+			for _, s := range res.Steps {
+				if s.Step == "development" {
+					merges = append(merges, strings.Contains(fmt.Sprint(s.Briefs), "merge-target.md"))
+				}
+			}
+			assert.Equal(t, tc.merges, merges)
 		})
 	}
 }

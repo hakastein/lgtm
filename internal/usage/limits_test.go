@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,4 +66,19 @@ func TestAWindowWithoutALimitIsShownAndHoldsNothing(t *testing.T) {
 	}, readings)
 	assert.Empty(t, usage.Held(readings, "antigravity"))
 	assert.Empty(t, usage.Warning(readings))
+}
+
+func TestAHarnessWhoseProgramIsNotFoundHasAFailedReadingOnOneLine(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	programs := map[string]usage.Program{"codex": {Err: errors.New("no codex\nhere")}}
+	s := &settings.Settings{Limits: map[string]map[string]float64{"codex": {"seven_day": 95}}}
+
+	require.NoError(t, usage.Refresh(db.Cache, programs, time.Now(), 0, true))
+	readings, err := usage.Readings(db.Reader, s)
+
+	require.NoError(t, err)
+	require.Len(t, readings, 1)
+	assert.Contains(t, readings[0].Unread, "no codex here")
 }

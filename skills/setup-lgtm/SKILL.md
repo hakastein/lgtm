@@ -93,7 +93,7 @@ Run `lgtm run start` in the repository so hooks have a started run to record in,
 
 ## 8. Check
 
-Run `lgtm check`. Inspect any `WARN` lines for unlimited loops with the owner. For each `FAIL` line the owner chooses: install what is missing, add an approved program of an `addCommand` to `allowed-programs` in personal/local settings, or drop the entry. A harness in `hooks` without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
+Run `lgtm check`. Inspect any `WARN` lines for unlimited loops with the owner. For each `FAIL` line the owner chooses: install what is missing, add an approved program of an `addCommand` to `allowed-programs` in personal/local settings, pick another model, effort or harness where a harness refuses a model or an effort, or drop the entry. A harness that `is not read` they install, sign in to, or repair by the reason in the line. A harness in `hooks` without events or without requests read fails on its hook. The step ends when `lgtm check` exits 0.
 
 ## 9. Show
 

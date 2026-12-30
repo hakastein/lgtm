@@ -18,6 +18,8 @@ Each behaviour is checked once, in full, at the level that owns it. The level ab
 | Storage or another real dependency | what the dependency itself decides: queries, constraints, transactions, migrations | the real dependency, one test per thing it decides; the cases of a rule stay with the rule |
 | Entry point: a command, a handler, a page | parsing of input, the order of calls, the printed or returned shape | the real program, one scenario per entry point, with one refusal to show that refusals reach the caller |
 
+A list, a table or a setting in the code is data, and its author reads it there. A test that repeats its entries breaks on every edit of the data and on no mistake of the code. Test what applies the data, on the few entries that differ for it.
+
 Before you write a test, look for the one that already checks the behaviour at any level. Extend its table, or move it to the level that owns it and delete the old one.
 
 ## A rule that only the program can reach

@@ -20,9 +20,7 @@ const lead = new Role("lead", (b) => {
   b.addSkill("domain-naming");
 });
 
-const security = new Role("security", (b) => {
-  b.addInstruction(file("security.md"));
-});
+const security = new Role("security", () => {});
 
 const gitOps = new Role("git-ops", (b) => {
   b.addInstruction("Perform the repository git and worktree operation described below.");

@@ -1,29 +1,35 @@
+# Design
+
+Name what the system lacks that made this task necessary, and design the change that gives it that. A solution that teaches the system to tolerate the gap leaves the cause in place. The task sets the size: when one argument in an existing place is enough, that is the design.
+
+Everything the owner controls may change, the neighbouring services and deployment scripts too: a problem is fixed where it arises.
+
+Fill in the template. Leave out a section with nothing to say. Put every question to the owner in one answer, each with its options, their cost and your recommendation.
+
+```markdown
 # <ID>: <the task in one line>
 
 ## Cause
-<what the system lacks, at `file:line`, and verified library/platform/scale facts — 1–4 sentences>
+<what the system lacks, at `file:line`>
 
 ## Modules
-| Module (`path`) | Owns (one responsibility) | Knows nothing of | State owned | Public interface (external production callers only) | Callers |
-|---|---|---|---|---|---|
+| Module (`path`) | Owns | State | Interface | Callers |
+|---|---|---|---|---|
 
-Dependencies (DAG, `caller -> callee`, zero cycles):
-- `<caller> -> <callee>`
+Dependencies: `<caller> -> <callee>`
 
 ## Solution
-- <decision: data and its owner, order of application, hot-path cost in N, what existing mechanism/library is reused or replaced — file> — <why; what was considered instead>
+- <decision> — <why; what was considered instead>
 
-## Rules
-- <the rule: what it guarantees and what it refuses, in one sentence> — <function and signature, file, private unless called by another module's production code>; <where it is moved from, when it exists elsewhere>
-
-## Traps
-- <where the code tempts the developer to break a boundary, an owner of state or a guarantee, and why>
+## Guarantees
+- <what a module promises or refuses, in one sentence> — <function and signature, file>
 
 ## Texts
-- <document or place> — <what it tells, and to whom>
+- <document> — <what it has to tell, and to whom>
 
 ## QA scenarios
-- <an action of the result's consumer, including realistic scale N> → <what counts as failure>
+- <what the consumer does> → <what counts as failure>
 
 ## Questions for the owner
-- <fork at `file:line`, code of each option, architectural cost, recommendation>
+- <fork; options with their cost; recommendation>
+```

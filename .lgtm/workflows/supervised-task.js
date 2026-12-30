@@ -4,6 +4,7 @@ const { Workflow, Step, Gate, limit, file } = require("lgtm");
 const { parentBranchRule, architect, rootCauseAnalyst, gitOps, testWriter, developer, reviewer, llamer, qa, ci } = require("./roles");
 
 const sentByQa = (task) => task.history.filter((h) => h.step === "review" || h.step === "qa").at(-1)?.step === "qa";
+const conflicts = (task) => task.history.at(-1)?.outcome === "CONFLICT";
 const needsTests = (task) => task.history.filter((h) => h.step === "design").at(-1)?.outcome === "TESTS";
 
 exports.description =
@@ -16,6 +17,8 @@ exports.workflow = () => {
     new Step(
       developer
         .slot((b, task) => {
+          b.addInstruction(file("development.md"));
+          if (conflicts(task)) b.addInstruction(file("merge-target.md"));
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.lastAnswer("design-review"));
           b.addAttachment(task.lastAnswer("tests"));
@@ -24,7 +27,7 @@ exports.workflow = () => {
         })
         .addOutcome("DONE", "the task is implemented and the checks pass")
         .addOutcome("TESTS_DO_NOT_FIT", "a test contradicts the design or cannot pass without a special case")
-        .addOutcome("DESIGN_DOES_NOT_FIT", "the design contradicts the codebase or leaves a choice of architecture open")
+        .addOutcome("DESIGN_DOES_NOT_FIT", "the task cannot be done without a change of the architecture")
     )
   );
   build.addStep(
@@ -40,7 +43,8 @@ exports.workflow = () => {
         .addOutcome("NEEDS_FIX", "LLaMer reported findings of any severity, or an earlier one is still open"),
       reviewer
         .slot((b, task) => {
-          b.addInstruction("Assignment: pass: architecture, over the whole branch on every round");
+          b.addInstruction(file("review-architecture.md"));
+          b.addInstruction(file("findings.md"));
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("root-cause"));
         })
@@ -87,6 +91,7 @@ exports.workflow = () => {
       rootCauseAnalyst
         .slot((b, task) => {
           b.addInstruction(file("open-findings.md"));
+          b.addInstruction(file("findings.md"));
           b.addAttachment(task.answers("root-cause"));
           b.addAttachment(task.answers("review"));
           b.addAttachment(task.answers("qa"));
@@ -130,7 +135,7 @@ exports.workflow = () => {
     new Step(
       ci
         .slot((b, task) => {
-          b.addInstruction(file("minor-fix.md"));
+          b.addInstruction(file("minor-scope.md"));
           b.addInstruction("The pull request goes into the target branch, `Base:` in the attached answer of `prepare`.");
           b.addAttachment(task.lastAnswer("prepare"));
         })
@@ -147,6 +152,7 @@ exports.workflow = () => {
         .slot((b, task) => {
           b.clearHelpers();
           b.addInstruction(file("minor-fix.md"));
+          b.addInstruction(file("minor-scope.md"));
           b.addAttachment(task.lastAnswer("ci"));
         })
         .addOutcome("DONE", "minor fix applied and committed locally")
@@ -156,7 +162,7 @@ exports.workflow = () => {
   release.addStep(
     "code-review",
     new Gate((b, task) => {
-      b.addInstruction(file("minor-fix.md"));
+      b.addInstruction(file("minor-scope.md"));
       b.addInstruction(
         "The owner reviews the code. Bring the pull request, where to start reading and why the code is built this way, and what the review left unfixed. The owner's remarks go to the next agent word for word."
       );
@@ -217,6 +223,7 @@ exports.workflow = () => {
     new Step(
       architect
         .slot((b, task) => {
+          b.addInstruction(file("design.md"));
           b.addInstruction(
             "The decisions of the parent item and of the owner are the architecture this task fits into. Read them first and design within them. Work that belongs to a neighbouring ticket stays there. The target branch works after this ticket alone: a behaviour that is not complete stays out of the users' reach, and a change that breaks callers puts the new form beside the old one until a later ticket removes it."
           );
@@ -236,7 +243,7 @@ exports.workflow = () => {
     new Step(
       architect
         .slot((b, task) => {
-          b.addInstruction("Assignment: design review");
+          b.addInstruction(file("design-review.md"));
           b.addAttachment(task.lastAnswer("design"));
           b.addAttachment(task.answers("design-review"));
         })
@@ -257,7 +264,7 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("root-cause"));
         })
         .addOutcome("DONE", "tests written and committed, or existing coverage confirmed")
-        .addOutcome("DESIGN_DOES_NOT_FIT", "the design contradicts the codebase or cannot be tested as written")
+        .addOutcome("DESIGN_DOES_NOT_FIT", "the behaviour cannot be tested without a change of the architecture")
     )
   );
   wf.addStep("build", build);

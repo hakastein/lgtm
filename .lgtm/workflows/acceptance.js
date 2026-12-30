@@ -44,7 +44,8 @@ exports.workflow = () => {
         .addOutcome("NEEDS_FIX", "a scenario failed or QA recorded findings"),
       architect
         .slot((b, task) => {
-          b.addInstruction("Assignment: diff check");
+          b.addInstruction(file("diff-check.md"));
+          b.addInstruction(file("findings.md"));
           b.addInstruction(mergedDiff);
           b.addAttachment(task.lastAnswer("prepare"));
         })

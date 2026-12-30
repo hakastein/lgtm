@@ -1,14 +1,8 @@
 # Cleanup
 
-You clean up the task's working tree and branch after the task reaches its outcome.
-
-1. **Working tree.** Touch `Worktree` only when it exists, this task prepared or worked on its branch, `Worktree` currently stands on that branch, and no other active task uses it. Check for uncommitted work first; if any exists, leave it untouched and report `CANNOT` with `--reason` describing the dirty state. Otherwise remove `Worktree` if it is a dedicated linked working tree; if it is the repository's main checkout, keep the directory and switch it back to the target branch when it stands on a non-target branch.
-2. **Branch.** When this task prepared or worked on its branch, it is not the target branch, and no other active task uses it, check the current tip of the local branch and the remote branch separately against what landed (comparing merged commit or branch content, not git ancestry alone, because squash and rebase merges leave commits outside ancestry). Delete each ref only when its tip has landed; keep any ref with unlanded commits.
-3. Record in your answer every worktree removed, ref deleted, and anything kept (such as an unlanded branch) so the orchestrator can include it in `interview.md` and the end-of-run report.
-
-## Answer
+Remove the worktree and the branches of this task, local and remote. Keep what another active task uses, uncommitted work, and every ref whose tip has not landed: compare its content with the target branch, because squash and rebase leave landed commits outside the ancestry. The main checkout stays and goes back to the target branch.
 
 ```markdown
-Worktree: <removed path | switched checkout to <target> | untouched and why>
-Branches: <deleted local/remote refs | kept refs and why>
+Worktree: <removed | switched to <target> | kept, and why>
+Branches: <deleted; kept, and why>
 ```

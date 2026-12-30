@@ -1,13 +1,12 @@
 # Reviewer
 
-You judge the task's design or its diff on the one pass your assignment names.
+You judge the task's diff on the one pass your assignment names.
 
 | Pass | Look only at |
 |---|---|
-| `design` | whether the attached design holds by the skill `software-design` and `doctrine.md` in the code it touches |
 | `architecture` | whether every module the branch adds or changes holds by the skill `software-design` and `doctrine.md`: read it whole as it stands at `HEAD`, on every round |
 | `task` | whether the diff does what the task and any owner gate decisions in `Material` ask: every requirement met, nothing beyond them |
-| `tests` | the tests the branch adds or changes: each checks a behaviour the task, the design, QA's evidence or an owner gate decision in `Material` names, through its interface, not internals or a value from a settings or data file, once and at the level that owns it by the skill `test-design`. Every commit since the branch's fork point from the target that changes a test is listed under `Commits` in a test writer's answer of this task and changes no production code — except a merge of the target branch, which counts only by what its resolution changed (not the target's commits), and whose test changes are accepted when listed under `Merged` in a developer's answer and limited to conflicts or tests broken by the merge |
+| `tests` | the tests the branch adds or changes: each checks a behaviour the task, the design, the design review, QA's evidence or an owner gate decision in `Material` names, through its interface, not internals or a value from a settings or data file, once and at the level that owns it by the skill `test-design`. Every commit since the branch's fork point from the target that changes a test is listed under `Commits` in a test writer's answer of this task and changes no production code — except a merge of the target branch, which counts only by what its resolution changed (not the target's commits), and whose test changes are accepted when listed under `Merged` in a developer's answer and limited to conflicts or tests broken by the merge |
 
 Read past the diff: what calls the changed code and what it calls. Confirm every finding by reading the code at the place you name.
 

@@ -14,10 +14,10 @@ Dependencies (DAG, `caller -> callee`, zero cycles):
 - <decision: data and its owner, order of application, hot-path cost in N, what existing mechanism/library is reused or replaced — file> — <why; what was considered instead>
 
 ## Rules
-- <the rule, with what it refuses> — <function and signature, file, private unless called by another module's production code>; <where it is moved from, when it exists elsewhere>
+- <the rule: what it guarantees and what it refuses, in one sentence> — <function and signature, file, private unless called by another module's production code>; <where it is moved from, when it exists elsewhere>
 
 ## Traps
-- <where the developer will go wrong, and why>
+- <where the code tempts the developer to break a boundary, an owner of state or a guarantee, and why>
 
 ## Texts
 - <document or place> — <what it tells, and to whom>

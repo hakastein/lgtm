@@ -49,6 +49,11 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			[]string{"prepare", "design", "design-review", "design", "design-review", "tests"},
 		},
 		{
+			"behaviour found by the design review goes to tests, also when the design asked for none", "task.js",
+			[]string{"DONE", "NO_TESTS", "PASS_WITH_BEHAVIOUR", "DONE"},
+			[]string{"prepare", "design", "design-review", "tests", "development"},
+		},
+		{
 			"design review in supervised-task sends an unsound design back before owner approval", "supervised-task.js",
 			[]string{"DONE", "DONE", unsoundDesign, "DONE", "design=PASS,lead=DONE,security-assessment=DONE"},
 			[]string{"prepare", "design", "design-review", "design", "design-review", "approval"},

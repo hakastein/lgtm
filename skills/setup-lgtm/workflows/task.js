@@ -17,13 +17,14 @@ exports.workflow = () => {
       developer
         .slot((b, task) => {
           b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("design-review"));
           b.addAttachment(task.lastAnswer("tests"));
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("ci"));
         })
         .addOutcome("DONE", "the task is implemented and the checks pass")
         .addOutcome("TESTS_DO_NOT_FIT", "a test contradicts the design or cannot pass without a special case")
-        .addOutcome("DESIGN_DOES_NOT_FIT", "the design contradicts the codebase or leaves a choice open")
+        .addOutcome("DESIGN_DOES_NOT_FIT", "the design contradicts the codebase or leaves a choice of architecture open")
     )
   );
   build.addStep(
@@ -40,6 +41,7 @@ exports.workflow = () => {
       reviewer
         .slot((b, task) => {
           b.addInstruction("Assignment: pass: tests");
+          b.addAttachment(task.lastAnswer("design-review"));
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("tests"));
         })
@@ -255,14 +257,16 @@ exports.workflow = () => {
   wf.addStep(
     "design-review",
     new Step(
-      reviewer
+      architect
         .slot((b, task) => {
-          b.addInstruction("Assignment: pass: design");
+          b.addInstruction("Assignment: design review");
           b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.answers("design-review"));
         })
         .as("design")
-        .addOutcome("PASS", "module boundaries, dependency DAG, encapsulation, state ownership and scale hold")
-        .addOutcome("NEEDS_FIX", "at least one architectural or maintainability finding in the design")
+        .addOutcome("PASS", "the architecture holds, and `Behaviour` is empty")
+        .addOutcome("PASS_WITH_BEHAVIOUR", "the architecture holds, and `Behaviour` names something for the tests")
+        .addOutcome("NEEDS_FIX", "at least one finding that only a change of the architecture removes")
     )
   );
   wf.addStep(
@@ -271,6 +275,7 @@ exports.workflow = () => {
       testWriter
         .slot((b, task) => {
           b.addAttachment(task.lastAnswer("design"));
+          b.addAttachment(task.lastAnswer("design-review"));
           b.addAttachment(task.lastAnswer("development"));
           b.addAttachment(task.lastAnswer("root-cause"));
         })
@@ -314,6 +319,7 @@ exports.workflow = () => {
   wf.addTransition("design", "design-review", "NO_TESTS");
   wf.addTransition("design", "stuck", "NEEDS_DECISION");
   wf.addTransition("design-review", "tests", "PASS", needsTests);
+  wf.addTransition("design-review", "tests", "PASS_WITH_BEHAVIOUR");
   wf.addTransition("design-review", "build", "PASS", "PASS (no new tests)");
   wf.addTransition("design-review", "design", "NEEDS_FIX", limit(4));
   wf.addTransition("design-review", "stuck", "NEEDS_FIX");

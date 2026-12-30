@@ -1,10 +1,9 @@
 package usage_test
 
 import (
+	"context"
 	"errors"
-	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hakastein/smith/drivers"
 	"github.com/stretchr/testify/assert"
@@ -12,12 +11,37 @@ import (
 
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/settings"
-	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
 )
 
+func TestEachHarnessIsAskedOnceAboutEveryModelAtAnEffort(t *testing.T) {
+	opusHigh := settings.Model{Name: "opus", Effort: "high"}
+	opusXhigh := settings.Model{Name: "opus", Effort: "xhigh"}
+
+	assert.Equal(t, map[string][]drivers.Model{
+		"claude": {{Name: "opus", Effort: "xhigh"}, {Name: "opus", Effort: "high"}},
+		"codex":  {{Name: "opus", Effort: "high"}},
+	}, usage.ModelsByHarness([]pipeline.Performer{
+		{At: "a", Harness: "claude", Model: opusXhigh},
+		{At: "b", Harness: "claude", Model: opusHigh},
+		{At: "c", Harness: "codex", Model: opusHigh},
+		{At: "d", Harness: "claude", Model: opusXhigh},
+		{At: "e", Model: settings.Model{Name: "neon"}},
+	}))
+}
+
+func TestAHarnessWhoseProgramIsNotFoundAnswersWithTheReason(t *testing.T) {
+	notFound := errors.New("no codex here")
+
+	answers := usage.CheckModels(context.Background(),
+		map[string]usage.Program{"codex": {Err: notFound}},
+		map[string][]drivers.Model{"codex": {{Name: "opus", Effort: "high"}}})
+
+	require.Contains(t, answers, "codex")
+	assert.ErrorIs(t, answers["codex"].Err, notFound)
+}
+
 func TestModelSupportsJudgesEachHarnessModelAndEffortOnce(t *testing.T) {
-	type checks = map[settings.Model]drivers.ModelCheck
 	type verdict struct {
 		level   pipeline.Level
 		support usage.ModelSupport
@@ -25,8 +49,12 @@ func TestModelSupportsJudgesEachHarnessModelAndEffortOnce(t *testing.T) {
 	opusHigh := settings.Model{Name: "opus", Effort: "high"}
 	opusXhigh := settings.Model{Name: "opus", Effort: "xhigh"}
 	sonnetHigh := settings.Model{Name: "sonnet", Effort: "high"}
+	accepted := drivers.ModelCheck{}
 	noXhigh := drivers.ModelCheck{Refused: drivers.RefusedEffort, Offered: []string{"low", "high"}}
 	noOpus := drivers.ModelCheck{Refused: drivers.RefusedModel, Offered: []string{"neon"}}
+	answer := func(m settings.Model, c drivers.ModelCheck) usage.ModelAnswer {
+		return usage.ModelAnswer{Models: []drivers.Model{drivers.Model(m)}, Checks: []drivers.ModelCheck{c}}
+	}
 
 	for name, tc := range map[string]struct {
 		performers []pipeline.Performer
@@ -35,14 +63,17 @@ func TestModelSupportsJudgesEachHarnessModelAndEffortOnce(t *testing.T) {
 	}{
 		"performers with one model at one effort share a verdict": {
 			performers: []pipeline.Performer{{At: "task.qa.qa", Harness: "claude", Model: opusHigh}, {At: "task.build.developer", Harness: "claude", Model: opusHigh}},
-			answers:    map[string]usage.ModelAnswer{"claude": {Checks: checks{opusHigh: {}}}},
+			answers:    map[string]usage.ModelAnswer{"claude": answer(opusHigh, accepted)},
 			want: []verdict{
 				{pipeline.OK, usage.ModelSupport{Harness: "claude", Model: opusHigh, Places: []string{"task.qa.qa", "task.build.developer"}}},
 			},
 		},
 		"two efforts of a model are judged apart": {
 			performers: []pipeline.Performer{{At: "a", Harness: "claude", Model: opusXhigh}, {At: "b", Harness: "claude", Model: opusHigh}},
-			answers:    map[string]usage.ModelAnswer{"claude": {Checks: checks{opusHigh: {}, opusXhigh: noXhigh}}},
+			answers: map[string]usage.ModelAnswer{"claude": {
+				Models: []drivers.Model{drivers.Model(opusHigh), drivers.Model(opusXhigh)},
+				Checks: []drivers.ModelCheck{accepted, noXhigh},
+			}},
 			want: []verdict{
 				{pipeline.OK, usage.ModelSupport{Harness: "claude", Model: opusHigh, Places: []string{"b"}}},
 				{pipeline.Fail, usage.ModelSupport{Harness: "claude", Model: opusXhigh, Places: []string{"a"}, Check: noXhigh}},
@@ -50,18 +81,21 @@ func TestModelSupportsJudgesEachHarnessModelAndEffortOnce(t *testing.T) {
 		},
 		"a model on two harnesses has the answer of each": {
 			performers: []pipeline.Performer{{At: "a", Harness: "claude", Model: opusHigh}, {At: "b", Harness: "antigravity", Model: opusHigh}},
-			answers:    map[string]usage.ModelAnswer{"claude": {Checks: checks{opusHigh: {}}}, "antigravity": {Checks: checks{opusHigh: noOpus}}},
+			answers:    map[string]usage.ModelAnswer{"claude": answer(opusHigh, accepted), "antigravity": answer(opusHigh, noOpus)},
 			want: []verdict{
 				{pipeline.Fail, usage.ModelSupport{Harness: "antigravity", Model: opusHigh, Places: []string{"b"}, Check: noOpus}},
 				{pipeline.OK, usage.ModelSupport{Harness: "claude", Model: opusHigh, Places: []string{"a"}}},
 			},
 		},
-		"a harness that did not answer fails once, whatever it was asked": {
+		"a harness that did not answer fails once, with its reason on one line": {
 			performers: []pipeline.Performer{{At: "a", Harness: "codex", Model: opusHigh}, {At: "b", Harness: "codex", Model: sonnetHigh}, {At: "c", Harness: "claude", Model: opusHigh}},
-			answers:    map[string]usage.ModelAnswer{"codex": {Err: errors.New("signed out")}, "claude": {Checks: checks{opusHigh: {}}}},
+			answers: map[string]usage.ModelAnswer{
+				"codex":  {Models: []drivers.Model{drivers.Model(opusHigh), drivers.Model(sonnetHigh)}, Err: errors.New("exit status 1:\r\nsigned out")},
+				"claude": answer(opusHigh, accepted),
+			},
 			want: []verdict{
 				{pipeline.OK, usage.ModelSupport{Harness: "claude", Model: opusHigh, Places: []string{"c"}}},
-				{pipeline.Fail, usage.ModelSupport{Harness: "codex", Unread: "signed out"}},
+				{pipeline.Fail, usage.ModelSupport{Harness: "codex", Unread: "exit status 1: signed out"}},
 			},
 		},
 		"models of an unknown harness are not checked": {
@@ -85,8 +119,11 @@ func TestModelSupportsJudgesEachHarnessModelAndEffortOnce(t *testing.T) {
 func TestAModelWithoutAnAnswerIsNotAccepted(t *testing.T) {
 	asked := settings.Model{Name: "opus", Effort: "high"}
 	for name, answers := range map[string]map[string]usage.ModelAnswer{
-		"no answer of the harness":                    {},
-		"an answer about another effort of the model": {"claude": {Checks: map[settings.Model]drivers.ModelCheck{{Name: "opus", Effort: "low"}: {}}}},
+		"no answer of the harness": {},
+		"an answer about another effort of the model": {"claude": {
+			Models: []drivers.Model{{Name: "opus", Effort: "low"}}, Checks: []drivers.ModelCheck{{}},
+		}},
+		"fewer checks than models": {"claude": {Models: []drivers.Model{drivers.Model(asked)}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := usage.ModelSupports([]pipeline.Performer{{At: "a", Harness: "claude", Model: asked}}, answers)
@@ -96,28 +133,5 @@ func TestAModelWithoutAnAnswerIsNotAccepted(t *testing.T) {
 			assert.NotEmpty(t, got[0].Unread)
 			assert.Equal(t, usage.ModelSupport{Harness: "claude", Unread: got[0].Unread}, got[0])
 		})
-	}
-}
-
-func TestAReasonOfSeveralLinesIsKeptOnOne(t *testing.T) {
-	signedOut := errors.New("exit status 1: Fetching available models...\r\nError: Please sign in\nto continue")
-	db, err := store.Open(filepath.Join(t.TempDir(), "lgtm.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
-	require.NoError(t, db.SaveSubscription("antigravity", time.Now(), nil, signedOut))
-
-	readings, err := usage.Readings(db.Reader, &settings.Settings{Limits: map[string]map[string]float64{"antigravity": {"five_hour": 90}}})
-	require.NoError(t, err)
-	require.Len(t, readings, 1)
-	supports := usage.ModelSupports(
-		[]pipeline.Performer{{At: "a", Harness: "antigravity", Model: settings.Model{Name: "neon"}}},
-		map[string]usage.ModelAnswer{"antigravity": {Err: signedOut}},
-	)
-	require.Len(t, supports, 1)
-
-	for _, unread := range []string{readings[0].Unread, supports[0].Unread} {
-		assert.NotContains(t, unread, "\n")
-		assert.NotContains(t, unread, "\r")
-		assert.Contains(t, unread, "Please sign in")
 	}
 }

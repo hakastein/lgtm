@@ -349,7 +349,7 @@ func refreshCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return usage.Refresh(db, harnesses(repoDir, values), time.Now(), limitsMaxAge, false)
+			return usage.Refresh(db, usage.FindPrograms(harnesses(repoDir, values)), time.Now(), limitsMaxAge, false)
 		},
 	}
 }
@@ -378,7 +378,7 @@ func limitsCmd() *cobra.Command {
 			if err := r.load(); err != nil {
 				return err
 			}
-			if err := usage.Refresh(db, slices.Sorted(maps.Keys(r.settings.Limits)), time.Now(), limitsMaxAge, true); err != nil {
+			if err := usage.Refresh(db, usage.FindPrograms(slices.Sorted(maps.Keys(r.settings.Limits))), time.Now(), limitsMaxAge, true); err != nil {
 				return err
 			}
 			readings, err := usage.Readings(r.db, r.settings)
@@ -426,7 +426,8 @@ func checkCmd() *cobra.Command {
 		Use:   "check [workflow]",
 		Short: "Verify workflows and settings can start; exits 1 on failure",
 		Long: "Verify that discovered workflows (or the named workflow) and settings can start, and exit 1 if any check fails.\n" +
-			"Builds and validates workflows, warns on unlimited loops, checks role files, skills, the programs of step commands (allowed-programs and PATH, without running them), models, launch collisions, prices, hooks and subscription limits.",
+			"Builds and validates workflows, warns on unlimited loops, checks role files, skills, the programs of step commands (allowed-programs and PATH, without running them), models, launch collisions, prices, hooks and subscription limits.\n" +
+			"Asks each configured harness, with no prompt sent, whether it runs the models and efforts of the checked slots and helpers; a role with no matching harness uses the current harness session, or is left unchecked outside a session.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := openCache()
@@ -451,6 +452,12 @@ func checkCmd() *cobra.Command {
 			for _, failure := range failures {
 				fmt.Fprintf(out, "FAIL  %s\n", failure)
 			}
+			reportFinding := func(f pipeline.Finding) {
+				fmt.Fprintf(out, "%-4s  %s\n", f.Level, f.Text)
+				if f.Level == pipeline.Fail {
+					failures = append(failures, f.Text)
+				}
+			}
 
 			// Discover and validate workflows.
 			var target []workflow.Discovered
@@ -464,6 +471,7 @@ func checkCmd() *cobra.Command {
 			} else {
 				target, discErr = workflow.Discover(personalDir, root)
 			}
+			var performers []pipeline.Performer
 			if discErr != nil {
 				failures = append(failures, discErr.Error())
 				fmt.Fprintf(out, "FAIL  workflows: %v\n", discErr)
@@ -471,6 +479,8 @@ func checkCmd() *cobra.Command {
 				if len(target) == 0 && len(args) == 0 {
 					fmt.Fprintln(out, "--    workflows: none found")
 				}
+				env := r.env()
+				env.ID = "CHECK"
 				for _, d := range target {
 					snap, err := d.Build(cmd.Context())
 					if err != nil {
@@ -479,13 +489,12 @@ func checkCmd() *cobra.Command {
 						continue
 					}
 					fmt.Fprintf(out, "ok    workflow.%s (%s)\n", d.Name, d.Source)
-					e := pipeline.Env{ID: "CHECK", Repo: root, Snap: snap, Settings: s}
-					for _, f := range e.Check(cmd.Context()) {
-						fmt.Fprintf(out, "%-4s  %s\n", f.Level, f.Text)
-						if f.Level == pipeline.Fail {
-							failures = append(failures, f.Text)
-						}
+					env.Snap = snap
+					findings, wfPerformers := env.Check(cmd.Context())
+					for _, f := range findings {
+						reportFinding(f)
 					}
+					performers = append(performers, wfPerformers...)
 				}
 			}
 
@@ -503,7 +512,7 @@ func checkCmd() *cobra.Command {
 			if err := usage.Ingest(db, true); err != nil {
 				return err
 			}
-			if err := usage.Refresh(db, slices.Sorted(maps.Keys(s.Limits)), time.Now(), 0, true); err != nil {
+			if err := usage.Refresh(db, usage.FindPrograms(slices.Sorted(maps.Keys(s.Limits))), time.Now(), 0, true); err != nil {
 				return err
 			}
 			hooks, err := usage.Hooks(r.db, s.Hooks)
@@ -531,6 +540,10 @@ func checkCmd() *cobra.Command {
 					mark = "--"
 				}
 				fmt.Fprintf(out, "%-4s  limits: %s\n", mark, reading)
+			}
+			// Ask models after Refresh and limits: both launch the same CLIs, which may refresh a login.
+			for _, f := range modelFindings(cmd.Context(), performers) {
+				reportFinding(f)
 			}
 			if s.Soul != "" {
 				if soul, ok := s.File(root, s.Soul); ok {

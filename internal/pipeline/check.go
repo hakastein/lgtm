@@ -6,12 +6,14 @@ import (
 	"strings"
 
 	"github.com/hakastein/lgtm/internal/rundir"
+	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/workflow"
 )
 
 type Level string
 
 const (
+	OK   Level = "ok"
 	Fail Level = "FAIL"
 	Warn Level = "WARN"
 	Skip Level = "--"
@@ -23,10 +25,18 @@ type Finding struct {
 	Text  string
 }
 
+// Performer is the resolved harness, model and effort of one slot or helper in a workflow.
+type Performer struct {
+	At      string // "task.build.developer", as in Finding
+	Harness string // empty when no selector matches and lgtm runs outside a harness session
+	Model   settings.Model
+}
+
 // Check probes every step of the workflow for what a run would miss there: files, skills, models, programs, and names
-// of launch files that collide. It runs no command.
-func (e Env) Check(ctx context.Context) []Finding {
+// of launch files that collide, and returns the performers resolved for every slot and helper. It runs no command.
+func (e Env) Check(ctx context.Context) ([]Finding, []Performer) {
 	var out []Finding
+	var performers []Performer
 	add := func(level Level, format string, args ...any) {
 		out = append(out, Finding{level, fmt.Sprintf(format, args...)})
 	}
@@ -75,6 +85,10 @@ func (e Env) Check(ctx context.Context) []Finding {
 				if len(models) == 0 && !b.DynamicSkipped {
 					add(Fail, "%s: no models configured for role %s (set models.%s or models.default)", at, b.Role, b.Role)
 				}
+				harness := e.Harness(e.Snap.Name, name, b.Slot, b.Role)
+				for _, m := range models {
+					performers = append(performers, Performer{At: at, Harness: harness, Model: m})
+				}
 				keys = append(keys, launchKeys(b.Slot, models)...)
 			}
 		}
@@ -82,7 +96,7 @@ func (e Env) Check(ctx context.Context) []Finding {
 			add(Fail, "%s: %v", where, err)
 		}
 	}
-	return out
+	return out, performers
 }
 
 func (e Env) briefProblems(b workflow.Brief, dir string) []string {

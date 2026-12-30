@@ -13,13 +13,23 @@ import (
 // Env is what surrounds a task while it is read or changed: its ID, its repository, the workflow it was created on and
 // the settings of the moment. A method that returns an error may leave the task half-changed: drop that task.
 type Env struct {
-	ID       string
-	Repo     string
-	Snap     *workflow.Snapshot
-	Settings *settings.Settings
+	ID           string
+	Repo         string
+	Snap         *workflow.Snapshot
+	Settings     *settings.Settings
+	Orchestrator string
 }
 
 func (e Env) root() string { return rundir.Root(e.Repo) }
+
+// Harness returns the harness driver for (wf, step, slot, role): the most specific selector in settings,
+// else the orchestrator's session harness, else empty.
+func (e Env) Harness(wf, step, slot, role string) string {
+	if h := e.Settings.ResolveHarness(wf, step, slot, role); h != "" {
+		return h
+	}
+	return e.Orchestrator
+}
 
 func (e Env) models(wf, step, slot, role string) ([]settings.Model, error) {
 	models := e.Settings.ResolveModels(wf, step, slot, role)

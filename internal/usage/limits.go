@@ -19,14 +19,14 @@ import (
 // Margin is how many percentage points below its limit a window counts as near it.
 const Margin = 10
 
-// Refresh asks each of the harnesses for its subscription windows, unless its last reading is younger than maxAge,
-// and records the readings in db, failed ones included.
+// Refresh asks each of the harnesses in programs for its subscription windows, unless its last reading is younger than
+// maxAge, and records the readings in db, failed ones included. A program with an error is recorded without launching.
 //
 // Readings are serialized across processes. With wait, Refresh waits for one already running; without it, Refresh
 // returns at once and leaves the harnesses to the one running. The error is a database or lock failure, or a harness
 // lgtm has no driver for; a harness that does not answer is a failed reading.
-func Refresh(db *store.Cache, harnesses []string, now time.Time, maxAge time.Duration, wait bool) error {
-	if len(harnesses) == 0 {
+func Refresh(db *store.Cache, programs map[string]Program, now time.Time, maxAge time.Duration, wait bool) error {
+	if len(programs) == 0 {
 		return nil
 	}
 	lock := flock.New(db.Path + ".limits.lock")
@@ -38,7 +38,7 @@ func Refresh(db *store.Cache, harnesses []string, now time.Time, maxAge time.Dur
 		return err
 	}
 	defer lock.Unlock()
-	for _, name := range harnesses {
+	for _, name := range slices.Sorted(maps.Keys(programs)) {
 		d, err := get(name)
 		if err != nil {
 			return err
@@ -50,7 +50,12 @@ func Refresh(db *store.Cache, harnesses []string, now time.Time, maxAge time.Dur
 		if !sub.Checked.IsZero() && now.Sub(sub.Checked) < maxAge {
 			continue
 		}
-		limits, failure := d.limits(context.Background(), drivers.Get(name).Defaults, nil, "")
+		p := programs[name]
+		var limits *agent.Limits
+		failure := p.Err
+		if failure == nil {
+			limits, failure = d.limits(context.Background(), drivers.Settings{Bin: p.Path}, nil, "")
+		}
 		if err := db.SaveSubscription(name, now, limits, failure); err != nil {
 			return err
 		}
@@ -120,7 +125,7 @@ func Readings(db *store.Reader, s *settings.Settings) ([]Reading, error) {
 					r.ResetsAt = time.Unix(*w.ResetsAt, 0)
 				}
 			case sub.Error != "":
-				r.Unread = "not read: " + sub.Error
+				r.Unread = "not read: " + oneLine(sub.Error)
 			case sub.Limits != nil:
 				r.Unread = "the harness reports no such window, only " + strings.Join(reported, ", ")
 			default:

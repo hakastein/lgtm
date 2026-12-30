@@ -141,7 +141,8 @@ func blockerViews(g *pipeline.BlockerGraph, id string) []blockerView {
 }
 
 func (r *run) env() pipeline.Env {
-	return pipeline.Env{ID: r.taskID, Repo: r.main, Snap: r.snap, Settings: r.settings}
+	orchestrator, _ := usage.Caller()
+	return pipeline.Env{ID: r.taskID, Repo: r.main, Snap: r.snap, Settings: r.settings, Orchestrator: orchestrator}
 }
 
 func (r *run) view(task *pipeline.Task, blockers *pipeline.BlockerGraph) (taskView, error) {
@@ -242,7 +243,8 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 	if err != nil {
 		return taskLaunchView{}, err
 	}
-	items, harness := r.briefItems(l.Brief), r.harness(task, l.Brief)
+	env := r.env()
+	items, harness := r.briefItems(l.Brief), env.Harness(task.Workflow, task.Step, l.Brief.Slot, l.Brief.Role)
 	view := taskLaunchView{
 		Slot:               l.Brief.Slot,
 		Role:               l.Brief.Role,
@@ -269,7 +271,7 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 		view.Status, view.Outcome, view.Reason = "reported", l.Report.Outcome, l.Report.Reason
 	}
 	for _, h := range l.Helpers {
-		items, harness := r.briefItems(h.Brief), r.harness(task, h.Brief)
+		items, harness := r.briefItems(h.Brief), env.Harness(task.Workflow, task.Step, h.Brief.Slot, h.Brief.Role)
 		view.Helpers = append(view.Helpers, taskHelperView{
 			Slot:               h.Brief.Slot,
 			Role:               h.Brief.Role,
@@ -287,14 +289,6 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 		})
 	}
 	return view, nil
-}
-
-func (r *run) harness(task *pipeline.Task, b pipeline.VisitBrief) string {
-	if h := r.settings.ResolveHarness(task.Workflow, task.Step, b.Slot, b.Role); h != "" {
-		return h
-	}
-	orchestrator, _ := usage.Caller()
-	return orchestrator
 }
 
 type briefItems struct {

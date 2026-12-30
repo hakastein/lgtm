@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -27,12 +28,13 @@ type driver struct {
 	session    func(path string, from int64, catalog prices.Catalog) ([]*agent.Event, int64, error)
 	unrecorded []string
 	limits     func(ctx context.Context, s drivers.Settings, env []string, model string) (*agent.Limits, error)
+	models     func(ctx context.Context, s drivers.Settings, env []string, models []drivers.Model) ([]drivers.ModelCheck, error)
 }
 
 var byName = map[string]driver{
-	"antigravity": {antigravity.SessionEnv, antigravity.Session, antigravity.Unrecorded, antigravity.Limits},
-	"claude":      {claude.SessionEnv, claude.Session, nil, claude.Limits},
-	"codex":       {codex.SessionEnv, codex.Session, nil, codex.Limits},
+	"antigravity": {antigravity.SessionEnv, antigravity.Session, antigravity.Unrecorded, antigravity.Limits, antigravity.CheckModels},
+	"claude":      {claude.SessionEnv, claude.Session, nil, claude.Limits, claude.CheckModels},
+	"codex":       {codex.SessionEnv, codex.Session, nil, codex.Limits, codex.CheckModels},
 }
 
 func Drivers() []string { return slices.Sorted(maps.Keys(byName)) }
@@ -82,13 +84,8 @@ func Hook(db *store.Cache, driver string, data []byte, now time.Time) (*store.Ev
 	return &e, db.Event(e)
 }
 
-func Caller() (driver, session string) {
-	for _, name := range Drivers() {
-		if id := os.Getenv(byName[name].sessionEnv); id != "" {
-			return name, id
-		}
-	}
-	return "", ""
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // Without wait, an ingest already running makes this one a no-op: what it missed waits for the next ingest.

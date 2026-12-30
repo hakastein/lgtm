@@ -41,7 +41,7 @@ Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. Th
 - **One concern per agent.** Narrow parallel slots (`task`, `tests` and `architecture` on every ticket, `qa`, `architect-check` and `security-check` on the whole) catch more defects than one general review pass.
 - **State lives outside the context.** `lgtm` stores every task's step, briefs, reports, and history in SQLite, so context compaction loses nothing.
 - **A run stops before your subscriptions run out.** `lgtm` reads harness subscription windows, warns the orchestrator near a limit, and holds launches on that harness until reset.
-- **You see what a run cost.** Harness hooks record sessions; `lgtm report` aggregates time, tokens with cache, API-equivalent cost, and owner wait time by task (with workflow and reason), role, model, harness, and session.
+- **You see what a run cost.** Harness hooks record sessions. `lgtm report serve` serves a page that breaks time, tokens with cache, API-equivalent cost, and owner wait time down by task (with workflow and reason), role, model, harness, and session. `lgtm report show` prints a summary of the run or of one task as YAML, so a script, an agent, and an owner on a machine without a browser can read the numbers too.
 
 Every decision and its basis: [PRINCIPLES.md](skills/setup-lgtm/PRINCIPLES.md).
 
@@ -196,7 +196,8 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | `lgtm task move <id> <step> --reason <text> [--confirm <code>]` | puts a task that stands on the wrong step on another step of its workflow, forward or back, past its transitions and gates; the first call changes nothing and prints the code that confirms the move. The ordinary way on is `lgtm task advance` |
 | `lgtm task delete <id>` | deletes an untouched task (unstarted, or still at its start step) that blocks no other task, its task values, and `.lgtm/tasks/<id>/` |
 | `lgtm hook <driver>` | records a harness hook event from stdin (`claude`, `codex`, `antigravity`) and, on a prompt of the orchestrator, prints near-limit warnings and a reminder of its role; invoked by harnesses |
-| `lgtm report [--open]` | ingests session journals and serves the HTML report of time, tokens, cache, cost, and owner waiting |
+| `lgtm report show [--task <id>]` | ingests session journals and prints a summary of time, tokens, and cost as YAML: the run by task, role, model, and step, or with `--task` one task by role and step |
+| `lgtm report serve [--open]` | ingests session journals, prints the address of the HTML report of time, tokens, cache, cost, and owner waiting, and serves it until stopped; `--open` opens it in a browser |
 
 A command either reads or changes LGTM domain state, never both; [SETTINGS.md](skills/setup-lgtm/SETTINGS.md) lists which is which.
 

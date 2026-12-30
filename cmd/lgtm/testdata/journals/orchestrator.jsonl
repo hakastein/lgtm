@@ -1,0 +1,4 @@
+{"type":"user","sessionId":"lgtm-test-session","timestamp":"2026-12-01T10:00:00Z","message":{"role":"user","content":"run the queue"}}
+{"type":"assistant","sessionId":"lgtm-test-session","timestamp":"2026-12-01T10:01:00Z","message":{"id":"msg-1","model":"opus","content":[],"usage":{"input_tokens":107,"output_tokens":20,"cache_read_input_tokens":3000,"cache_creation_input_tokens":400}}}
+{"type":"user","sessionId":"lgtm-test-session","timestamp":"2026-12-01T10:11:00Z","message":{"role":"user","content":"go on"}}
+{"type":"assistant","sessionId":"lgtm-test-session","timestamp":"2026-12-01T10:13:00.900Z","message":{"id":"msg-2","model":"local","content":[],"usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":40,"cache_creation_input_tokens":2}}}

@@ -238,14 +238,21 @@ func TestReportShowsWorkflowReasonOwnerMsSlotToRoleAttributionAndExcludesAgentCa
 	assert.Equal(t, int64(20), byTask["T-1"].Tokens.CacheWrite)
 	assert.InDelta(t, (800+200+20)*4e-6+30*2e-5, byTask["T-1"].Cost, 1e-9)
 
-	byRole := map[string]int{}
-	for _, g := range r.Roles {
-		byRole[g.Name] = g.Requests
+	type role struct {
+		name               string
+		sessions, requests int
 	}
-	assert.Equal(t, 1, byRole["reviewer"])
-	assert.Equal(t, 1, byRole["writer"])
-	assert.NotContains(t, byRole, "task-check")
-	assert.NotContains(t, byRole, "helper-writer")
+	var roles []role
+	for _, g := range r.Roles {
+		roles = append(roles, role{g.Name, g.Sessions, g.Requests})
+	}
+	assert.Equal(t, []role{{"reviewer", 1, 1}, {"writer", 1, 1}}, roles,
+		"slots count under their roles, the orchestrator and the session with no brief under none")
+	assert.Equal(t, []report.Step{
+		{Name: "review", Visits: 1, Ms: 10 * time.Minute.Milliseconds()},
+		{Name: "approval", Visits: 1, Ms: 50 * time.Minute.Milliseconds()},
+		{Name: "old-step", Visits: 1, Ms: 60 * time.Minute.Milliseconds()},
+	}, r.Steps, "the visits of every task count, the open ones up to now")
 }
 
 func TestReportAttributesMultiModelParentHelpersWithoutInventedParentModelAndParsesLegacyBrief(t *testing.T) {

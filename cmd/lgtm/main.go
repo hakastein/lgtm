@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -19,7 +17,6 @@ import (
 
 	"github.com/hakastein/lgtm/internal/pipeline"
 	"github.com/hakastein/lgtm/internal/repo"
-	"github.com/hakastein/lgtm/internal/report"
 	"github.com/hakastein/lgtm/internal/settings"
 	"github.com/hakastein/lgtm/internal/store"
 	"github.com/hakastein/lgtm/internal/usage"
@@ -47,7 +44,7 @@ Typical orchestrator flow:
 Workflows are read from <repo>/.lgtm/workflows/*.js and ~/.lgtm/workflows/*.js; the repository one wins a name clash.
 Settings are read from ~/.lgtm/lgtm.yaml, <repo>/lgtm.yaml and <repo>/lgtm.local.yaml; a later file overrides an earlier one.
 
-Read commands (check, config, limits, report, workflow list/draw/show/walk, task list, task show) never change run state.
+Read commands (check, config, limits, report show/serve, workflow list/draw/show/walk, task list, task show) never change run state.
 State-changing commands (run start, task create/block/report/relaunch/advance/move/delete, config set/unset) change run state; all except run start require an active run, and every refusal exits 1.
 Run "lgtm <command> --help" for flags and details.`,
 		SilenceUsage:  true,
@@ -422,46 +419,6 @@ func ingestCmd() *cobra.Command {
 			return usage.Ingest(db, false)
 		},
 	}
-}
-
-func reportCmd() *cobra.Command {
-	var open bool
-	c := &cobra.Command{
-		Use:   "report",
-		Short: "Serve the HTML report of run time, tokens and cost",
-		Long: "Ingest recorded session journals and serve an HTML report of time, tokens, cache, cost and owner waiting by task, role, model, harness and session.\n" +
-			"Prints the local URL to stdout and serves until stopped (Ctrl+C). Use --open to open the URL in a browser.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			db, err := openCache()
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := readRun(db.Reader)
-			if err != nil {
-				return err
-			}
-			build := func() (*report.Report, error) {
-				if err := usage.Ingest(db, true); err != nil {
-					return nil, err
-				}
-				return report.Build(db.Reader, r.main, time.Now())
-			}
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				return err
-			}
-			url := "http://" + ln.Addr().String() + "/"
-			fmt.Fprintln(cmd.OutOrStdout(), url)
-			if open {
-				report.Browse(url)
-			}
-			return http.Serve(ln, report.Handler(build))
-		},
-	}
-	c.Flags().BoolVar(&open, "open", false, "open the address in the browser")
-	return c
 }
 
 func checkCmd() *cobra.Command {

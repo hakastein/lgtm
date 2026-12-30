@@ -67,7 +67,7 @@ Send the owner the drawings, any downside that hits this repository's work, and 
 - each program to add to `allowed-programs`: what it runs and when; it will run without asking, so the owner approves it by name;
 - which model does the work and which checks it;
 - each role or skill to create, by the problem it solves;
-- hooks, for each harness of the orchestrator and the roles that lacks them, by what they give: `lgtm report` with time, tokens and cost by task, role and model, and the orchestrator reminded of its role in a long session and warned of subscription windows near their limits;
+- hooks, for each harness of the orchestrator and the roles that lacks them, by what they give: `lgtm report show` and `lgtm report serve` with time, tokens and cost by task, role and model, and the orchestrator reminded of its role in a long session and warned of subscription windows near their limits;
 - the files to write or change, which of them go into git, and how those reach the default branch, where tasks start from. A rule in a root `.gitignore` or `.git/info/exclude` that ignores `.lgtm/` hides the workflows from git: ask whether to remove it.
 
 The step ends when the owner has answered every question and approved the files.

@@ -2,12 +2,16 @@ package main
 
 import (
 	"io"
+	"math"
+	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/hakastein/lgtm/internal/pipeline"
+	"github.com/hakastein/lgtm/internal/report"
 	"github.com/hakastein/lgtm/internal/rundir"
 	"github.com/hakastein/lgtm/internal/usage"
 	"github.com/hakastein/lgtm/internal/workflow"
@@ -103,7 +107,7 @@ type taskView struct {
 	RanOut             []string                     `yaml:"ran-out,omitempty"`
 	Loops              []string                     `yaml:"loops,omitempty"`
 	Limits             []string                     `yaml:"limits,omitempty"`
-	History            []historyLine                `yaml:"history,omitempty"`
+	History            flowRows[historyLine]        `yaml:"history,omitempty"`
 }
 
 type historyLine struct {
@@ -114,13 +118,17 @@ type historyLine struct {
 	Reason  string `yaml:"reason,omitempty"`
 }
 
-func (h historyLine) MarshalYAML() (any, error) {
-	type plain historyLine
+// flowRows prints a list with one flow-style row per line.
+type flowRows[T any] []T
+
+func (rows flowRows[T]) MarshalYAML() (any, error) {
 	var n yaml.Node
-	if err := n.Encode(plain(h)); err != nil {
+	if err := n.Encode([]T(rows)); err != nil {
 		return nil, err
 	}
-	n.Style = yaml.FlowStyle
+	for _, row := range n.Content {
+		row.Style = yaml.FlowStyle
+	}
 	return &n, nil
 }
 
@@ -341,6 +349,153 @@ func reportCommand(id, slot, nameModel string) (string, error) {
 		quoted[i] = q
 	}
 	return strings.Join(quoted, " "), nil
+}
+
+// totalsView has no MarshalYAML: a view that embeds it would inherit the method and print only the totals.
+type totalsView struct {
+	Sessions int           `yaml:"sessions"`
+	Unread   int           `yaml:"unread,omitempty"`
+	Unpriced int           `yaml:"unpriced,omitempty"`
+	Cost     float64       `yaml:"cost"`
+	Active   time.Duration `yaml:"active"`
+}
+
+type tokensView struct {
+	Input      int64 `yaml:"input"`
+	Output     int64 `yaml:"output"`
+	CacheRead  int64 `yaml:"cache-read"`
+	CacheWrite int64 `yaml:"cache-write"`
+}
+
+type runSummaryView struct {
+	Repo         string    `yaml:"repo"`
+	Started      time.Time `yaml:"started,omitempty"`
+	totalsView   `yaml:",inline"`
+	OwnerWait    time.Duration            `yaml:"owner-wait"`
+	Tokens       tokensView               `yaml:"tokens,flow"`
+	Unrecorded   []string                 `yaml:"unrecorded,omitempty,flow"`
+	Orchestrator totalsView               `yaml:"orchestrator,flow"`
+	Unbriefed    totalsView               `yaml:"unbriefed,flow"`
+	Tasks        flowRows[taskSummaryRow] `yaml:"tasks"`
+	Roles        flowRows[roleRow]        `yaml:"roles"`
+	Models       flowRows[modelRow]       `yaml:"models"`
+	Steps        flowRows[stepRow]        `yaml:"steps"`
+}
+
+type taskSummaryRow struct {
+	Task       string `yaml:"task"`
+	Workflow   string `yaml:"workflow,omitempty"`
+	Step       string `yaml:"step,omitempty"`
+	totalsView `yaml:",inline"`
+	Gate       time.Duration `yaml:"gate"`
+}
+
+type taskSummaryView struct {
+	taskSummaryRow `yaml:",inline"`
+	Tokens         tokensView        `yaml:"tokens,flow"`
+	Unrecorded     []string          `yaml:"unrecorded,omitempty,flow"`
+	Roles          flowRows[roleRow] `yaml:"roles"`
+	Steps          flowRows[stepRow] `yaml:"steps"`
+}
+
+type roleRow struct {
+	Role     string  `yaml:"role"`
+	Sessions int     `yaml:"sessions"`
+	Unread   int     `yaml:"unread,omitempty"`
+	Unpriced int     `yaml:"unpriced,omitempty"`
+	Cost     float64 `yaml:"cost"`
+}
+
+type modelRow struct {
+	Model    string  `yaml:"model"`
+	Requests int     `yaml:"requests"`
+	Unpriced int     `yaml:"unpriced,omitempty"`
+	Cost     float64 `yaml:"cost"`
+}
+
+type stepRow struct {
+	Step   string        `yaml:"step"`
+	Visits int           `yaml:"visits"`
+	Time   time.Duration `yaml:"time"`
+}
+
+func newRunSummaryView(r *report.Report) runSummaryView {
+	view := runSummaryView{
+		Repo:         r.Repo,
+		Started:      r.Started.Truncate(time.Second),
+		totalsView:   newTotalsView(r.Totals),
+		OwnerWait:    wholeSeconds(r.Orchestrator.WaitMs),
+		Tokens:       newTokensView(r.Totals.Tokens),
+		Unrecorded:   unrecordedKinds(r.Totals.Unrecorded),
+		Orchestrator: newTotalsView(r.Orchestrator),
+		Unbriefed:    newTotalsView(r.Unbriefed),
+		Roles:        roleRows(r.Roles),
+		Steps:        stepRows(r.Steps),
+	}
+	for _, t := range r.Tasks {
+		view.Tasks = append(view.Tasks, newTaskSummaryRow(t))
+	}
+	for _, m := range r.Models {
+		view.Models = append(view.Models, modelRow{Model: m.Name, Requests: m.Requests, Unpriced: m.Unpriced, Cost: cents(m.Cost)})
+	}
+	return view
+}
+
+func newTaskSummaryView(t report.TaskSummary) taskSummaryView {
+	return taskSummaryView{
+		taskSummaryRow: newTaskSummaryRow(t.Task),
+		Tokens:         newTokensView(t.Tokens),
+		Unrecorded:     unrecordedKinds(t.Unrecorded),
+		Roles:          roleRows(t.Roles),
+		Steps:          stepRows(t.Steps),
+	}
+}
+
+func newTaskSummaryRow(t report.Task) taskSummaryRow {
+	return taskSummaryRow{Task: t.ID, Workflow: t.Workflow, Step: t.Step, totalsView: newTotalsView(t.Totals), Gate: wholeSeconds(t.OwnerMs)}
+}
+
+func newTotalsView(t report.Totals) totalsView {
+	return totalsView{Sessions: t.Sessions, Unread: t.Unread, Unpriced: t.Unpriced, Cost: cents(t.Cost), Active: wholeSeconds(t.ActiveMs)}
+}
+
+func newTokensView(t report.Tokens) tokensView {
+	return tokensView{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite}
+}
+
+func roleRows(roles []report.Group) flowRows[roleRow] {
+	var out flowRows[roleRow]
+	for _, g := range roles {
+		out = append(out, roleRow{Role: g.Name, Sessions: g.Sessions, Unread: g.Unread, Unpriced: g.Unpriced, Cost: cents(g.Cost)})
+	}
+	return out
+}
+
+func stepRows(steps []report.Step) flowRows[stepRow] {
+	var out flowRows[stepRow]
+	for _, s := range steps {
+		out = append(out, stepRow{Step: s.Name, Visits: s.Visits, Time: wholeSeconds(s.Ms)})
+	}
+	return out
+}
+
+// unrecordedKinds gives the kinds of tokensView among the kinds of a report, by the keys and in the order of tokensView.
+func unrecordedKinds(kinds []string) []string {
+	var out []string
+	for _, k := range []struct{ kind, key string }{
+		{"input", "input"}, {"output", "output"}, {"cacheRead", "cache-read"}, {"cacheWrite", "cache-write"},
+	} {
+		if slices.Contains(kinds, k.kind) {
+			out = append(out, k.key)
+		}
+	}
+	return out
+}
+
+func cents(dollars float64) float64 { return math.Round(dollars*100) / 100 }
+
+func wholeSeconds(ms int64) time.Duration {
+	return (time.Duration(ms) * time.Millisecond).Truncate(time.Second)
 }
 
 func encodeYAML(w io.Writer, v any) error {

@@ -67,6 +67,7 @@ exports.workflow = () => {
           b.addInstruction(file("tasks/threat-check.md"));
           b.addInstruction(file("templates/findings.md"));
           b.addAttachment(task.answers("architecture-review"));
+          b.addAttachment(task.answers("review"));
         })
         .as("security-check")
         .addOutcome("PASS", "every measure of the assessment is in place and the diff opens no threat")

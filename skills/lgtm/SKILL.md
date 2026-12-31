@@ -13,8 +13,21 @@ Read `lgtm --help`, the help of each command group you use, and the `soul` file 
 ## Start
 
 1. `lgtm run start`, then `lgtm check`. When it fails, give the owner its output and name the `setup-lgtm` skill.
-2. Read the tasks in the tracker with their children and blocking links. Ask the owner in one message what is left open: which workflow, when several fit; the order; what only the owner can do. A subagent writes the questions and the answers, word for word, to `interview.md` in the run directory, and every later decision of the owner too.
-3. Create every task at once, with `--blocked-by` for each blocker. Children are tasks of their own; the parent goes on the workflow that accepts a parent item, blocked by all of them. `task-file` holds the tracker's text, word for word.
+2. Read the tasks in the tracker with their children and blocking links. Ask the owner in one message what the run cannot start without: which workflow, when several fit, and the order, when the links leave it open. Questions about a task itself come from its roles.
+3. Create every task at once, with `--blocked-by` for each blocker. Children are tasks of their own; the parent goes on the workflow that accepts a parent item, blocked by all of them. Before the first launch fill `task-file` with the tracker's text of the task, its comments and its parent item, word for word.
+
+## The owner's words
+
+`lgtm` names `.lgtm/interview.md` in every brief, and it is the only way the owner's words reach a role. Add them before you create, advance or relaunch the task they are about:
+
+```markdown
+## <IDs of the tasks>
+> <the question, or what the owner was looking at, as it stood>
+
+<all that the owner wrote about it, as written>
+```
+
+When they come while an agent works, send the agent the path of the file.
 
 ## Steps
 
@@ -22,14 +35,21 @@ Read `lgtm --help`, the help of each command group you use, and the `soul` file 
 |---|---|
 | `blocked` | Start the task with `lgtm task advance <id>` when every blocker has ended. A blocker that ended without landing is a question to the owner |
 | `agent` | Launch every `pending` launch that is not `held`, in parallel. When all have reported, `lgtm task advance <id>` |
-| `gate` | Bring the owner a decision, then advance with the outcome that matches the answer |
+| `gate` | Bring the owner the decision that `instructions` and `outcomes` describe, then advance with the outcome that matches the answer |
 | `exit` | Create the tasks that an answer lists under `Tasks`, and the task of a `reroute`. End kept agents |
 
-**A launch** is a fresh agent in the printed `harness`, on the printed `model` and `effort`; when you cannot start exactly that one, ask the owner. Its brief is [templates/brief.md](templates/brief.md), filled in and saved at the printed `brief` path; the agent's prompt names that path. `launch-instructions` are for you. With `resume: new` start the agent so that it can be continued; with a path, send the new brief to the agent of that one. Helpers get a brief too, and their role gets the way to reach them.
+**A launch** is a fresh agent in the printed `harness`, on the printed `model` and `effort`; when you cannot start exactly that one, ask the owner. `launch-instructions` tell you how to start it. `lgtm` has written its brief, and the whole prompt, with the path printed as `brief`, is:
 
-A launch stays `pending` while its agent works: look for a live session before you start another, and end your turn only when the agent's end will wake you. An agent that ended without a report is relaunched with `lgtm task relaunch`. So is one that reported `CANNOT` for a missing fact you can supply; any other `CANNOT` goes to the owner.
+```
+Your brief is /path/to/brief.md. Read it and do what it says.
+```
 
-When every launch of a step is `held`, tell the owner when the windows reset. A command under `unfinished-commands` is run by a subagent, which writes its output to the printed `file`.
+- Start `helpers` the same way first, and add a line to the prompt of the role for each: `Helper <role>: <how to reach it, or that it is held>`.
+- With `resume: new` start the agent so that it can be continued, and add the line `Agent: <how to reach it>` at the end of its brief. With a path, send the prompt to the agent named at the end of that brief.
+
+A launch stays `pending` while its agent works: look for a live session before you start another, and end your turn only when the agent's end will wake you. An agent that ended without a report, or could not work because of how you started it, is relaunched with `lgtm task relaunch`. Any other `CANNOT` goes to the owner, and the task is relaunched after the answer.
+
+When every launch of a step is `held`, tell the owner when the windows reset. Run a command under `unfinished-commands` yourself, with its output in the printed `file`.
 
 ## Messages to the owner
 
@@ -38,10 +58,12 @@ A message can be decided on without opening anything else. Outcomes, steps and r
 ```markdown
 ## <ID>: <the task in one line>
 <what happened and what the roles found, in their words; the history of the rounds when `ran-out` is printed>
-1. <what will be done> — <its price now; what it costs to keep; as the role gave them>
+1. <an outcome of the gate, or an option a role gave: what will be done> — <its price now; what it costs to keep; as the role gave them>
 2. …
-Recommendation: <the option, whose recommendation it is, and why>
+Recommendation: <the role that gave it, the option, and why; the line is left out when no role gave one>
 ```
+
+Answer a question of the owner from what `lgtm` prints, the instructions and the answers of the roles; what they do not say, you say you do not know.
 
 Dropping the task is an option only on a ground the run found: the goal is wrong, already met, or out of reach.
 

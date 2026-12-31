@@ -34,45 +34,33 @@ type instructionView struct {
 }
 
 type taskHelperView struct {
-	Slot               string            `yaml:"slot"`
-	Role               string            `yaml:"role"`
-	Model              string            `yaml:"model,omitempty"`
-	Effort             string            `yaml:"effort,omitempty"`
-	Harness            string            `yaml:"harness,omitempty"`
-	Soul               string            `yaml:"soul,omitempty"`
-	Instructions       []instructionView `yaml:"instructions,omitempty"`
-	Skills             []string          `yaml:"skills,omitempty"`
-	Attachments        []string          `yaml:"attachments,omitempty"`
-	Commands           []string          `yaml:"commands,omitempty"`
-	LaunchInstructions []string          `yaml:"launch-instructions,omitempty"`
-	Brief              string            `yaml:"brief"`
-	Held               string            `yaml:"held,omitempty"`
+	Slot               string   `yaml:"slot"`
+	Role               string   `yaml:"role"`
+	Model              string   `yaml:"model,omitempty"`
+	Effort             string   `yaml:"effort,omitempty"`
+	Harness            string   `yaml:"harness,omitempty"`
+	LaunchInstructions []string `yaml:"launch-instructions,omitempty"`
+	Brief              string   `yaml:"brief"`
+	Held               string   `yaml:"held,omitempty"`
 }
 
 type taskLaunchView struct {
-	Slot               string            `yaml:"slot"`
-	Role               string            `yaml:"role"`
-	Model              string            `yaml:"model,omitempty"`
-	Effort             string            `yaml:"effort,omitempty"`
-	Harness            string            `yaml:"harness,omitempty"`
-	Soul               string            `yaml:"soul,omitempty"`
-	Instructions       []instructionView `yaml:"instructions,omitempty"`
-	Skills             []string          `yaml:"skills,omitempty"`
-	Attachments        []string          `yaml:"attachments,omitempty"`
-	Commands           []string          `yaml:"commands,omitempty"`
-	LaunchInstructions []string          `yaml:"launch-instructions,omitempty"`
-	Resume             string            `yaml:"resume,omitempty"`
-	Interactive        bool              `yaml:"interactive,omitempty"`
-	Outcomes           []taskOutcomeView `yaml:"outcomes,omitempty"`
-	Brief              string            `yaml:"brief"`
-	Answer             string            `yaml:"answer,omitempty"`
-	Report             string            `yaml:"report,omitempty"`
-	Attempt            int               `yaml:"attempt"`
-	Status             string            `yaml:"status"`
-	Outcome            string            `yaml:"outcome,omitempty"`
-	Reason             string            `yaml:"reason,omitempty"`
-	Held               string            `yaml:"held,omitempty"`
-	Helpers            []taskHelperView  `yaml:"helpers,omitempty"`
+	Slot               string           `yaml:"slot"`
+	Role               string           `yaml:"role"`
+	Model              string           `yaml:"model,omitempty"`
+	Effort             string           `yaml:"effort,omitempty"`
+	Harness            string           `yaml:"harness,omitempty"`
+	LaunchInstructions []string         `yaml:"launch-instructions,omitempty"`
+	Resume             string           `yaml:"resume,omitempty"`
+	Interactive        bool             `yaml:"interactive,omitempty"`
+	Brief              string           `yaml:"brief"`
+	Answer             string           `yaml:"answer,omitempty"`
+	Attempt            int              `yaml:"attempt"`
+	Status             string           `yaml:"status"`
+	Outcome            string           `yaml:"outcome,omitempty"`
+	Reason             string           `yaml:"reason,omitempty"`
+	Held               string           `yaml:"held,omitempty"`
+	Helpers            []taskHelperView `yaml:"helpers,omitempty"`
 }
 
 type blockerView struct {
@@ -203,11 +191,7 @@ func (r *run) view(task *pipeline.Task, blockers *pipeline.BlockerGraph) (taskVi
 		return taskView{}, err
 	}
 	for _, l := range launches {
-		lv, err := r.launchView(task, l, readings)
-		if err != nil {
-			return taskView{}, err
-		}
-		view.Launches = append(view.Launches, lv)
+		view.Launches = append(view.Launches, r.launchView(task, l, readings))
 	}
 	return view, nil
 }
@@ -238,11 +222,7 @@ func outcomeViews(outcomes []workflow.OutcomeSpec) []taskOutcomeView {
 	return out
 }
 
-func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usage.Reading) (taskLaunchView, error) {
-	report, err := reportCommand(r.taskID, l.Brief.Slot, l.FileModel)
-	if err != nil {
-		return taskLaunchView{}, err
-	}
+func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usage.Reading) taskLaunchView {
 	env := r.env()
 	items, harness := r.briefItems(l.Brief), env.Harness(task.Workflow, task.Step, l.Brief.Slot, l.Brief.Role)
 	view := taskLaunchView{
@@ -251,18 +231,11 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 		Model:              l.Model.Name,
 		Effort:             l.Model.Effort,
 		Harness:            harness,
-		Soul:               items.soul,
-		Instructions:       items.instructions,
-		Skills:             items.skills,
-		Attachments:        items.attachments,
-		Commands:           items.commands,
 		LaunchInstructions: items.launchInstructions,
 		Resume:             l.Resume,
 		Interactive:        l.Brief.Interactive,
-		Outcomes:           outcomeViews(l.Outcomes),
 		Brief:              l.BriefPath,
 		Answer:             l.AnswerPath,
-		Report:             report,
 		Attempt:            l.Attempt,
 		Status:             "pending",
 		Held:               usage.Held(readings, harness),
@@ -278,17 +251,12 @@ func (r *run) launchView(task *pipeline.Task, l pipeline.Launch, readings []usag
 			Model:              h.Model.Name,
 			Effort:             h.Model.Effort,
 			Harness:            harness,
-			Soul:               items.soul,
-			Instructions:       items.instructions,
-			Skills:             items.skills,
-			Attachments:        items.attachments,
-			Commands:           items.commands,
 			LaunchInstructions: items.launchInstructions,
 			Brief:              h.BriefPath,
 			Held:               usage.Held(readings, harness),
 		})
 	}
-	return view, nil
+	return view
 }
 
 type briefItems struct {

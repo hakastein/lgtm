@@ -148,7 +148,7 @@ Every key, path, and command contract: [SETTINGS.md](skills/setup-lgtm/SETTINGS.
 
 | Skill | Does |
 |---|---|
-| [`lgtm`](skills/lgtm/SKILL.md) | the orchestrator: universal workflow principles, interview, briefs, owner gates |
+| [`lgtm`](skills/lgtm/SKILL.md) | how the orchestrator runs any workflow: interview, launches, owner gates |
 | [`setup-lgtm`](skills/setup-lgtm/SKILL.md) | writes JavaScript workflows and lean YAML settings, installs hooks, runs `lgtm check` |
 | [`domain-naming`](skills/domain-naming/SKILL.md) | role skill: established open-source engineering terminology over conversational phrasing |
 | [`software-design`](skills/software-design/SKILL.md) | role skill: the principles by which code is designed, written and reviewed |
@@ -160,7 +160,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 
 | Role | Workflow: steps / slots | Job |
 |---|---|---|
-| [`orchestrator`](skills/lgtm/roles/orchestrator.md) | every step and gate of every workflow | hands each role its task and carries the answer on; brings every question to the owner. It is the agent you give the queue to, with the [`lgtm`](skills/lgtm/SKILL.md) skill; it designs, writes and judges nothing |
+| [`orchestrator`](skills/lgtm/roles/orchestrator.md) | every step and gate of every workflow | starts each role with the brief `lgtm` wrote; brings every question to the owner and the owner's words back. It is the agent you give the queue to, with the [`lgtm`](skills/lgtm/SKILL.md) skill; it designs, writes and judges nothing |
 | [`architect`](skills/lgtm/roles/architect.md) | `task`: `architecture`, `architecture-review`; `acceptance`: `verify` (`architect-check`), `triage`, `fix-tasks` | [decides](skills/lgtm/tasks/architecture.md) which modules the change needs, what each one owns, and what each solution costs now and later; a second one [reviews that](skills/lgtm/tasks/architecture-review.md) before tests; checks the merged tickets against the parent item, [decides](skills/lgtm/tasks/triage.md) which findings of the whole are fixed and [writes them as tasks](skills/lgtm/tasks/fix-tasks.md) |
 | `root-cause-analyst` | `task`: `root-cause`, `open-findings` | before any fix, [decides](skills/lgtm/tasks/root-cause.md) which findings of `review` and `qa` are real and what they come from: a mistake in code or tests, a wrong structure, or a decision only the owner may change; when the rounds of fixes run out, [lists](skills/lgtm/tasks/open-findings.md) what is left by severity |
 | `security` | `supervised-task`: `architecture-review` (`security-assessment`), `review` (`security-check`); `acceptance`: `verify` (`security-check`) | [names threats](skills/lgtm/tasks/threat-assessment.md) and checkable measures before code, then [finds every measure](skills/lgtm/tasks/threat-check.md) in the diff |
@@ -172,7 +172,7 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 | [`qa`](skills/lgtm/roles/qa.md) | `task`: `qa`; `acceptance`: `verify` | [uses the result](skills/lgtm/tasks/qa.md) like its consumer and attaches evidence |
 | `ci` | `task`: `ci`; `acceptance`: `ci`, for a parent item with a branch of its own | [pushes](skills/lgtm/tasks/ci.md) commits, manages the pull request, checks for target-branch conflicts, and reports CI results |
 
-A role without a file of its own is its tasks. The skill keeps them apart: `roles/` says what an agent answers for, `tasks/` what it does in one slot, `templates/` holds the brief and the shape of findings.
+A role without a file of its own is its tasks. The skill keeps them apart: `roles/` says what an agent answers for, `tasks/` what it does in one slot, `templates/` holds the shape of findings. `lgtm` puts them together into the brief of each launch.
 
 **The `lgtm` command**
 
@@ -190,10 +190,10 @@ A role without a file of its own is its tasks. The skill keeps them apart: `role
 | `lgtm limits [--task <id>]` | prints every subscription window of the harnesses in `limits` against its limit (`ok`, `NEAR`, `STOP`, or `--` with no limit set) |
 | `lgtm task create <id> --workflow <name> --reason <text> [--blocked-by <id>]… [--set key=value]… [-f file]…` | snapshots `<name>`, enters its start step (or creates it unstarted when `--blocked-by` is given), and prints the task as YAML |
 | `lgtm task block <id> --blocked-by <id>…` | adds blockers to a task that has not started yet and prints it as YAML |
-| `lgtm task show <id>` | prints a task's current step, stored briefs, live models/limits, and launch statuses as YAML |
+| `lgtm task show <id>` | prints a task's current step, how to start each launch with live models/limits, and launch statuses as YAML |
 | `lgtm task list` | prints every task of the run as YAML |
 | `lgtm task report <id> <slot> <outcome> --file <path> [--model <model>] [--attach <file>]… [--reason <text>] [--workflow <name>]` | validates and records a launch's outcome and answer file (plus optional attachments) |
-| `lgtm task relaunch <id> <slot> [--model <model>]` | supersedes a launch's report and opens the next attempt with new brief and answer paths |
+| `lgtm task relaunch <id> <slot> [--model <model>]` | supersedes a launch's report, opens the next attempt and writes its brief |
 | `lgtm task advance <id> [event] [--workflow <name>]` | starts a blocked task once every blocker has reached an exit (no event), or advances an agent step (no event) or a gate (the owner's decision as `<event>`), switches the step and then runs its commands (a refused program or a missing model leaves the task unchanged; a command that could not run is listed under `unfinished-commands`), and prints the task as YAML |
 | `lgtm task move <id> <step> --reason <text> [--confirm <code>]` | puts a task that stands on the wrong step on another step of its workflow, forward or back, past its transitions and gates; the first call changes nothing and prints the code that confirms the move. The ordinary way on is `lgtm task advance` |
 | `lgtm task delete <id>` | deletes an untouched task (unstarted, or still at its start step) that blocks no other task, its task values, and `.lgtm/tasks/<id>/` |

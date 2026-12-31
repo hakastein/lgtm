@@ -167,7 +167,6 @@ exports.workflow = () => {
           b.addInstruction(
             "Merge the task's pull request into the target branch, `Base:` in the attached answer of `prepare`, by the repository's convention, then wait for the CI of the target branch. When it fails because of this merge, revert the merge there, so that the branch works again, and bring the target branch into the task branch so that the difference between them is the whole change of the task again: after a merge commit, that takes reverting the revert on the task branch. When the protection of the target branch asks for a person, merge nothing."
           );
-          b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("ci"));
         })
         .addOutcome("MERGED", "the pull request is merged and the target branch passes its checks")

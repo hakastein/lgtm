@@ -1,1 +1,2 @@
 docs/*.svg text eol=lf
+cmd/lgtm/brief.md.tmpl text eol=lf

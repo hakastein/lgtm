@@ -70,12 +70,11 @@ func TestTaskWithAnEarlierSDKVersionIsRefusedWithTheVersionMessage(t *testing.T)
 	}
 }
 
-func TestTaskPrintsEveryLaunchFieldOfAStepAndTheFieldsOfAGate(t *testing.T) {
+func TestTaskPrintsHowToStartALaunchAndWhatAGateDecides(t *testing.T) {
 	w := workspace(t, "", "")
 	attachment := filepath.Join(w.repo, "spec.txt")
 	require.NoError(t, os.WriteFile(attachment, []byte("spec"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(w.repo, "architect.md"), []byte("# architect\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(w.repo, "soul.md"), []byte("# soul\n"), 0o644))
 	writeWorkflow(t, w.repo, "fields", `
 const { Workflow, Step, Gate, Role, file } = require("lgtm");
 const dev = new Role("dev");
@@ -85,12 +84,6 @@ exports.workflow = () => {
   const wf = new Workflow("fields");
   wf.addStep("build", new Step(
     dev.slot((b, task) => {
-      b.addInstruction("first text");
-      b.addInstruction(file("architect.md"));
-      b.addInstruction("second text");
-      b.addSkill("lgtm");
-      b.addAttachment(`+strconv.Quote(attachment)+`);
-      b.setSoul("soul.md");
       b.addLaunchInstruction("for task " + task.id + " write into the run directory");
       b.setInteractive();
       b.resume(dev);
@@ -120,27 +113,13 @@ exports.workflow = () => {
 	assert.Equal(t, "agent", view.Kind)
 	require.Len(t, view.Launches, 1)
 	l := view.Launches[0]
-	assert.Equal(t, []parsedInstruction{
-		{Text: "first text"},
-		{File: filepath.Join(w.repo, "architect.md")},
-		{Text: "second text"},
-	}, l.Instructions, "text and files keep the order of the workflow, and a file is an absolute path")
-	assert.Equal(t, []string{"lgtm"}, l.Skills)
-	assert.Equal(t, []string{attachment}, l.Attachments)
-	assert.Equal(t, filepath.Join(w.repo, "soul.md"), l.Soul)
 	assert.Equal(t, []string{"for task T-1 write into the run directory"}, l.LaunchInstructions)
 	assert.True(t, l.Interactive)
 	assert.Equal(t, "new", l.Resume)
-	assert.NotContains(t, out, "launch-instructions:\n    - first text", "launch instructions are a field of their own")
 	require.Len(t, l.Helpers, 1)
 	assert.Equal(t, "writer", l.Helpers[0].Role)
-	assert.Equal(t, []string{"write prose", "polish"}, texts(l.Helpers[0].Instructions))
 	assert.Empty(t, l.Helpers[0].LaunchInstructions)
-
-	shown := showTask(t, w, "T-1")
-	require.Len(t, shown.Launches, 1)
-	assert.Equal(t, l.Instructions, shown.Launches[0].Instructions)
-	assert.Equal(t, l.LaunchInstructions, shown.Launches[0].LaunchInstructions, "task show prints the launch instructions again")
+	assert.Equal(t, view, showTask(t, w, "T-1"))
 
 	out, err = w.run(w.repo, "task", "report", "T-1", "dev", "DONE", "--file", writeAnswerFile(t, "built\n"))
 	require.NoError(t, err, out)

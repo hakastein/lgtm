@@ -152,7 +152,9 @@ func taskShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
 		Short: "Print a task's current state as YAML",
-		Args:  cobra.ExactArgs(1),
+		Long: "Print the current state of task <id> as YAML.\n" +
+			"The brief of a launch that has not reported is written when it is missing, as after a change of the slot's models.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := openCache()
 			if err != nil {
@@ -168,6 +170,13 @@ func taskShowCmd() *cobra.Command {
 			}
 			view, err := r.view(r.task, r.state.BlockerGraph())
 			if err != nil {
+				return err
+			}
+			launches, err := r.env().Launches(r.task)
+			if err != nil {
+				return err
+			}
+			if err := r.writeBriefs(r.task, launches, true); err != nil {
 				return err
 			}
 			return encodeYAML(cmd.OutOrStdout(), view)
@@ -287,7 +296,7 @@ func taskRelaunchCmd() *cobra.Command {
 	var model string
 	c := &cobra.Command{
 		Use:   "relaunch <id> <slot> [--model <model>]",
-		Short: "Supersede a launch's report and open a new attempt for relaunch",
+		Short: "Supersede a launch's report, open a new attempt and write its brief",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, slot := args[0], args[1]
@@ -312,8 +321,8 @@ func taskRelaunchCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					view, err = w.launchView(t, l, readings)
-					return err
+					view = w.launchView(t, l, readings)
+					return w.writeBriefs(t, []pipeline.Launch{l}, false)
 				})
 			}); err != nil {
 				return err
@@ -330,7 +339,7 @@ func taskAdvanceCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "advance <id> [event] [--workflow <name>]",
 		Short: "Advance a task to its next step, or start an unblocked task, and print it as YAML",
-		Long: "Advance task <id> using its stored workflow snapshot.\n" +
+		Long: "Advance task <id> using its stored workflow snapshot, and write the brief of every agent of the step it enters.\n" +
 			"For a blocked task that has not started yet, pass no event: once every blocker has reached an exit, the task enters its start step.\n" +
 			"At an agent step, pass no event: all live launches must have reported non-CANNOT outcomes.\n" +
 			"At a gate, pass the owner's decision as <event> (and --workflow <name> for rerouted).\n" +
@@ -446,8 +455,7 @@ func (w *change) changeStep(cmd *cobra.Command, command string, do func(*pipelin
 	})
 }
 
-// enter stores the task that write returns, runs the commands of the step it entered and prints it. A task that cannot
-// be shown is not stored.
+// A task that cannot be shown is not stored.
 func (w *change) enter(cmd *cobra.Command, command string, write func(*store.Tx) (*pipeline.Task, pipeline.StepCommands, error)) error {
 	var view taskView
 	var cmds pipeline.StepCommands
@@ -461,6 +469,13 @@ func (w *change) enter(cmd *cobra.Command, command string, write func(*store.Tx)
 			return err
 		}
 		if view, err = w.view(w.task, g); err != nil {
+			return err
+		}
+		launches, err := w.env().Launches(w.task)
+		if err != nil {
+			return err
+		}
+		if err := w.writeBriefs(w.task, launches, false); err != nil {
 			return err
 		}
 		return cmds.Prepare()

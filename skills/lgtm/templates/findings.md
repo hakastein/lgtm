@@ -6,5 +6,6 @@ The most severe first. Without findings the answer says so in one line.
 - `MINOR` — everything else.
 
 ```markdown
+Reviewed: <commit>
 - [BLOCKING|MINOR] `file:line` — <what is broken, and the input or the line of the task that shows it>; <what happens if it stays>
 ```

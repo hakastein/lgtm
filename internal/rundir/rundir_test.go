@@ -525,8 +525,8 @@ func TestTheFileOfACommandIsCreatedWithItsFoldersAndFilledOnlyWhileItIsThere(t *
 	path, err := rundir.Command(root, "T-1", "build", 1, 1)
 	require.NoError(t, err)
 
-	require.NoError(t, rundir.CreateCommand(path, []byte("exit-code: 3\n")))
-	require.NoError(t, rundir.CreateCommand(path, []byte("exit-code: 2\n")), "a retry of the same round overwrites")
+	require.NoError(t, rundir.Create(path, []byte("exit-code: 3\n")))
+	require.NoError(t, rundir.Create(path, []byte("exit-code: 2\n")), "a retry of the same round overwrites")
 	require.NoError(t, rundir.FillCommand(path, []byte("exit-code: 0\n")))
 
 	body, err := os.ReadFile(path)

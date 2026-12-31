@@ -54,6 +54,10 @@ func writeCommandsWorkflow(t *testing.T, w env, program string, args ...string) 
 	writeTestdataWorkflow(t, w.repo, "commands", "commands", "const PROGRAM = "+strconv.Quote(program)+";", "const ARGS = "+string(list)+";")
 }
 
+func (e env) verifyOutput() string {
+	return filepath.Join(e.repo, ".lgtm", "tasks", "T-1", "commands", "verify", "1-1.yaml")
+}
+
 func (e env) toVerify(t *testing.T) parsedTaskView {
 	t.Helper()
 	startRun(t, e)
@@ -69,16 +73,16 @@ func TestTheOutputOfACommandGoesToTheLaunchAndTheGateOfItsStep(t *testing.T) {
 	verify := c.toVerify(t)
 
 	require.Len(t, verify.Launches, 1)
-	files := verify.Launches[0].Commands
-	require.Equal(t, []string{filepath.Join(c.repo, ".lgtm", "tasks", "T-1", "commands", "verify", "1-1.yaml")}, files)
-	log := readCommandLog(t, files[0])
+	output := c.verifyOutput()
+	assert.Contains(t, readFile(t, verify.Launches[0].Brief), output)
+	log := readCommandLog(t, output)
 	assert.Equal(t, "judge me", log.Stdout)
 	assert.Equal(t, 3, *log.ExitCode)
 	assert.Empty(t, verify.Unfinished, "a non-zero exit code is a result")
 	assert.Equal(t, verify, showTask(t, c.env, "T-1"))
 	var relaunched parsedLaunch
 	require.NoError(t, yaml.Unmarshal([]byte(c.must(t, "task", "relaunch", "T-1", "verifier")), &relaunched))
-	assert.Equal(t, files, relaunched.Commands)
+	assert.Contains(t, readFile(t, relaunched.Brief), output)
 	assert.Equal(t, 1, c.ran(t), "only entering the step runs its command")
 
 	c.must(t, "task", "report", "T-1", "verifier", "PASS", "--file", writeAnswerFile(t, "good\n"))
@@ -92,10 +96,10 @@ func TestTheTaskStandsOnTheStepWhileItsCommandsRun(t *testing.T) {
 
 	verify := w.toVerify(t)
 
-	during := decodeView(t, readCommandLog(t, verify.Launches[0].Commands[0]).Stdout)
+	during := decodeView(t, readCommandLog(t, w.verifyOutput()).Stdout)
 	assert.Equal(t, "verify", during.Step)
 	require.Len(t, during.Unfinished, 1)
-	assert.Equal(t, verify.Launches[0].Commands[0], during.Unfinished[0].File)
+	assert.Equal(t, w.verifyOutput(), during.Unfinished[0].File)
 	assert.Equal(t, lgtm, during.Unfinished[0].Program)
 	assert.Empty(t, verify.Unfinished)
 }

@@ -14,11 +14,16 @@ const architect = new Role("architect", (b) => {
   b.addSkill("domain-naming");
 });
 
-const security = new Role("security", () => {});
+const security = new Role("security", (b, task) => {
+  b.addAttachment(task.lastAnswer("prepare"));
+});
 
-const gitOps = new Role("git-ops", () => {});
+const gitOps = new Role("git-ops", (b, task) => {
+  b.addAttachment(task.lastAnswer("prepare"));
+});
 
-const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
+const rootCauseAnalyst = new Role("root-cause-analyst", (b, task) => {
+  b.addAttachment(task.lastAnswer("prepare"));
   b.addSkill("software-design");
   b.addSkill("test-design");
 });
@@ -36,14 +41,17 @@ const developer = new Role("developer", (b) => {
   b.addHelper(writer);
 });
 
-const reviewer = new Role("reviewer", (b) => {
+const reviewer = new Role("reviewer", (b, task) => {
+  b.addAttachment(task.lastAnswer("prepare"));
+  b.addAttachment(task.answers("review"));
   b.addInstruction(file("roles/reviewer.md"));
   b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
-const qa = new Role("qa", (b) => {
+const qa = new Role("qa", (b, task) => {
+  b.addAttachment(task.lastAnswer("prepare"));
   b.addInstruction(file("roles/qa.md"));
 });
 

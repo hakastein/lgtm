@@ -256,7 +256,7 @@ func (c StepCommands) Prepare() error {
 		if err != nil {
 			return err
 		}
-		if err := rundir.CreateCommand(c.files[i], data); err != nil {
+		if err := rundir.Create(c.files[i], data); err != nil {
 			return err
 		}
 	}

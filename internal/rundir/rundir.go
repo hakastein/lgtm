@@ -18,6 +18,7 @@ const (
 	commandsDir  = "commands"
 	helpersDir   = "helpers"
 	taskFileName = "task.md"
+	interview    = "interview.md"
 	workflowsDir = "workflows"
 )
 
@@ -50,6 +51,11 @@ func Root(main string) string {
 // Workflows returns the folder of the repository's workflows in the run directory root.
 func Workflows(root string) string {
 	return filepath.Join(root, workflowsDir)
+}
+
+// Interview returns the path of the owner's words, which the orchestrator records, in the run directory root.
+func Interview(root string) string {
+	return filepath.Join(root, interview)
 }
 
 // Init creates the run directory root and writes its .gitignore when the file does not exist yet; an existing file
@@ -143,15 +149,16 @@ func Command(root, id, step string, round, n int) (string, error) {
 	return filepath.Join(root, "tasks", id, commandsDir, step, fmt.Sprintf("%d-%d.yaml", round, n)), nil
 }
 
-// CreateCommand writes the file for the output of a command, creating its folders and replacing an earlier file.
-func CreateCommand(path string, data []byte) error {
+// Create writes a file of the run directory, creating its folders and replacing an earlier file.
+func Create(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
 }
 
-// FillCommand replaces the file of CreateCommand. It refuses when the file is gone: its task was deleted meanwhile.
+// FillCommand replaces the file Create made for the output of a command. It refuses when the file is gone: its task was
+// deleted meanwhile.
 func FillCommand(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {

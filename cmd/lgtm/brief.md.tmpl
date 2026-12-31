@@ -1,0 +1,53 @@
+# Brief: {{.Slot}} of step {{.Step}}, task {{.Task}}
+
+Task: {{.Task}}, its text is in `{{.TaskFile}}`
+{{- if .Interview}}
+Owner: `{{.Interview}}` holds the owner's words, each with the question they answer; read what stands under {{.Task}}
+{{- end}}
+{{- if .Worktree}}
+Worktree: `{{.Worktree}}`{{if not .WorktreeExists}}, not created yet{{end}}
+{{- end}}
+{{- if .Soul}}
+Soul: `{{.Soul}}`
+{{- end}}
+{{- if .Skills}}
+Skills: {{join .Skills ", "}} — load them before you start
+{{- end}}
+{{- if .Instructions}}
+
+## Instructions
+{{range $i, $it := .Instructions}}
+{{inc $i}}. {{if $it.File}}Read and follow `{{$it.File}}`{{else}}{{indent $it.Text}}{{end}}
+{{- end}}
+{{- end}}
+{{- if .Attachments}}
+
+## Attachments
+{{range .Attachments}}
+- `{{.}}`
+{{- end}}
+{{- end}}
+{{- if .Helpers}}
+
+## Helpers
+{{range .Helpers}}
+- {{.Role}}: its brief is `{{.Brief}}`; the message that started you says how to reach it
+{{- end}}
+{{- end}}
+
+## Answer
+
+{{if .Outcomes -}}
+Do the whole assignment yourself{{if .Helpers}} or through your helpers{{end}}. Report exactly one outcome:
+
+{{range .Outcomes}}- {{.Name}}: {{.Meaning}}
+{{end}}- CANNOT: you are blocked; `--reason <text>` says by what
+
+Write the answer to a markdown file outside the repository's tracked files and run {{if .Worktree}}in the worktree, when it exists{{else}}in the repository{{end}}:
+
+    {{.Report}}
+
+`--attach <file>` adds evidence. Reply in chat with the outcome and the path of the answer only.
+{{- else -}}
+Do the whole assignment yourself and reply to the role that called you.
+{{- end}}

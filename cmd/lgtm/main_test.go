@@ -278,44 +278,33 @@ type parsedOutcome struct {
 }
 
 type parsedHelper struct {
-	Slot               string              `yaml:"slot"`
-	Role               string              `yaml:"role"`
-	Model              string              `yaml:"model"`
-	Effort             string              `yaml:"effort"`
-	Harness            string              `yaml:"harness"`
-	Soul               string              `yaml:"soul"`
-	Instructions       []parsedInstruction `yaml:"instructions"`
-	Skills             []string            `yaml:"skills"`
-	Attachments        []string            `yaml:"attachments"`
-	Commands           []string            `yaml:"commands"`
-	LaunchInstructions []string            `yaml:"launch-instructions"`
-	Brief              string              `yaml:"brief"`
-	Held               string              `yaml:"held"`
+	Slot               string   `yaml:"slot"`
+	Role               string   `yaml:"role"`
+	Model              string   `yaml:"model"`
+	Effort             string   `yaml:"effort"`
+	Harness            string   `yaml:"harness"`
+	LaunchInstructions []string `yaml:"launch-instructions"`
+	Brief              string   `yaml:"brief"`
+	Held               string   `yaml:"held"`
 }
 
 type parsedLaunch struct {
-	Slot               string              `yaml:"slot"`
-	Role               string              `yaml:"role"`
-	Model              string              `yaml:"model"`
-	Effort             string              `yaml:"effort"`
-	Harness            string              `yaml:"harness"`
-	Soul               string              `yaml:"soul"`
-	Instructions       []parsedInstruction `yaml:"instructions"`
-	Skills             []string            `yaml:"skills"`
-	Attachments        []string            `yaml:"attachments"`
-	Commands           []string            `yaml:"commands"`
-	LaunchInstructions []string            `yaml:"launch-instructions"`
-	Resume             string              `yaml:"resume"`
-	Interactive        bool                `yaml:"interactive"`
-	Outcomes           []parsedOutcome     `yaml:"outcomes"`
-	Brief              string              `yaml:"brief"`
-	Answer             string              `yaml:"answer"`
-	Attempt            int                 `yaml:"attempt"`
-	Status             string              `yaml:"status"`
-	Outcome            string              `yaml:"outcome"`
-	Reason             string              `yaml:"reason"`
-	Held               string              `yaml:"held"`
-	Helpers            []parsedHelper      `yaml:"helpers"`
+	Slot               string         `yaml:"slot"`
+	Role               string         `yaml:"role"`
+	Model              string         `yaml:"model"`
+	Effort             string         `yaml:"effort"`
+	Harness            string         `yaml:"harness"`
+	LaunchInstructions []string       `yaml:"launch-instructions"`
+	Resume             string         `yaml:"resume"`
+	Interactive        bool           `yaml:"interactive"`
+	Brief              string         `yaml:"brief"`
+	Answer             string         `yaml:"answer"`
+	Attempt            int            `yaml:"attempt"`
+	Status             string         `yaml:"status"`
+	Outcome            string         `yaml:"outcome"`
+	Reason             string         `yaml:"reason"`
+	Held               string         `yaml:"held"`
+	Helpers            []parsedHelper `yaml:"helpers"`
 }
 
 type parsedReroute struct {
@@ -380,6 +369,13 @@ func showTask(t *testing.T, w env, id string) parsedTaskView {
 	return v
 }
 
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(data)
+}
+
 func readCommandLog(t *testing.T, path string) parsedCommandLog {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -400,7 +396,7 @@ func TestTaskGoesThroughReportsGateAndRerouteOnItsSnapshot(t *testing.T) {
 	assert.Equal(t, "demo", created.Workflow)
 	assert.Equal(t, "work", created.Step)
 	require.Len(t, created.Launches, 1)
-	assert.Contains(t, texts(created.Launches[0].Instructions), "work on T-1 (implement feature)")
+	assert.Contains(t, readFile(t, created.Launches[0].Brief), "work on T-1 (implement feature)")
 	writeWorkflow(t, w.repo, "demo", `throw new Error("edited after create");`)
 	assert.Equal(t, created, showTask(t, w, "T-1"))
 
@@ -409,7 +405,10 @@ func TestTaskGoesThroughReportsGateAndRerouteOnItsSnapshot(t *testing.T) {
 	w.refused(t, "no-such-wf", "task", "report", "T-1", "dev", "rerouted", "--workflow", "no-such-wf", "--file", ans)
 	w.must(t, "task", "report", "T-1", "dev", "CANNOT", "--reason", "blocked on fixture", "--file", ans)
 	w.refused(t, "blocked on fixture", "task", "advance", "T-1")
-	assert.Contains(t, w.must(t, "task", "relaunch", "T-1", "dev"), "1.2-dev")
+	var relaunched parsedLaunch
+	require.NoError(t, yaml.Unmarshal([]byte(w.must(t, "task", "relaunch", "T-1", "dev")), &relaunched))
+	assert.Equal(t, "1.2-dev.md", filepath.Base(relaunched.Brief))
+	assert.FileExists(t, relaunched.Brief)
 	w.must(t, "task", "report", "T-1", "dev", "AGAIN", "--file", ans)
 	assert.Equal(t, 2, decodeView(t, w.must(t, "task", "advance", "T-1")).Round)
 	shot := filepath.Join(t.TempDir(), "shot.png")

@@ -38,7 +38,6 @@ exports.workflow = () => {
           b.addInstruction(
             "The scenarios are the parent item's: walk every acceptance criterion and every goal it names from end to end, across the tickets that deliver it. The answers of the tickets tell how to reach each part."
           );
-          b.addAttachment(task.lastAnswer("prepare"));
         })
         .addOutcome("PASS", "all QA scenarios passed with no findings")
         .addOutcome("NEEDS_FIX", "a scenario failed or QA recorded findings"),
@@ -56,7 +55,6 @@ exports.workflow = () => {
           b.addInstruction(file("tasks/threat-check.md"));
           b.addInstruction(file("templates/findings.md"));
           b.addInstruction(mergedDiff);
-          b.addAttachment(task.lastAnswer("prepare"));
         })
         .as("security-check")
         .addOutcome("PASS", "every measure of the assessment is in place")
@@ -139,7 +137,6 @@ exports.workflow = () => {
           b.addInstruction(
             "The attached answer of `prepare` says where the worktree stands. Detached at a commit of the default branch, it is this task's own: remove it when it is clean; there is no branch to clean up."
           );
-          b.addAttachment(task.lastAnswer("prepare"));
         })
         .addOutcome("DONE", meaning)
     );

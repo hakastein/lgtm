@@ -236,7 +236,7 @@ const promptEvent = "UserPromptSubmit"
 // grown by reminderStep tokens or was compacted, a prompt repeats its role.
 const (
 	reminderStep = 50_000
-	roleReminder = "You are the LGTM orchestrator. Work and solutions come from roles and subagents: brief one, quoting the owner."
+	roleReminder = "You are the LGTM orchestrator. Start each agent with the path of the brief lgtm wrote and nothing of your own. Questions go to the owner, and the owner's words go into interview.md."
 )
 
 func hook(driver string, stdin io.Reader) ([]string, error) {

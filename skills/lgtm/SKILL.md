@@ -38,10 +38,10 @@ When they come while an agent works, send the agent the path of the file.
 | `gate` | Bring the owner the decision that `instructions` and `outcomes` describe, then advance with the outcome that matches the answer |
 | `exit` | Create the tasks that an answer lists under `Tasks`, and the task of a `reroute`. End kept agents |
 
-**A launch** is a fresh agent in the printed `harness`, on the printed `model` and `effort`; when you cannot start exactly that one, ask the owner. `launch-instructions` tell you how to start it. `lgtm` has written its brief, and the whole prompt is:
+**A launch** is a fresh agent in the printed `harness`, on the printed `model` and `effort`; when you cannot start exactly that one, ask the owner. `launch-instructions` tell you how to start it. `lgtm` has written its brief, and the whole prompt, with the path printed as `brief`, is:
 
 ```
-Your brief is <`brief`>. Read it and do what it says.
+Your brief is /path/to/brief.md. Read it and do what it says.
 ```
 
 - Start `helpers` the same way first, and add a line to the prompt of the role for each: `Helper <role>: <how to reach it, or that it is held>`.

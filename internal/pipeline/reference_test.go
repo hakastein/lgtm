@@ -79,7 +79,7 @@ func TestTheReferenceWorkflowsRouteByWhereTheTaskCameFrom(t *testing.T) {
 			[]string{"prepare", "architecture", "architecture-review", "development", "review", "root-cause", "qa"},
 		},
 		{
-			"architectural review findings route through root-cause to redesign", "task.js",
+			"architectural review findings route through root-cause to a new architecture", "task.js",
 			[]string{"DONE", "NO_TESTS", "PASS", "DONE", archDefect, "REARCHITECT"},
 			[]string{"prepare", "architecture", "architecture-review", "development", "review", "root-cause", "architecture"},
 		},

@@ -2,9 +2,9 @@
 
 Decide how the code is divided for this change. The task sets the size: when one argument in an existing place is enough, that is the answer.
 
-Start from the cause: what the system lacks that made the task necessary. A solution that teaches the system to tolerate the gap leaves the cause in place. Everything the owner controls may change, the neighbouring services and deployment scripts too: a problem is fixed where it arises.
+Start from the cause: what the system lacks that made the task necessary. A solution gives the system what it lacks. One that teaches the system to tolerate the gap leaves the cause in place: it is a crutch, however low its upkeep looks, and stands in the table only under that name. Everything the owner controls may change, the neighbouring services and deployment scripts too: a problem is fixed where it arises.
 
-Price every solution twice. **Now** is the work of this task. **Upkeep** is what each later change of the same kind takes: the places that have to change together, and what breaks silently when one is forgotten. Take the lowest upkeep. A quick solution with a higher one is right only when you can say why those changes will not come.
+Price every solution twice. **Now** is the work of this task. **Upkeep** is what each later change of the same kind takes: the places that have to change together, a second owner of the same state, and what breaks silently when one is forgotten. Of the solutions that remove the cause take the lowest upkeep. A quick solution with a higher one is right only when you can say why those changes will not come.
 
 Leave out a section with nothing to say. Put every question to the owner in one answer.
 

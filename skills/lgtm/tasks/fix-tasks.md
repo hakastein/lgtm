@@ -1,6 +1,6 @@
 # Fix tasks
 
-Turn what keeps the parent item from being accepted into tasks: the defects of the latest triage that the owner has not accepted, what the latest CI answer names, the owner's remarks, whichever sent the change here. Findings with one source are one task, and a task delivers one behaviour that can be verified on its own.
+Turn what keeps the parent item from being accepted into tasks: the defects of the latest triage that the owner has not accepted, what the latest CI answer names, the owner's remarks. Findings with one source are one task, and a task delivers one behaviour that can be verified on its own.
 
 ```markdown
 Target branch: <`Merged into:` in the answer of `prepare`>

@@ -20,9 +20,9 @@ exports.workflow = () => {
     new Step(
       gitOps
         .slot((b) => {
-          b.addInstruction(file("prepare.md"));
+          b.addInstruction(file("tasks/prepare.md"));
           b.addInstruction(
-            "The tickets of the parent item merged into the remote's default branch, unless the item says that they share a branch of their own. This task has no branch of its own: where `prepare.md` says the task branch, take the head of the branch the tickets merged into. Put the worktree on it: on a branch of their own, bring the local one to the remote head, with the default branch as the target branch; on the default branch, detach at its remote head and change nothing. Add to your answer `Merged into: <branch without the remote>` and the merge commit of every ticket. Report CANNOT when a branch the item names is missing."
+            "The tickets of the parent item merged into the remote's default branch, unless the item says that they share a branch of their own. This task has no branch of its own: where the task says the task branch, take the head of the branch the tickets merged into. Put the worktree on it: on a branch of their own, bring the local one to the remote head, with the default branch as the target branch; on the default branch, detach at its remote head and change nothing. Add to your answer `Merged into: <branch without the remote>` and the merge commit of every ticket. Report CANNOT when a branch the item names is missing."
           );
           b.addInstruction(parentBranchRule);
         })
@@ -35,8 +35,9 @@ exports.workflow = () => {
     new Step(
       qa
         .slot((b, task) => {
+          b.addInstruction(file("tasks/qa.md"));
           b.addInstruction(
-            "The scenarios are the parent item's: walk every acceptance criterion and every goal it names from end to end, across the tickets that deliver it. The designs of the tickets tell how to reach each part."
+            "The scenarios are the parent item's: walk every acceptance criterion and every goal it names from end to end, across the tickets that deliver it. The answers of the tickets tell how to reach each part."
           );
           b.addAttachment(task.lastAnswer("prepare"));
         })
@@ -44,8 +45,7 @@ exports.workflow = () => {
         .addOutcome("NEEDS_FIX", "a scenario failed or QA recorded findings"),
       architect
         .slot((b, task) => {
-          b.addInstruction(file("diff-check.md"));
-          b.addInstruction(file("findings.md"));
+          b.addInstruction(file("templates/findings.md"));
           b.addInstruction(mergedDiff);
           b.addAttachment(task.lastAnswer("prepare"));
         })
@@ -59,7 +59,7 @@ exports.workflow = () => {
     new Step(
       architect
         .slot((b, task) => {
-          b.addInstruction(file("qa-triage.md"));
+          b.addInstruction(file("tasks/triage.md"));
           b.addInstruction(
             "Judge the findings of `architect-check` the same way."
           );
@@ -67,13 +67,13 @@ exports.workflow = () => {
         })
         .addOutcome("PASS", "every finding is dropped")
         .addOutcome("NEEDS_FIX", "defects to fix")
-        .addOutcome("NEEDS_DECISION", "a finding the design does not settle; the owner decides")
+        .addOutcome("NEEDS_DECISION", "a finding the texts do not settle; the owner decides")
     )
   );
   wf.addStep(
     "triage-gate",
     new Gate((b, task) => {
-      b.addInstruction("Decide the findings the design does not settle. A defect the triage confirmed is still to fix, unless the owner accepts it too.");
+      b.addInstruction("Decide the findings the texts do not settle. A defect the triage confirmed is still to fix, unless the owner accepts it too.");
       b.addAttachment(task.lastAnswer("triage"));
     })
       .addOutcome("PASS", "nothing is left to fix")
@@ -85,6 +85,7 @@ exports.workflow = () => {
     new Step(
       ci
         .slot((b, task) => {
+          b.addInstruction(file("tasks/ci.md"));
           b.addInstruction(
             "The pull request goes from the branch of the parent item, `Branch:` in the attached answer of `prepare`, into the target branch, `Base:` in the same answer. Report every failing check and conflict."
           );
@@ -111,7 +112,7 @@ exports.workflow = () => {
     new Step(
       architect
         .slot((b, task) => {
-          b.addInstruction(file("fix-tasks.md"));
+          b.addInstruction(file("tasks/fix-tasks.md"));
           const last = task.history.at(-1);
           if (last) b.addInstruction(`Sent here by: ${last.step}`);
           b.addAttachment(task.lastAnswer("prepare"));
@@ -125,7 +126,7 @@ exports.workflow = () => {
     new Step(
       gitOps
         .slot((b, task) => {
-          b.addInstruction(file("cleanup.md"));
+          b.addInstruction(file("tasks/cleanup.md"));
           b.addInstruction(
             "The attached answer of `prepare` says where the worktree stands. Detached at a commit of the default branch, it is this task's own: remove it when it is clean; there is no branch to clean up."
           );

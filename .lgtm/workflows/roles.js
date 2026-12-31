@@ -6,14 +6,14 @@ const parentBranchRule =
   "The parent item of a ticket is its epic. An epic has a branch of its own only when its text says so; that branch is named `epic-<number of the epic>-<short name>`. Fetch the remote before you look for it; when several match, report CANNOT with their names.";
 
 const writer = new Role("writer", (b) => {
-  b.addInstruction(file("writer.md"));
+  b.addInstruction(file("roles/writer.md"));
   b.addSkill("domain-naming");
   b.addSkill("writing-for-agents");
   b.addSkill("writing-code-comments");
 });
 
 const architect = new Role("architect", (b) => {
-  b.addInstruction(file("architect.md"));
+  b.addInstruction(file("roles/architect.md"));
   b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
@@ -30,7 +30,7 @@ const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
 });
 
 const testWriter = new Role("test-writer", (b) => {
-  b.addInstruction(file("test-writer.md"));
+  b.addInstruction(file("roles/test-writer.md"));
   b.addSkill("test-design");
   b.addSkill("domain-naming");
   b.addSkill("useful-tests");
@@ -38,7 +38,7 @@ const testWriter = new Role("test-writer", (b) => {
 });
 
 const developer = new Role("developer", (b) => {
-  b.addInstruction(file("developer.md"));
+  b.addInstruction(file("roles/developer.md"));
   b.addSkill("software-design");
   b.addSkill("domain-naming");
   b.addSkill("owner-engineering-defaults");
@@ -49,7 +49,7 @@ const developer = new Role("developer", (b) => {
 });
 
 const reviewer = new Role("reviewer", (b) => {
-  b.addInstruction(file("reviewer.md"));
+  b.addInstruction(file("roles/reviewer.md"));
   b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
@@ -79,14 +79,11 @@ const llamer = new Role("llamer", (b, task) => {
   );
 });
 
-const qa = new Role("qa", (b) => b.addInstruction(file("qa.md")));
+const qa = new Role("qa", (b) => b.addInstruction(file("roles/qa.md")));
 
-const gitOps = new Role("git-ops", (b) => {
-  b.addInstruction("Perform the repository git and worktree operation described below.");
-});
+const gitOps = new Role("git-ops", () => {});
 
 const ci = new Role("ci", (b) => {
-  b.addInstruction(file("ci.md"));
   b.addSkill("delivering-merge-requests");
   b.addSkill("writing-mr-descriptions");
 });

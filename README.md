@@ -4,7 +4,7 @@ Describe a process once, and agents run it while you decide where it matters.
 
 **LGTM is about the process.** A workflow says who does what, in which order, what each step can end with, and where the owner decides. The finite state machine is the form the process is written in: steps are states, outcomes choose the next one. Software development is the process this repository ships workflows for. Writing a book, preparing an article or handling a request fits the same form: name the steps, the roles, the outcomes, and what happens after each.
 
-The reference workflows describe a software development life cycle. You hand over tickets: a queue, or a parent item, such as an epic, with its children. For each ticket an architect designs the change within the architecture you set, and agents write the tests and the code, review it, use the result like its consumer, run CI and merge it into the default branch. Before anything they find is fixed, a separate agent finds its source, so a wrong structure is redesigned instead of patched. You pick how closely to watch: hear only from a ticket that got stuck, or review the code of every one. A finished parent item is checked as a whole, and you decide whether it is ready for a release.
+The reference workflows describe a software development life cycle. You hand over tickets: a queue, or a parent item, such as an epic, with its children. For each ticket an architect decides how the code is divided for the change, and what each solution costs to keep, and agents write the tests and the code, review it, use the result like its consumer, run CI and merge it into the default branch. Before anything they find is fixed, a separate agent finds its source, so a wrong structure is replaced instead of patched. You pick how closely to watch: hear only from a ticket that got stuck, or review the code of every one. A finished parent item is checked as a whole, and you decide whether it is ready for a release.
 
 Each workflow is a JavaScript module built on the LGTM SDK (`require("lgtm")`) that says only what the process is, while the model, effort and harness of every role, limits, hooks, and allowed programs live in lean YAML settings. `lgtm` snapshots every task's workflow at creation, validates declared outcomes on every report, enforces transition order and loop limits, runs the programs a step lists when a task enters it, and checks your setup before a run starts.
 
@@ -12,9 +12,9 @@ The reference is three workflows in [skills/setup-lgtm/workflows/](skills/setup-
 
 | Workflow | Use it | Steps | You decide |
 |---|---|---|---|
-| [`task`](skills/setup-lgtm/workflows/task.js) | for a ticket you leave to the agents | design, design review, tests, development, review, QA, CI, merge into the default branch | only when it is stuck |
-| [`supervised-task`](skills/setup-lgtm/workflows/supervised-task.js) | for a ticket whose code you want to control | the same, with lead and security design review, owner design approval, a security check and owner code review | the design, then the code of the pull request |
-| [`acceptance`](skills/setup-lgtm/workflows/acceptance.js) | for a parent item, once all its tickets have merged | QA, design and security checks of the whole; what fails becomes new tasks | whether the whole is ready for a release |
+| [`task`](skills/setup-lgtm/workflows/task.js) | for a ticket you leave to the agents | architecture, architecture review, tests, development, review, QA, CI, merge into the default branch | only when it is stuck |
+| [`supervised-task`](skills/setup-lgtm/workflows/supervised-task.js) | for a ticket whose code you want to control | the same, with a threat assessment, owner approval of the architecture, a security check and owner code review | the architecture, then the code of the pull request |
+| [`acceptance`](skills/setup-lgtm/workflows/acceptance.js) | for a parent item, once all its tickets have merged | QA, architecture and security checks of the whole; what fails becomes new tasks | whether the whole is ready for a release |
 
 Tickets merge into the default branch one by one, and each leaves it working: an unfinished behaviour stays out of the users' reach, and a breaking change keeps the old form beside the new one until a later ticket removes it. A parent item too invasive for that says in its text that its tickets share a branch of their own; `acceptance` then brings that branch as one pull request.
 
@@ -23,20 +23,20 @@ The `task` workflow, drawn by `lgtm workflow draw task --format svg`:
 <a href="https://hakastein.github.io/lgtm/">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/workflow-dark.svg">
-    <img alt="One pass of a task through the reference workflow: prepare, design, design-review, tests, build, release and cleanup, with one return from design-review to design" src="docs/workflow-light.svg">
+    <img alt="One pass of a task through the reference workflow: prepare, architecture, architecture-review, tests, build, release and cleanup, with one return from architecture-review to architecture" src="docs/workflow-light.svg">
   </picture>
 </a>
 
 The picture plays one pass of a task. On the [interactive page](https://hakastein.github.io/lgtm/), open a nested workflow and select a step or a line to see its outcomes, what they mean and where they lead.
 
-Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. That step drops what is not real and names the source of the rest: a mistake goes to `development` or `tests`, a wrong structure to `design`, and what your architecture does not allow to fix comes to you at `stuck`. Every real finding is fixed, minor ones too, while rounds are left. When they run out, `open-findings` lets a ticket with only minor findings go on and brings one with a blocking finding to you. A minor fix found by CI goes to `developer` at `minor-fix` and back to `ci`; a larger one, or a conflict with the target branch, returns to `development` and is reviewed.
+Nothing that `review` or `qa` finds is fixed before `root-cause` has read it. That step drops what is not real and names the source of the rest: a mistake goes to `development` or `tests`, a wrong structure to `architecture`, and what your architecture does not allow to fix comes to you at `stuck`. Every real finding is fixed, minor ones too, while rounds are left. When they run out, `open-findings` lets a ticket with only minor findings go on and brings one with a blocking finding to you. A minor fix found by CI goes to `developer` at `minor-fix` and back to `ci`; a larger one, or a conflict with the target branch, returns to `development` and is reviewed.
 
 ## Why
 
 - **Your process in real code.** Define steps, roles, dynamic briefs, multi-role outcome predicates, and runtime task guards in JavaScript using the typed LGTM SDK (`require("lgtm")`), with zero hardcoded workflow assumptions in the engine. `addCommand` runs a program when a step starts and hands its output to the step's agents; `addLaunchInstruction` tells the orchestrator how to launch an agent, printed with the launch as `launch-instructions` and kept out of the agent's brief.
 - **Explicit outcomes and safe loops.** Every slot and gate declares its outcomes with meanings. `lgtm task report` validates every agent report against those outcomes, and `lgtm task advance` evaluates transition conditions and exact edge-counted `limit(n)` guards. Loops with no `limit` and no gate build and are marked with warnings in `lgtm check` and `lgtm workflow draw`.
 - **Snapshot isolation with live environment settings.** Each task freezes its workflow modules and built graph at `lgtm task create` so edits on disk never disrupt running tasks, while `models`, `harnesses`, `limits`, `hooks`, and `allowed-programs` stay live.
-- **You approve before code is written, where you want to.** On `supervised-task` every design reaches you whole: the cause, module boundaries, what a lead thinks is excess, and security threats with checkable measures.
+- **You approve before code is written, where you want to.** On `supervised-task` the architecture reaches you before any code: the cause, the solutions with their price now and their upkeep, module boundaries, and security threats with checkable measures.
 - **Dry-run and preflight before spending tokens.** `lgtm workflow walk` simulates any path through a workflow in memory without launching agents and lists the commands each brief asks for without running them, and `lgtm check` validates graphs, files, skills, command programs, prices, hooks, and subscription windows, and asks each harness whether it runs the models you gave it, before a run begins.
 - **One concern per agent.** Narrow parallel slots (`task`, `tests` and `architecture` on every ticket, `qa`, `architect-check` and `security-check` on the whole) catch more defects than one general review pass.
 - **State lives outside the context.** `lgtm` stores every task's step, briefs, reports, and history in SQLite, so context compaction loses nothing.
@@ -98,28 +98,28 @@ prices: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_
 
 const { Workflow, Step, Gate, Role, file } = require("lgtm");
 
-const architect = new Role("architect", (b) => b.addInstruction(file("architect.md")));
+const architect = new Role("architect", (b) => b.addInstruction(file("roles/architect.md")));
 
-exports.description = "Design and owner approval";
+exports.description = "Architecture and owner approval";
 
 exports.workflow = () => {
   const wf = new Workflow("task");
   wf.setWorktree(".lgtm/worktrees/{id}");
   wf.addStep(
-    "design",
-    new Step(architect.slot().addOutcome("DONE", "design is ready"))
+    "architecture",
+    new Step(architect.slot().addOutcome("DONE", "the architecture is ready"))
   );
   wf.addStep(
     "approval",
-    new Gate("Review the design and decide.")
-      .addOutcome("APPROVED", "accept design")
-      .addOutcome("CHANGES_REQUESTED", "revise design")
+    new Gate("Review the architecture and decide.")
+      .addOutcome("APPROVED", "accept it")
+      .addOutcome("CHANGES_REQUESTED", "revise it")
   );
   wf.addExit("done");
-  wf.setStartStep("design");
-  wf.addTransition("design", "approval", "DONE");
+  wf.setStartStep("architecture");
+  wf.addTransition("architecture", "approval", "DONE");
   wf.addTransition("approval", "done", "APPROVED");
-  wf.addTransition("approval", "design", "CHANGES_REQUESTED");
+  wf.addTransition("approval", "architecture", "CHANGES_REQUESTED");
   return wf;
 };
 ```
@@ -160,17 +160,19 @@ Where a row names only `task`, `supervised-task` has the same step; it has `code
 
 | Role | Workflow: steps / slots | Job |
 |---|---|---|
-| [`architect`](skills/lgtm/architect.md) | `task`: `design`; `acceptance`: `verify` (`architect-check`), `triage`, `fix-tasks` | designs the change within the given architecture (cause, module map and dependency DAG, solution, rules, traps, QA scenarios); decides which findings of the whole are fixed ([qa-triage.md](skills/lgtm/qa-triage.md)) and writes them as tasks ([fix-tasks.md](skills/lgtm/fix-tasks.md)); checks the merged tickets against the parent item |
-| [`root-cause-analyst`](skills/lgtm/root-cause.md) | `task`: `root-cause`, `open-findings` | before any fix, decides which findings of `review` and `qa` are real and what they come from: a mistake in code or tests, a wrong structure, or an architecture only the owner may change; when the rounds of fixes run out, lists what is left by severity ([open-findings.md](skills/lgtm/open-findings.md)) |
-| [`lead`](skills/lgtm/lead.md) | `supervised-task`: `design-review` | weighs the design: excess, module boundaries, smallest variant and its cost, what must stay |
-| [`security`](skills/lgtm/security.md) | `supervised-task`: `design-review` (`security-assessment`), `review` (`security-check`); `acceptance`: `verify` (`security-check`) | identifies threats and checkable measures before code, then verifies every measure in the diff |
-| [`git-ops`](skills/lgtm/prepare.md) | `task`: `prepare`, `merge`, `cleanup`; `acceptance`: `prepare`, `cleanup` | prepares branches and worktrees ([prepare.md](skills/lgtm/prepare.md)), merges tickets and reverts a merge that breaks the target branch, and cleans up after exits ([cleanup.md](skills/lgtm/cleanup.md)) |
-| [`test-writer`](skills/lgtm/test-writer.md) | `task`: `tests` | writes failing tests for the task's behaviour before production code |
-| [`developer`](skills/lgtm/developer.md) | `task`: `development`, `minor-fix` | implements production code until tests pass; applies minor fixes ([minor-fix.md](skills/lgtm/minor-fix.md)) without helpers; merges the target branch and resolves conflicts |
-| [`writer`](skills/lgtm/writer.md) | helper of `developer` | writes documentation, comments, and messages for people, true to the code |
-| [`reviewer`](skills/lgtm/reviewer.md) | `task`: `design-review` (`design`), `review` (`task`, `tests`, `architecture`) | checks the design's module boundaries, dependency DAG, encapsulation and scale before tests (`design`), and judges the branch on task requirements (`task`), test ownership (`tests`) and whole-branch module architecture (`architecture`) |
-| [`qa`](skills/lgtm/qa.md) | `task`: `qa`; `acceptance`: `verify` | exercises the built result like its consumer and attaches evidence |
-| [`ci`](skills/lgtm/ci.md) | `task`: `ci`; `acceptance`: `ci`, for a parent item with a branch of its own | pushes commits, manages the pull request, checks for target-branch conflicts, and reports CI results |
+| [`orchestrator`](skills/lgtm/roles/orchestrator.md) | every step and gate of every workflow | hands each role its task and carries the answer on; brings every question to the owner. It is the agent you give the queue to, with the [`lgtm`](skills/lgtm/SKILL.md) skill; it designs, writes and judges nothing |
+| [`architect`](skills/lgtm/roles/architect.md) | `task`: `architecture`, `architecture-review`; `acceptance`: `verify` (`architect-check`), `triage`, `fix-tasks` | [decides](skills/lgtm/tasks/architecture.md) which modules the change needs, what each one owns, and what each solution costs now and later; a second one [reviews that](skills/lgtm/tasks/architecture-review.md) before tests; checks the merged tickets against the parent item, [decides](skills/lgtm/tasks/triage.md) which findings of the whole are fixed and [writes them as tasks](skills/lgtm/tasks/fix-tasks.md) |
+| `root-cause-analyst` | `task`: `root-cause`, `open-findings` | before any fix, [decides](skills/lgtm/tasks/root-cause.md) which findings of `review` and `qa` are real and what they come from: a mistake in code or tests, a wrong structure, or a decision only the owner may change; when the rounds of fixes run out, [lists](skills/lgtm/tasks/open-findings.md) what is left by severity |
+| `security` | `supervised-task`: `architecture-review` (`security-assessment`), `review` (`security-check`); `acceptance`: `verify` (`security-check`) | [names threats](skills/lgtm/tasks/threat-assessment.md) and checkable measures before code, then [finds every measure](skills/lgtm/tasks/threat-check.md) in the diff |
+| `git-ops` | `task`: `prepare`, `merge`, `cleanup`; `acceptance`: `prepare`, `cleanup` | [prepares](skills/lgtm/tasks/prepare.md) branches and worktrees, merges tickets and reverts a merge that breaks the target branch, and [cleans up](skills/lgtm/tasks/cleanup.md) after exits |
+| [`test-writer`](skills/lgtm/roles/test-writer.md) | `task`: `tests` | [writes failing tests](skills/lgtm/tasks/tests.md) for the task's behaviour before production code |
+| [`developer`](skills/lgtm/roles/developer.md) | `task`: `development`, `minor-fix` | [writes production code](skills/lgtm/tasks/development.md) until the tests pass, settles conflicts with the target branch, and applies [minor fixes](skills/lgtm/tasks/minor-fix.md) without helpers |
+| [`writer`](skills/lgtm/roles/writer.md) | helper of `developer` | writes documentation, comments, and messages for people, true to the code |
+| [`reviewer`](skills/lgtm/roles/reviewer.md) | `task`: `review` (`task`, `tests`, `architecture`) | judges the branch, one concern per launch: [the task](skills/lgtm/tasks/review-task.md), [the tests](skills/lgtm/tasks/review-tests.md), [the architecture](skills/lgtm/tasks/review-architecture.md) |
+| [`qa`](skills/lgtm/roles/qa.md) | `task`: `qa`; `acceptance`: `verify` | [uses the result](skills/lgtm/tasks/qa.md) like its consumer and attaches evidence |
+| `ci` | `task`: `ci`; `acceptance`: `ci`, for a parent item with a branch of its own | [pushes](skills/lgtm/tasks/ci.md) commits, manages the pull request, checks for target-branch conflicts, and reports CI results |
+
+A role without a file of its own is its tasks. The skill keeps them apart: `roles/` says what an agent answers for, `tasks/` what it does in one slot, `templates/` holds the brief and the shape of findings.
 
 **The `lgtm` command**
 

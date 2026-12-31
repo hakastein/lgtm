@@ -27,10 +27,12 @@ Judge a change of a workflow as a change of the process: what the people and age
 ## Skill text
 
 - English, short, one meaning in one place.
-- `skills/lgtm/SKILL.md` holds universal orchestrator principles for any configured workflow and points the orchestrator to `lgtm --help`; the active workflow's steps, roles and outcomes come from `lgtm` itself.
+- `skills/lgtm/roles/orchestrator.md` says what the orchestrator answers for, and `skills/lgtm/SKILL.md` how it runs any configured workflow; the skill points the orchestrator to `lgtm --help`; the active workflow's steps, roles and outcomes come from `lgtm` itself.
 - Say how work is organised in LGTM; leave git and other tools an agent knows to the agent.
-- A file an agent writes has its template as a file next to the skill.
-- A role file tells one agent its one job: what to read, what to produce, the shape of the answer; outcomes and their meanings come from the workflow via the brief.
+- The template of an answer ends the file of its task. A shape that several tasks share is a file of its own in `templates/`.
+- `roles/` says what an agent answers for, `tasks/` what it does in one slot and the shape of its answer. A slot of the workflow puts them together with `addInstruction`; a file never says which of its parts to read. Outcomes and their meanings come from the workflow via the brief.
+- The reference roles and tasks speak of software. Another process brings roles and tasks of its own.
+- An agent knows its craft. A line of a skill says what this process asks for beyond that, and stays when an eval on real input shows that the answer is worse without it.
 
 ## Checks
 

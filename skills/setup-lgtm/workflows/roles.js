@@ -3,30 +3,20 @@
 const { Role, file } = require("lgtm");
 
 const writer = new Role("writer", (b) => {
-  b.addInstruction(file("writer.md"));
+  b.addInstruction(file("roles/writer.md"));
   b.addSkill("domain-naming");
 });
 
 const architect = new Role("architect", (b) => {
-  b.addInstruction(file("architect.md"));
+  b.addInstruction(file("roles/architect.md"));
   b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
-const lead = new Role("lead", (b) => {
-  b.addInstruction(file("lead.md"));
-  b.addSkill("software-design");
-  b.addSkill("domain-naming");
-});
+const security = new Role("security", () => {});
 
-const security = new Role("security", (b) => {
-  b.addInstruction(file("security.md"));
-});
-
-const gitOps = new Role("git-ops", (b) => {
-  b.addInstruction("Perform the repository git and worktree operation described below.");
-});
+const gitOps = new Role("git-ops", () => {});
 
 const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
   b.addSkill("software-design");
@@ -34,37 +24,34 @@ const rootCauseAnalyst = new Role("root-cause-analyst", (b) => {
 });
 
 const testWriter = new Role("test-writer", (b) => {
-  b.addInstruction(file("test-writer.md"));
+  b.addInstruction(file("roles/test-writer.md"));
   b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
 const developer = new Role("developer", (b) => {
-  b.addInstruction(file("developer.md"));
+  b.addInstruction(file("roles/developer.md"));
   b.addSkill("software-design");
   b.addSkill("domain-naming");
   b.addHelper(writer);
 });
 
 const reviewer = new Role("reviewer", (b) => {
-  b.addInstruction(file("reviewer.md"));
+  b.addInstruction(file("roles/reviewer.md"));
   b.addSkill("software-design");
   b.addSkill("test-design");
   b.addSkill("domain-naming");
 });
 
 const qa = new Role("qa", (b) => {
-  b.addInstruction(file("qa.md"));
+  b.addInstruction(file("roles/qa.md"));
 });
 
-const ci = new Role("ci", (b) => {
-  b.addInstruction(file("ci.md"));
-});
+const ci = new Role("ci", () => {});
 
 module.exports = {
   architect,
   rootCauseAnalyst,
-  lead,
   security,
   gitOps,
   testWriter,

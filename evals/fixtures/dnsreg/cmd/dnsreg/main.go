@@ -59,7 +59,11 @@ func syncZone(store *registry.Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := reconcile.Zone(context.Background(), provider.New(cfg), store.Records(zone), zone)
+	records, err := store.Records(zone)
+	if err != nil {
+		return err
+	}
+	res, err := reconcile.Zone(context.Background(), provider.New(cfg), records, zone)
 	if err != nil {
 		return err
 	}

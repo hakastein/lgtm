@@ -1,0 +1,1 @@
+FROM lgtm-fixture-dnsreg

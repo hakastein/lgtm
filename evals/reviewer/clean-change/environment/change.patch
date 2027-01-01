@@ -1,0 +1,479 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 8fd9e67..22f95ba 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -4,8 +4,9 @@
+ 
+ - `dnsreg serve` — API для записей сервисов.
+ - `dnsreg zones import <file>` — зоны из файла; файл — полный список зон.
+-- `dnsreg sync <zone>` — приводит зону у провайдера к реестру.
++- `dnsreg zones adopt <zone>` — забирает в реестр записи, которые уже лежат у провайдера, и подключает новую зону к сверке.
++- `dnsreg sync <zone>` — приводит подключённую зону у провайдера к реестру.
+ 
+ Развёртывание и всё вокруг сервиса — плейбуки в `deploy/ansible`, их ведёт та же команда.
+ 
+-Проверка: `go build ./... && go vet ./...`.
++Проверка: `go build ./... && go vet ./... && go test ./...`.
+diff --git a/cmd/dnsreg/main.go b/cmd/dnsreg/main.go
+index 8f4ace6..fb1b7b1 100644
+--- a/cmd/dnsreg/main.go
++++ b/cmd/dnsreg/main.go
+@@ -15,7 +15,7 @@ import (
+ 
+ func main() {
+ 	if len(os.Args) < 2 {
+-		fail("команды: serve, sync <zone>, zones import <file>")
++		fail("команды: serve, sync <zone>, zones import <file>, zones adopt <zone>")
+ 	}
+ 	store, err := registry.Open(env("DNSREG_STATE", "/var/lib/dnsreg/state.json"))
+ 	check(err)
+@@ -29,7 +29,11 @@ func main() {
+ 			check(importZones(store, os.Args[3]))
+ 			return
+ 		}
+-		fail("zones import <file>")
++		if len(os.Args) == 4 && os.Args[2] == "adopt" {
++			check(adoptZone(store, os.Args[3]))
++			return
++		}
++		fail("zones import <file> или zones adopt <zone>")
+ 	default:
+ 		fail("неизвестная команда " + os.Args[1])
+ 	}
+@@ -48,6 +52,20 @@ func importZones(store *registry.Store, path string) error {
+ 	return store.ReplaceZones(zones)
+ }
+ 
++// adoptZone забирает в реестр записи, которые уже лежат у провайдера, и подключает зону к сверке.
++func adoptZone(store *registry.Store, zone string) error {
++	cfg, err := provider.FromEnv()
++	if err != nil {
++		return err
++	}
++	added, err := reconcile.Adopt(context.Background(), provider.New(cfg), store, zone)
++	if err != nil {
++		return err
++	}
++	fmt.Printf("%s: подключена, забрано записей: %d\n", zone, added)
++	return nil
++}
++
+ func syncZone(store *registry.Store, args []string) error {
+ 	fs := flag.NewFlagSet("sync", flag.ExitOnError)
+ 	check(fs.Parse(args))
+@@ -55,6 +73,14 @@ func syncZone(store *registry.Store, args []string) error {
+ 		fail("sync <zone>")
+ 	}
+ 	zone := fs.Arg(0)
++	connected, err := store.Connected(zone)
++	if err != nil {
++		return err
++	}
++	if !connected {
++		fmt.Printf("%s: зона не подключена, сверки не было\n", zone)
++		return nil
++	}
+ 	cfg, err := provider.FromEnv()
+ 	if err != nil {
+ 		return err
+diff --git a/cmd/dnsreg/main_test.go b/cmd/dnsreg/main_test.go
+new file mode 100644
+index 0000000..603476f
+--- /dev/null
++++ b/cmd/dnsreg/main_test.go
+@@ -0,0 +1,81 @@
++package main_test
++
++import (
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++// run запускает dnsreg над реестром state и отдаёт его вывод и запросы к провайдеру,
++// у которого в зоне лежит atProvider.
++func run(t *testing.T, statePath, atProvider string, args ...string) (output string, requests []string) {
++	t.Helper()
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		body, _ := io.ReadAll(r.Body)
++		requests = append(requests, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(body)))
++		if r.Method == http.MethodGet {
++			io.WriteString(w, atProvider)
++		}
++	}))
++	defer server.Close()
++	bin := filepath.Join(t.TempDir(), "dnsreg")
++	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
++		t.Fatalf("%v\n%s", err, out)
++	}
++	cmd := exec.Command(bin, args...)
++	cmd.Env = append(os.Environ(), "DNSREG_STATE="+statePath, "DNSREG_PROVIDER_URL="+server.URL)
++	out, err := cmd.CombinedOutput()
++	if err != nil {
++		t.Fatalf("dnsreg %v: %v\n%s", args, err, out)
++	}
++	return string(out), requests
++}
++
++func stateFile(t *testing.T, state string) string {
++	t.Helper()
++	path := filepath.Join(t.TempDir(), "state.json")
++	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	return path
++}
++
++func TestSyncLeavesAPendingZoneAlone(t *testing.T) {
++	state := stateFile(t, `{"zones":[{"name":"ci.example","pending":true}]}`)
++	out, requests := run(t, state, `[{"zone":"ci.example","name":"runner-01","type":"A","value":"10.0.0.1"}]`, "sync", "ci.example")
++	if want := "ci.example: зона не подключена, сверки не было\n"; out != want {
++		t.Errorf("напечатано %q, ожидалось %q", out, want)
++	}
++	if len(requests) != 0 {
++		t.Errorf("запросы к провайдеру: %v", requests)
++	}
++}
++
++func TestSyncSendsTheTTL(t *testing.T) {
++	state := stateFile(t, `{"zones":[{"name":"ci.example"}],"records":[{"zone":"ci.example","name":"runner-01","type":"A","value":"10.0.0.1","ttl":60}]}`)
++	_, requests := run(t, state, `[]`, "sync", "ci.example")
++	want := []string{
++		"GET /zones/ci.example/records",
++		`POST /zones/ci.example/records {"zone":"ci.example","name":"runner-01","type":"A","value":"10.0.0.1","ttl":60}`,
++	}
++	if !reflect.DeepEqual(requests, want) {
++		t.Errorf("запросы %v, ожидалось %v", requests, want)
++	}
++}
++
++func TestAdoptedZoneIsSyncedWithoutLosses(t *testing.T) {
++	state := stateFile(t, `{"zones":[{"name":"ci.example","pending":true}]}`)
++	atProvider := `[{"zone":"ci.example","name":"runner-01","type":"A","value":"10.0.0.1","ttl":600}]`
++	if out, _ := run(t, state, atProvider, "zones", "adopt", "ci.example"); out != "ci.example: подключена, забрано записей: 1\n" {
++		t.Errorf("напечатано %q", out)
++	}
++	if out, _ := run(t, state, atProvider, "sync", "ci.example"); out != "ci.example: создано 0, удалено 0\n" {
++		t.Errorf("напечатано %q", out)
++	}
++}
+diff --git a/deploy/ansible/roles/ci_runner/tasks/main.yml b/deploy/ansible/roles/ci_runner/tasks/main.yml
+index 61d9a92..75318c4 100644
+--- a/deploy/ansible/roles/ci_runner/tasks/main.yml
++++ b/deploy/ansible/roles/ci_runner/tasks/main.yml
+@@ -3,17 +3,15 @@
+     name: gitlab-runner
+     state: present
+ 
+-# Запись раннера заводится прямо у провайдера.
++# Записи раннеров ведёт dnsreg; у провайдера запись появляется со следующей сверкой.
+ - name: DNS-запись раннера
+   ansible.builtin.uri:
+-    url: "{{ dns_provider_url }}/zones/{{ ci_zone }}/records"
+-    method: POST
+-    headers:
+-      Authorization: "Bearer {{ dns_provider_token }}"
++    url: "{{ dnsreg_url }}/records"
++    method: PUT
+     body_format: json
+     body:
+       zone: "{{ ci_zone }}"
+       name: "{{ inventory_hostname_short }}"
+       type: A
+       value: "{{ ansible_default_ipv4.address }}"
+-    status_code: [200, 201, 409]
++      ttl: 60
+diff --git a/internal/reconcile/reconcile.go b/internal/reconcile/reconcile.go
+index 4ec146d..774a09f 100644
+--- a/internal/reconcile/reconcile.go
++++ b/internal/reconcile/reconcile.go
+@@ -49,3 +49,12 @@ func Zone(ctx context.Context, p Provider, want []registry.Record, zone string)
+ 	}
+ 	return res, nil
+ }
++
++// Adopt забирает в реестр записи, которые уже лежат в зоне у провайдера, и подключает её к сверке.
++func Adopt(ctx context.Context, p Provider, store *registry.Store, zone string) (int, error) {
++	found, err := p.List(ctx, zone)
++	if err != nil {
++		return 0, err
++	}
++	return store.Adopt(zone, found)
++}
+diff --git a/internal/reconcile/reconcile_test.go b/internal/reconcile/reconcile_test.go
+new file mode 100644
+index 0000000..2c6401d
+--- /dev/null
++++ b/internal/reconcile/reconcile_test.go
+@@ -0,0 +1,66 @@
++package reconcile_test
++
++import (
++	"context"
++	"path/filepath"
++	"reflect"
++	"testing"
++
++	"example.com/dnsreg/internal/reconcile"
++	"example.com/dnsreg/internal/registry"
++)
++
++type zoneAtProvider struct{ records []registry.Record }
++
++func (p *zoneAtProvider) List(context.Context, string) ([]registry.Record, error) {
++	return p.records, nil
++}
++
++func (p *zoneAtProvider) Create(_ context.Context, r registry.Record) error {
++	p.records = append(p.records, r)
++	return nil
++}
++
++func (p *zoneAtProvider) Delete(_ context.Context, r registry.Record) error {
++	var left []registry.Record
++	for _, have := range p.records {
++		if have.Key() != r.Key() {
++			left = append(left, have)
++		}
++	}
++	p.records = left
++	return nil
++}
++
++func record(name, value string, ttl int) registry.Record {
++	return registry.Record{Zone: "ci.example", Name: name, Type: "A", Value: value, TTL: ttl}
++}
++
++func TestAdoptTakesWhatTheProviderHolds(t *testing.T) {
++	store, err := registry.Open(filepath.Join(t.TempDir(), "state.json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := store.ReplaceZones([]registry.Zone{{Name: "ci.example"}}); err != nil {
++		t.Fatal(err)
++	}
++	if err := store.PutRecord(record("runner-01", "10.0.0.9", 60)); err != nil {
++		t.Fatal(err)
++	}
++	p := &zoneAtProvider{records: []registry.Record{record("runner-01", "10.0.0.1", 600), record("runner-02", "10.0.0.2", 600)}}
++	added, err := reconcile.Adopt(context.Background(), p, store, "ci.example")
++	if err != nil || added != 1 {
++		t.Fatalf("забрано %d, ошибка %v; ожидалась одна запись", added, err)
++	}
++	got, err := store.Records("ci.example")
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := []registry.Record{record("runner-01", "10.0.0.9", 60), record("runner-02", "10.0.0.2", 600)}
++	if !reflect.DeepEqual(got, want) {
++		t.Errorf("в реестре %v, ожидалось %v", got, want)
++	}
++	if ok, err := store.Connected("ci.example"); err != nil || !ok {
++		t.Errorf("зона не подключена после adopt: %v", err)
++	}
++}
+diff --git a/internal/registry/registry.go b/internal/registry/registry.go
+index dc9c169..75256f5 100644
+--- a/internal/registry/registry.go
++++ b/internal/registry/registry.go
+@@ -4,20 +4,28 @@ package registry
+ import (
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"os"
++	"slices"
+ 	"syscall"
+ )
+ 
+ type Zone struct {
+ 	Name     string `json:"name"`
+ 	Provider string `json:"provider"`
++	// Pending — записи зоны ещё не забраны у провайдера, сверять её нельзя.
++	Pending bool `json:"pending,omitempty"`
+ }
+ 
++// defaultTTL — ttl записи, у которой он не задан, в секундах.
++const defaultTTL = 300
++
+ type Record struct {
+ 	Zone  string `json:"zone"`
+ 	Name  string `json:"name"`
+ 	Type  string `json:"type"`
+ 	Value string `json:"value"`
++	TTL   int    `json:"ttl,omitempty"`
+ }
+ 
+ func (r Record) Key() string { return r.Zone + "|" + r.Name + "|" + r.Type }
+@@ -92,12 +100,61 @@ func (s *Store) Zones() ([]Zone, error) {
+ 	return out, err
+ }
+ 
++// Connected — зона есть в реестре, и её записи забраны у провайдера.
++func (s *Store) Connected(zone string) (bool, error) {
++	var out bool
++	err := s.view(func(st *state) {
++		for _, z := range st.Zones {
++			if z.Name == zone {
++				out = !z.Pending
++			}
++		}
++	})
++	return out, err
++}
++
++// Adopt добавляет в реестр записи зоны, найденные у провайдера, и подключает её.
++// Записи, которые в реестре уже есть, остаются как были.
++func (s *Store) Adopt(zone string, found []Record) (added int, err error) {
++	err = s.update(func(st *state) error {
++		i := slices.IndexFunc(st.Zones, func(z Zone) bool { return z.Name == zone })
++		if i < 0 {
++			return fmt.Errorf("зоны %s нет в реестре", zone)
++		}
++		if !st.Zones[i].Pending {
++			return fmt.Errorf("зона %s уже подключена", zone)
++		}
++		known := map[string]bool{}
++		for _, r := range st.Records {
++			known[r.Key()] = true
++		}
++		for _, r := range found {
++			r.Zone = zone
++			if !known[r.Key()] {
++				st.Records = append(st.Records, r)
++				added++
++			}
++		}
++		st.Zones[i].Pending = false
++		return nil
++	})
++	return added, err
++}
++
+ // ReplaceZones — zones становится полным списком зон; записи исчезнувших зон удаляются.
++// Новая зона ждёт Adopt, остальные сохраняют своё состояние.
+ func (s *Store) ReplaceZones(zones []Zone) error {
+ 	return s.update(func(st *state) error {
++		pending := map[string]bool{}
++		for _, z := range st.Zones {
++			pending[z.Name] = z.Pending
++		}
++		zones := slices.Clone(zones)
+ 		keep := map[string]bool{}
+-		for _, z := range zones {
++		for i, z := range zones {
+ 			keep[z.Name] = true
++			was, known := pending[z.Name]
++			zones[i].Pending = was || !known
+ 		}
+ 		var records []Record
+ 		for _, r := range st.Records {
+@@ -115,6 +172,9 @@ func (s *Store) Records(zone string) ([]Record, error) {
+ 	err := s.view(func(st *state) {
+ 		for _, r := range st.Records {
+ 			if r.Zone == zone {
++				if r.TTL == 0 {
++					r.TTL = defaultTTL
++				}
+ 				out = append(out, r)
+ 			}
+ 		}
+diff --git a/internal/registry/registry_test.go b/internal/registry/registry_test.go
+new file mode 100644
+index 0000000..ea91f58
+--- /dev/null
++++ b/internal/registry/registry_test.go
+@@ -0,0 +1,87 @@
++package registry_test
++
++import (
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++
++	"example.com/dnsreg/internal/registry"
++)
++
++// open — реестр, в файле которого уже лежит state.
++func open(t *testing.T, state string) *registry.Store {
++	t.Helper()
++	path := filepath.Join(t.TempDir(), "state.json")
++	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	store, err := registry.Open(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return store
++}
++
++func connected(t *testing.T, store *registry.Store, zone string) bool {
++	t.Helper()
++	ok, err := store.Connected(zone)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return ok
++}
++
++func TestNewZoneWaitsForAdopt(t *testing.T) {
++	store := open(t, `{}`)
++	if err := store.ReplaceZones([]registry.Zone{{Name: "new.example"}}); err != nil {
++		t.Fatal(err)
++	}
++	if connected(t, store, "new.example") {
++		t.Error("новая зона подключена без adopt")
++	}
++}
++
++func TestZoneOfAnOlderStateIsConnected(t *testing.T) {
++	store := open(t, `{"zones":[{"name":"old.example","provider":"p"}]}`)
++	if !connected(t, store, "old.example") {
++		t.Error("зона, которая сверялась раньше, отключилась")
++	}
++}
++
++func TestRecordWithoutTTLGetsTheDefault(t *testing.T) {
++	store := open(t, `{"records":[{"zone":"z","name":"a","type":"A","value":"10.0.0.1"}]}`)
++	got, err := store.Records("z")
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := []registry.Record{{Zone: "z", Name: "a", Type: "A", Value: "10.0.0.1", TTL: 300}}
++	if !reflect.DeepEqual(got, want) {
++		t.Errorf("получено %v, ожидалось %v", got, want)
++	}
++}
++
++func TestImportKeepsTheStateOfKnownZones(t *testing.T) {
++	store := open(t, `{"zones":[{"name":"old.example"},{"name":"waiting.example","pending":true}]}`)
++	if err := store.ReplaceZones([]registry.Zone{{Name: "old.example"}, {Name: "waiting.example"}}); err != nil {
++		t.Fatal(err)
++	}
++	if !connected(t, store, "old.example") {
++		t.Error("повторный импорт отключил зону")
++	}
++	if connected(t, store, "waiting.example") {
++		t.Error("повторный импорт подключил зону без adopt")
++	}
++}
++
++func TestAdoptRefusesAZoneThatDoesNotWait(t *testing.T) {
++	store := open(t, `{"zones":[{"name":"old.example"}]}`)
++	for zone, want := range map[string]string{
++		"old.example":  "зона old.example уже подключена",
++		"none.example": "зоны none.example нет в реестре",
++	} {
++		if _, err := store.Adopt(zone, nil); err == nil || err.Error() != want {
++			t.Errorf("%s: ошибка %v, ожидалось %q", zone, err, want)
++		}
++	}
++}

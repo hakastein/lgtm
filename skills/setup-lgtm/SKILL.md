@@ -54,7 +54,7 @@ Draft each new or changed workflow, with the modules it requires, in `.lgtm/work
 
 - the roles, from the `lgtm` skill or custom, with the skills each requires;
 - roles or skills for rules and recurring issues in memory or instructions that nothing enforces yet;
-- preparation and cleanup as `git-ops` steps (`prepare.md`, `cleanup.md`, or custom instructions), and an `addCommand` where a program's result helps the agents;
+- preparation and cleanup as `git-ops` steps (`prepare.md`, `baseline.md` where the repository has checks, `cleanup.md`, or custom instructions), and an `addCommand` where a program's result helps the agents;
 - `models` of each role, with `effort` where the owner wants another than the harness's default;
 - `harnesses`: for every selector of `models`, one harness that runs all its models at their `effort` and that the orchestrator can launch; a model without one never starts;
 - `limits` for the subscription windows the roles spend;

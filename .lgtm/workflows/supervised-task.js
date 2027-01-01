@@ -17,13 +17,15 @@ exports.workflow = () => {
       developer
         .slot((b, task) => {
           b.addInstruction(file("tasks/development.md"));
+          b.addAttachment(task.lastAnswer("prepare"));
+          b.addAttachment(task.answers("development"));
           b.addAttachment(task.lastAnswer("architecture"));
           b.addAttachment(task.lastAnswer("architecture-review"));
           b.addAttachment(task.lastAnswer("tests"));
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "the task is implemented and the checks pass")
+        .addOutcome("DONE", "the task is implemented, and no check fails that passed before it")
         .addOutcome("TESTS_DO_NOT_FIT", "a test contradicts the architecture or cannot pass without a special case")
         .addOutcome("ARCHITECTURE_DOES_NOT_FIT", "the task cannot be done without a change of the architecture")
     )
@@ -139,7 +141,7 @@ exports.workflow = () => {
           b.addInstruction("The pull request goes into the target branch, `Base:` in the attached answer of `prepare`.");
           b.addAttachment(task.lastAnswer("prepare"));
         })
-        .addOutcome("PASS", "CI checks passed and the branch merges cleanly")
+        .addOutcome("PASS", "no CI check fails because of the branch, and it merges cleanly")
         .addOutcome("MINOR_FIX", "CI failed with a minor fix that leaves tests and contract unchanged")
         .addOutcome("FAIL", "CI failed and the code needs a fix")
         .addOutcome("CONFLICT", "the branch conflicts with the target branch")
@@ -210,6 +212,7 @@ exports.workflow = () => {
       gitOps
         .slot((b) => {
           b.addInstruction(file("tasks/prepare.md"));
+          b.addInstruction(file("tasks/baseline.md"));
           b.addInstruction(
             "The target branch is the remote's default branch, unless the task's text names another or its parent item says that its tickets share a branch of their own. Create a missing parent branch from the remote's default branch, and push it; when a neighbouring task pushed it first, take theirs. Create the task branch from the target branch on the remote."
           );
@@ -258,6 +261,7 @@ exports.workflow = () => {
       testWriter
         .slot((b, task) => {
           b.addInstruction(file("tasks/tests.md"));
+          b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("architecture"));
           b.addAttachment(task.lastAnswer("architecture-review"));
           b.addAttachment(task.lastAnswer("development"));

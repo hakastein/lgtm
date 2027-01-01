@@ -6,6 +6,10 @@ Start from the cause: what the system lacks that made the task necessary. A solu
 
 Price every solution twice. **Now** is the work of this task. **Upkeep** is what each later change of the same kind takes: the places that have to change together, a second owner of the same state, and what breaks silently when one is forgotten. Of the solutions that remove the cause take the lowest upkeep. A quick solution with a higher one is right only when you can say why those changes will not come.
 
+A change that rewrites or deletes stored data says how to return to the state before it. Where there is no way back, or the change weakens a protection, and neither the task nor the owner has agreed to that, it is a question for the owner.
+
+Where the repository keeps decision records, ask for one when all three hold: a rejected solution would have worked, the choice binds later changes, and the code does not show the reason.
+
 Leave out a section with nothing to say. Put every question to the owner in one answer.
 
 ```markdown
@@ -30,6 +34,12 @@ Dependencies: `<caller> -> <callee>`
 
 ## Guarantees
 - <what a module promises or refuses, in one sentence> — <function and signature, file>
+
+## Way back
+<how the stored data returns to the state before the change; or that it cannot>
+
+## Decision record
+<file, for the developer to write: the decision, the rejected solution and why it was rejected>
 
 ## Questions for the owner
 - <fork; each option with its price now and its upkeep; recommendation>

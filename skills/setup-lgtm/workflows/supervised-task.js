@@ -24,7 +24,7 @@ exports.workflow = () => {
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "the task is implemented, and no check fails that passed before it")
+        .addOutcome("DONE", "the task is implemented, and the checks pass, but for the failures that `prepare` recorded")
         .addOutcome("TESTS_DO_NOT_FIT", "a test contradicts the architecture or cannot pass without a special case")
         .addOutcome("ARCHITECTURE_DOES_NOT_FIT", "the task cannot be done without a change of the architecture")
     )
@@ -164,7 +164,7 @@ exports.workflow = () => {
           b.addInstruction("The pull request goes into the target branch, `Base:` in the attached answer of `prepare`.");
           b.addAttachment(task.lastAnswer("prepare"));
         })
-        .addOutcome("PASS", "no CI check fails because of the branch, and it merges cleanly")
+        .addOutcome("PASS", "every check of CI ran and passed, but for failures that were there before the branch, and the branch merges cleanly")
         .addOutcome("MINOR_FIX", "CI failed with a minor fix that leaves tests and contract unchanged")
         .addOutcome("FAIL", "CI failed and the code needs a fix")
         .addOutcome("CONFLICT", "the branch conflicts with the target branch")

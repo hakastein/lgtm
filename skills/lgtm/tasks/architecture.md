@@ -6,7 +6,7 @@ Start from the cause: what the system lacks that made the task necessary. A solu
 
 Price every solution twice. **Now** is the work of this task. **Upkeep** is what each later change of the same kind takes: the places that have to change together, a second owner of the same state, and what breaks silently when one is forgotten. Of the solutions that remove the cause take the lowest upkeep. A quick solution with a higher one is right only when you can say why those changes will not come.
 
-A change that rewrites or deletes stored data says how to return to the state before it. Where there is no way back, or the change weakens a protection, and neither the task nor the owner has agreed to that, it is a question for the owner.
+A change that rewrites or deletes stored data says how to return to the state before it. Data that the change drops, also with a copy kept, and a protection that it weakens are a question for the owner, unless the task or the owner has agreed to exactly that.
 
 Where the repository keeps decision records, ask for one when all three hold: a rejected solution would have worked, the choice binds later changes, and the code does not show the reason.
 

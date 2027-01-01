@@ -272,7 +272,7 @@ exports.workflow = () => {
           b.addAttachment(task.answers("architecture-review"));
         })
         .addOutcome("PASS", "the architecture holds; behaviour listed for the tests does not change this outcome")
-        .addOutcome("NEEDS_FIX", "at least one finding that only a change of the architecture or the owner's decision removes"),
+        .addOutcome("NEEDS_FIX", "at least one finding"),
       security
         .slot((b, task) => {
           b.addInstruction(file("tasks/threat-assessment.md"));

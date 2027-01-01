@@ -252,7 +252,7 @@ exports.workflow = () => {
         })
         .addOutcome("PASS", "the architecture holds, and `Behaviour` is empty")
         .addOutcome("PASS_WITH_BEHAVIOUR", "the architecture holds, and `Behaviour` names something for the tests")
-        .addOutcome("NEEDS_FIX", "at least one finding that only a change of the architecture or the owner's decision removes")
+        .addOutcome("NEEDS_FIX", "at least one finding")
     )
   );
   wf.addStep(

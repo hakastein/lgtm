@@ -17,13 +17,15 @@ exports.workflow = () => {
       developer
         .slot((b, task) => {
           b.addInstruction(file("tasks/development.md"));
+          b.addAttachment(task.lastAnswer("prepare"));
+          b.addAttachment(task.answers("development"));
           b.addAttachment(task.lastAnswer("architecture"));
           b.addAttachment(task.lastAnswer("architecture-review"));
           b.addAttachment(task.lastAnswer("tests"));
           b.addAttachment(task.lastAnswer("root-cause"));
           b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("DONE", "the task is implemented and the checks pass")
+        .addOutcome("DONE", "the task is implemented, and the checks pass, but for the failures that `prepare` recorded")
         .addOutcome("TESTS_DO_NOT_FIT", "a test contradicts the architecture or cannot pass without a special case")
         .addOutcome("ARCHITECTURE_DOES_NOT_FIT", "the task cannot be done without a change of the architecture")
     )
@@ -153,7 +155,7 @@ exports.workflow = () => {
           b.addInstruction("The pull request goes into the target branch, `Base:` in the attached answer of `prepare`.");
           b.addAttachment(task.lastAnswer("prepare"));
         })
-        .addOutcome("PASS", "CI checks passed and the branch merges cleanly")
+        .addOutcome("PASS", "every check of CI ran and passed, but for failures that were there before the branch, and the branch merges cleanly")
         .addOutcome("MINOR_FIX", "CI failed with a minor fix that leaves tests and contract unchanged")
         .addOutcome("FAIL", "CI failed and the code needs a fix")
         .addOutcome("CONFLICT", "the branch conflicts with the target branch")
@@ -183,8 +185,8 @@ exports.workflow = () => {
           );
           b.addAttachment(task.lastAnswer("ci"));
         })
-        .addOutcome("MERGED", "the pull request is merged and the target branch passes its checks")
-        .addOutcome("REVERTED", "the target branch failed after the merge, and the merge is reverted")
+        .addOutcome("MERGED", "the pull request is merged, and the checks of the target branch ran with no failure that the merge brought")
+        .addOutcome("REVERTED", "a check of the target branch failed because of the merge, and the merge is reverted")
         .addOutcome("OWNER_MERGES", "the target branch takes merges from the owner only")
         .addOutcome("CONFLICT", "the target branch moved and the branch conflicts with it")
     )
@@ -237,6 +239,7 @@ exports.workflow = () => {
       gitOps
         .slot((b) => {
           b.addInstruction(file("tasks/prepare.md"));
+          b.addInstruction(file("tasks/baseline.md"));
           b.addInstruction(
             "The target branch is the remote's default branch, unless the task's text names another or its parent item says that its tickets share a branch of their own. Create a missing parent branch from the remote's default branch, named by the repository's conventions, and push it; when a neighbouring task pushed it first, take theirs. Create the task branch from the target branch on the remote."
           );
@@ -261,7 +264,7 @@ exports.workflow = () => {
         })
         .addOutcome("TESTS", "the architecture is ready, and the change needs new or changed tests")
         .addOutcome("NO_TESTS", "the architecture is ready, and existing tests cover all the behaviour that changes")
-        .addOutcome("NEEDS_DECISION", "the task does not fit the given architecture, contradicts the code or is several tasks; the owner decides")
+        .addOutcome("NEEDS_DECISION", "the task does not fit the given architecture, contradicts the code, is several tasks, or drops data or weakens a protection without an agreement; the owner decides")
     )
   );
   wf.addStep(
@@ -275,7 +278,7 @@ exports.workflow = () => {
         })
         .addOutcome("PASS", "the architecture holds, and `Behaviour` is empty")
         .addOutcome("PASS_WITH_BEHAVIOUR", "the architecture holds, and `Behaviour` names something for the tests")
-        .addOutcome("NEEDS_FIX", "at least one finding that only a change of the architecture removes")
+        .addOutcome("NEEDS_FIX", "at least one finding")
     )
   );
   wf.addStep(
@@ -284,6 +287,7 @@ exports.workflow = () => {
       testWriter
         .slot((b, task) => {
           b.addInstruction(file("tasks/tests.md"));
+          b.addAttachment(task.lastAnswer("prepare"));
           b.addAttachment(task.lastAnswer("architecture"));
           b.addAttachment(task.lastAnswer("architecture-review"));
           b.addAttachment(task.lastAnswer("development"));
@@ -299,7 +303,7 @@ exports.workflow = () => {
     "stuck",
     new Gate((b, task) => {
       b.addInstruction(
-        "The task cannot go on by itself: it does not fit the given architecture or the code, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the architect asked, no architecture is in force yet, and the way on is REARCHITECT."
+        "The task cannot go on by itself: it does not fit the given architecture or the code, drops data or weakens a protection without an agreement, a finding needs a decision, or a limit ran out. Say which, what every round tried, and where the findings come from by the latest root cause. When the architect asked, no architecture is in force yet, and the way on is REARCHITECT."
       );
       b.addAttachment(task.lastAnswer("architecture"));
       b.addAttachment(task.answers("architecture-review"));

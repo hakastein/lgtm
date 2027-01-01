@@ -90,8 +90,8 @@ exports.workflow = () => {
           );
           b.addAttachment(task.lastAnswer("prepare"));
         })
-        .addOutcome("PASS", "CI checks passed and the branch merges cleanly")
-        .addOutcome("NEEDS_FIX", "CI failed or the branch conflicts with the target branch")
+        .addOutcome("PASS", "every check of CI ran and passed, but for failures that were there before the branch, and the branch merges cleanly")
+        .addOutcome("NEEDS_FIX", "CI failed on something the branch brought, or the branch conflicts with the target branch")
     )
   );
   wf.addStep(
